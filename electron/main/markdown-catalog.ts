@@ -55,6 +55,8 @@ type MarkdownCatalogConfig<T extends { id: string }> = {
   parseInput: (value: unknown, path: string) => T
   serializeDocument: (entity: T, extra?: Record<string, unknown>) => string
   fallbackEntity: (path: string) => T
+  /** A row that stays listed (for settings) but is not active for conversations. */
+  disabled?: (row: CatalogRow<T>) => boolean
 }
 
 const maxCatalogFileBytes = 4 * 1024 * 1024
@@ -236,7 +238,9 @@ export const createMarkdownCatalog = <T extends { id: string }>(
       locations: [{ connectionId: root.connectionId, path: root.path }],
     }))
 
-    return (await listFor(workspaces)).filter((entry) => !entry.error && !entry.shadowedBy)
+    return (await listFor(workspaces)).filter(
+      (entry) => !entry.error && !entry.shadowedBy && !config.disabled?.(entry),
+    )
   }
 
   const findForRoots = async (

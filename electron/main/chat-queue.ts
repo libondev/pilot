@@ -1,4 +1,5 @@
 import type {
+  ChatAgentRef,
   ChatImage,
   ChatQueueDrainMode,
   ChatQueuePromptMode,
@@ -10,6 +11,8 @@ import {
   chatImageBytesOf,
   chatQueuePolicyOf,
   chatSessionIdPattern,
+  isValidAgentRef,
+  maxChatAgentRefs,
   maxChatSessionRefs,
 } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
@@ -40,6 +43,7 @@ export type QueuedPrompt = {
   display?: string
   images: readonly ChatImage[]
   sessionRefs?: readonly ChatSessionRef[]
+  agentRefs?: readonly ChatAgentRef[]
   mode?: ChatQueuePromptMode
 }
 
@@ -48,6 +52,7 @@ type PromptRow = {
   text: string
   display: string | null
   session_refs: string | null
+  agent_refs: string | null
   mode: string | null
 }
 
@@ -61,7 +66,7 @@ type ImageRow = {
   bytes: Uint8Array
 }
 
-const promptColumns = 'id, text, display, session_refs, mode'
+const promptColumns = 'id, text, display, session_refs, agent_refs, mode'
 
 const parseSessionRefs = (raw: string | null): ChatSessionRef[] => {
   if (!raw) {
@@ -93,6 +98,40 @@ const parseSessionRefs = (raw: string | null): ChatSessionRef[] => {
       refs.push({ sessionId: entry.sessionId, title: entry.title })
 
       if (refs.length >= maxChatSessionRefs) {
+        break
+      }
+    }
+
+    return refs
+  } catch {
+    return []
+  }
+}
+
+const parseAgentRefs = (raw: string | null): ChatAgentRef[] => {
+  if (!raw) {
+    return []
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    if (!Array.isArray(parsed)) {
+      return []
+    }
+
+    const seen = new Set<string>()
+    const refs: ChatAgentRef[] = []
+
+    for (const entry of parsed) {
+      if (!isValidAgentRef(entry) || seen.has(entry.agentId)) {
+        continue
+      }
+
+      seen.add(entry.agentId)
+      refs.push({ agentId: entry.agentId, name: entry.name })
+
+      if (refs.length >= maxChatAgentRefs) {
         break
       }
     }
@@ -140,6 +179,7 @@ const queueOf = (sessionId: string): QueuedPrompt[] => {
 
   return prompts.map((prompt) => {
     const sessionRefs = parseSessionRefs(prompt.session_refs)
+    const agentRefs = parseAgentRefs(prompt.agent_refs)
 
     return {
       id: prompt.id,
@@ -147,6 +187,7 @@ const queueOf = (sessionId: string): QueuedPrompt[] => {
       ...(prompt.display ? { display: prompt.display } : {}),
       images: images.get(prompt.id) ?? [],
       ...(sessionRefs.length ? { sessionRefs } : {}),
+      ...(agentRefs.length ? { agentRefs } : {}),
       mode: modeOf(prompt.mode),
     }
   })
@@ -164,7 +205,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
     db.prepare('delete from queued_prompts where session_id = ?').run(sessionId)
 
     const insertPrompt = db.prepare(
-      'insert into queued_prompts (session_id, id, position, text, display, session_refs, mode) values (?, ?, ?, ?, ?, ?, ?)',
+      'insert into queued_prompts (session_id, id, position, text, display, session_refs, agent_refs, mode) values (?, ?, ?, ?, ?, ?, ?, ?)',
     )
     const insertImage = db.prepare(
       `insert into queued_prompt_images (session_id, prompt_id, position, mime_type, name, bytes)
@@ -179,6 +220,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
         prompt.text,
         prompt.display ?? null,
         prompt.sessionRefs?.length ? JSON.stringify(prompt.sessionRefs) : null,
+        prompt.agentRefs?.length ? JSON.stringify(prompt.agentRefs) : null,
         modeOf(prompt.mode),
       )
 
@@ -200,7 +242,7 @@ const write = (sessionId: string, queue: readonly QueuedPrompt[]) => {
 export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] => {
   const rows = chatDatabase()
     .prepare(
-      `select id, text, display, session_refs, mode,
+      `select id, text, display, session_refs, agent_refs, mode,
               (select count(*) from queued_prompt_images i
                where i.session_id = p.session_id and i.prompt_id = p.id) as imageCount
          from queued_prompts p where session_id = ? order by position`,
@@ -209,6 +251,7 @@ export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] 
 
   return rows.map((prompt) => {
     const sessionRefCount = parseSessionRefs(prompt.session_refs).length
+    const agentRefCount = parseAgentRefs(prompt.agent_refs).length
 
     return {
       id: prompt.id,
@@ -217,6 +260,7 @@ export const queuedPromptsOf = (sessionId: string): readonly ChatQueuedPrompt[] 
       imageCount: prompt.imageCount,
       mode: modeOf(prompt.mode),
       ...(sessionRefCount > 0 ? { sessionRefCount } : {}),
+      ...(agentRefCount > 0 ? { agentRefCount } : {}),
     }
   })
 }
@@ -250,6 +294,7 @@ type QueueBatchLimits = {
   maxImages: number
   maxImageBytes: number
   maxSessionRefs: number
+  maxAgentRefs: number
 }
 
 /**
@@ -277,15 +322,21 @@ export const shiftQueuedPrompts = (
   let imageCount = 0
   let imageBytes = 0
   const sessionRefIds = new Set<string>()
+  const agentRefIds = new Set<string>()
 
   for (const entry of queue) {
     const entryBytes = entry.images.reduce((sum, img) => sum + chatImageBytesOf(img.data), 0)
     const nextImageCount = imageCount + entry.images.length
     const nextImageBytes = imageBytes + entryBytes
     const nextRefs = new Set(sessionRefIds)
+    const nextAgentRefs = new Set(agentRefIds)
 
     for (const ref of entry.sessionRefs ?? []) {
       nextRefs.add(ref.sessionId)
+    }
+
+    for (const ref of entry.agentRefs ?? []) {
+      nextAgentRefs.add(ref.agentId)
     }
 
     if (
@@ -293,7 +344,8 @@ export const shiftQueuedPrompts = (
       limits &&
       (nextImageCount > limits.maxImages ||
         nextImageBytes > limits.maxImageBytes ||
-        nextRefs.size > limits.maxSessionRefs)
+        nextRefs.size > limits.maxSessionRefs ||
+        nextAgentRefs.size > limits.maxAgentRefs)
     ) {
       break
     }
@@ -303,6 +355,9 @@ export const shiftQueuedPrompts = (
     imageBytes = nextImageBytes
     for (const id of nextRefs) {
       sessionRefIds.add(id)
+    }
+    for (const id of nextAgentRefs) {
+      agentRefIds.add(id)
     }
   }
 

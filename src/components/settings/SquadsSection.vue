@@ -6,6 +6,10 @@ import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
+import {
+  isBuiltinSquadEnabled,
+  setBuiltinResourceEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
@@ -159,6 +163,11 @@ const groups = computed(() =>
                 :key="row.path"
                 :label="nameOf(row)"
                 :description="summaryOf(row)"
+                :label-class="
+                  row.source === 'builtin' && !isBuiltinSquadEnabled(row)
+                    ? 'line-through text-foreground-secondary'
+                    : ''
+                "
               >
                 <template #badge>
                   <PTag v-if="row.error" variant="red-subtle">
@@ -222,6 +231,14 @@ const groups = computed(() =>
                   >
                     <ITablerFolderOpen />
                   </PButton>
+
+                  <PSwitch
+                    v-if="row.source === 'builtin'"
+                    :model-value="isBuiltinSquadEnabled(row)"
+                    :aria-label="t('settings.squads.builtinToggle', { name: nameOf(row) })"
+                    :title="t('settings.squads.builtinToggle', { name: nameOf(row) })"
+                    @change="setBuiltinResourceEnabled('squadToggles', row.id, $event)"
+                  />
                 </template>
 
                 <template v-if="row.shadowedBy" #note>

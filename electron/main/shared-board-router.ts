@@ -1,48 +1,49 @@
 import type {
   ChatSession,
   ChatSubagentSummary,
-  SquadBoardEntry,
-  SquadBoardKind,
+  SharedBoardEntry,
+  SharedBoardKind,
 } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ResolvedSquadContext } from './squad-runtime.js'
-import { normalizeBoardBody, postSquadBoard } from '../../shared/chat/squad-store.js'
+import { mentionedAgentIdsOf } from '../../shared/chat/chat.js'
+import { normalizeBoardBody, postSharedBoard } from '../../shared/chat/shared-store.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { leaderMentionTarget, parseBoardMentions } from '../../shared/squads/mentions.js'
 import { defaultSquadMaxWakeups } from '../../shared/squads/squad.js'
 import { logWarn } from './log.js'
+import { appendRosterAgents } from './squad-runtime.js'
 
 const maxWakeBodyLength = 2_000
 
-type SquadBoardWakeFailure = {
+type SharedBoardWakeFailure = {
   target: string
   reason: string
 }
 
-export type SquadBoardPostInput = {
+export type SharedBoardPostInput = {
   rootSessionId: string
   authorSessionId: string | null
   authorAgentId: string | null
   authorName: string
-  kind: SquadBoardKind
+  kind: SharedBoardKind
   body: string
   threadId?: string | null
   replyToSeq?: number | null
-  isUser?: boolean
 }
 
-export type SquadBoardPostOutcome = {
-  entry: SquadBoardEntry
+export type SharedBoardPostOutcome = {
+  entry: SharedBoardEntry
   woken: string[]
   skippedBudget: string[]
-  failed: SquadBoardWakeFailure[]
+  failed: SharedBoardWakeFailure[]
   ignoredMentions: string[]
   availableTargets: string[]
   truncated: boolean
   peerDisabled: boolean
 }
 
-type SquadBoardRouterDeps = {
+type SharedBoardRouterDeps = {
   readSession: (id: string) => ChatSession | undefined
   listChildren: (parentSessionId: string) => readonly ChatSubagentSummary[]
   rootsOf: (containerId: string) => readonly NamedRoot[]
@@ -72,27 +73,27 @@ const escapeXmlAttr = (value: string): string =>
 
 // Escape closing delimiter tags so board text cannot break out of the wake wrapper.
 const escapeWakeBody = (value: string): string =>
-  value.replace(/<\/(squad-mention|system-reminder)(\b[^>]*)>/gi, '&lt;/$1$2&gt;')
+  value.replace(/<\/(shared-mention|system-reminder)(\b[^>]*)>/gi, '&lt;/$1$2&gt;')
 
-const buildWakePrompt = (entry: SquadBoardEntry, remaining: number): string => {
+const buildWakePrompt = (entry: SharedBoardEntry, remaining: number): string => {
   const author = escapeXmlAttr(entry.authorName || 'Teammate')
   const rawBody =
     entry.body.length > maxWakeBodyLength
-      ? `${entry.body.slice(0, maxWakeBodyLength)}\n... [truncated — read full #${entry.seq} with \`squad_board\` (action="read", from_seq=${entry.seq}, limit=1)]`
+      ? `${entry.body.slice(0, maxWakeBodyLength)}\n... [truncated — read full #${entry.seq} with \`shared_board\` (action="read", from_seq=${entry.seq}, limit=1)]`
       : entry.body
   const body = escapeWakeBody(rawBody)
 
   return [
-    `<squad-mention from="${author}" seq="${entry.seq}" kind="${entry.kind}">`,
+    `<shared-mention from="${author}" seq="${entry.seq}" kind="${entry.kind}">`,
     body,
-    '</squad-mention>',
+    '</shared-mention>',
     '<system-reminder>',
-    `You were mentioned on the squad board by ${author}. Check \`squad_note\` or \`squad_board\` if you need fuller context. Reply on \`squad_board\` only if you have concrete findings, answers, or actions to share — do not reply with bare acknowledgments. Remaining automatic squad wakeups this turn: ${remaining}.`,
+    `You were mentioned on the shared board by ${author}. Check \`shared_note\` or \`shared_board\` if you need fuller context. Reply on \`shared_board\` only if you have concrete findings, answers, or actions to share — do not reply with bare acknowledgments. Remaining automatic wakeups this turn: ${remaining}.`,
     '</system-reminder>',
   ].join('\n')
 }
 
-export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
+export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
   const wakeupsUsed = new Map<string, number>()
 
   const wakeupsUsedOf = (rootSessionId: string) => wakeupsUsed.get(rootSessionId) ?? 0
@@ -130,12 +131,22 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
     return [...matches].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
   }
 
-  const post = async (input: SquadBoardPostInput): Promise<SquadBoardPostOutcome> => {
+  const post = async (input: SharedBoardPostInput): Promise<SharedBoardPostOutcome> => {
     const { body, truncated } = normalizeBoardBody(input.body)
     const rootSession = deps.readSession(input.rootSessionId)
+    const quiet = (entry: SharedBoardEntry): SharedBoardPostOutcome => ({
+      entry,
+      woken: [],
+      skippedBudget: [],
+      failed: [],
+      ignoredMentions: [],
+      availableTargets: [],
+      truncated,
+      peerDisabled: false,
+    })
 
-    if (!rootSession || !rootSession.squadId) {
-      const entry = postSquadBoard(input.rootSessionId, {
+    if (!rootSession) {
+      const entry = postSharedBoard(input.rootSessionId, {
         authorSessionId: input.authorSessionId,
         authorAgentId: input.authorAgentId,
         authorName: input.authorName,
@@ -146,37 +157,52 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
       })
       deps.emitBoard(input.rootSessionId)
 
-      return {
-        entry,
-        woken: [],
-        skippedBudget: [],
-        failed: [],
-        ignoredMentions: [],
-        availableTargets: [],
-        truncated,
-        peerDisabled: false,
-      }
+      return quiet(entry)
     }
 
     const roots = deps.rootsOf(rootSession.containerId)
     const squadContext = await deps.resolveSquadContext(roots, rootSession.squadId)
-    const validTargets = [
-      ...squadContext.roster.map((member) => member.agent.id),
-      leaderMentionTarget,
-    ]
+    const children = deps.listChildren(rootSession.id)
+    const roster = [...squadContext.roster]
+
+    appendRosterAgents(roster, {
+      agentIds: [
+        ...mentionedAgentIdsOf(rootSession.messages),
+        ...children.flatMap((child) => (child.agentId ? [child.agentId] : [])),
+      ],
+      availableAgents: squadContext.activeAgents,
+      squadRoleByAgentId: new Map(squadContext.roster.map((entry) => [entry.agent.id, entry.role])),
+      selfAgentId: rootSession.agentId ?? null,
+    })
+
+    const shared = squadContext.squad !== null || roster.length > 0 || children.length > 0
+
+    if (!shared) {
+      const entry = postSharedBoard(input.rootSessionId, {
+        authorSessionId: input.authorSessionId,
+        authorAgentId: input.authorAgentId,
+        authorName: input.authorName,
+        kind: input.kind,
+        body,
+        ...(input.threadId ? { threadId: input.threadId } : {}),
+        ...(input.replyToSeq ? { replyToSeq: input.replyToSeq } : {}),
+      })
+      deps.emitBoard(input.rootSessionId)
+
+      return quiet(entry)
+    }
+
+    const runContext: ResolvedSquadContext = { ...squadContext, roster }
+    const validTargets = [...roster.map((member) => member.agent.id), leaderMentionTarget]
     const isLeaderAuthor = input.authorSessionId === rootSession.id
-    const selfTarget = input.isUser
-      ? null
-      : isLeaderAuthor
-        ? leaderMentionTarget
-        : input.authorAgentId
+    const selfTarget = isLeaderAuthor ? leaderMentionTarget : input.authorAgentId
     const availableTargets = validTargets.filter((target) => target !== selfTarget)
     const { valid: mentions, ignored: ignoredMentions } = parseBoardMentions(
       body,
       validTargets,
       selfTarget,
     )
-    const entry = postSquadBoard(input.rootSessionId, {
+    const entry = postSharedBoard(input.rootSessionId, {
       authorSessionId: input.authorSessionId,
       authorAgentId: input.authorAgentId,
       authorName: input.authorName,
@@ -204,7 +230,7 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
 
     const peerCommunication = squadContext.squad?.peerCommunication ?? true
 
-    if (!peerCommunication && !input.isUser && !isLeaderAuthor) {
+    if (!peerCommunication && !isLeaderAuthor) {
       return {
         entry,
         woken: [],
@@ -220,7 +246,7 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
     const maxWakeups = squadContext.squad?.maxWakeups ?? defaultSquadMaxWakeups
     const woken: string[] = []
     const skippedBudget: string[] = []
-    const failed: SquadBoardWakeFailure[] = []
+    const failed: SharedBoardWakeFailure[] = []
 
     for (const target of mentions) {
       const used = wakeupsUsedOf(rootSession.id)
@@ -249,14 +275,14 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
           continue
         }
 
-        const member = squadContext.roster.find((item) => item.agent.id === target)
+        const member = roster.find((item) => item.agent.id === target)
         const memberName = member?.agent.name ?? target
         const author = entry.authorName || 'Teammate'
 
         await deps.spawnMember({
           rootSession,
           roots,
-          squadContext,
+          squadContext: runContext,
           agentId: target,
           prompt: wakePrompt,
           title: `[${memberName}] @mention from ${author}`,
@@ -266,7 +292,7 @@ export const createSquadBoardRouter = (deps: SquadBoardRouterDeps) => {
         rollbackWakeup(rootSession.id)
         const reason = messageOf(error)
         failed.push({ target, reason })
-        logWarn('squad', 'failed to wake mentioned squad target', {
+        logWarn('shared', 'failed to wake mentioned target', {
           rootSessionId: rootSession.id,
           target,
           error: reason,

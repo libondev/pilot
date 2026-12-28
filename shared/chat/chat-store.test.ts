@@ -1033,3 +1033,58 @@ it('stores child subagent sessions apart from the main list and cascades deletes
   expect(readChatSession(childId)).toBeUndefined()
   expect(listChildSessions(parentId)).toEqual([])
 })
+
+it('stores agent reference parts on a started session and a follow-up prompt', () => {
+  const id = randomUUID()
+  const runId = randomUUID()
+  const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 }
+
+  startSession({
+    id,
+    containerId: defaultChatContainerId,
+    model: { providerId: 'test', modelId: 'test' },
+    effort: 'off',
+    prompt: 'Start with the worker',
+    agentRefs: [{ agentId: 'worker', name: 'Worker' }],
+    runId,
+    owner,
+    replyId: randomUUID(),
+  })
+
+  expect(readChatSession(id)?.messages[0]?.parts).toContainEqual(
+    expect.objectContaining({ type: 'agent-ref', agentId: 'worker', name: 'Worker' }),
+  )
+
+  finishRun({
+    runId,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'done' }],
+    usage,
+  })
+
+  const followUpRun = randomUUID()
+
+  beginRun({
+    sessionId: id,
+    runId: followUpRun,
+    owner,
+    replyId: randomUUID(),
+    prompt: 'Now ask explore',
+    agentRefs: [{ agentId: 'explore', name: 'Explore' }],
+  })
+
+  expect(
+    readChatSession(id)?.messages.find((message) => message.content === 'Now ask explore')?.parts,
+  ).toContainEqual(
+    expect.objectContaining({ type: 'agent-ref', agentId: 'explore', name: 'Explore' }),
+  )
+
+  finishRun({
+    runId: followUpRun,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'done again' }],
+    usage,
+  })
+})

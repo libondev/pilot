@@ -26,6 +26,7 @@ describe('builtin agents', () => {
       'codemode',
       'explore',
       'minimal',
+      'reviewer',
       'worker',
     ])
 
@@ -71,14 +72,16 @@ describe('builtin agents', () => {
     expect(profile.skillNames).toEqual([])
   })
 
-  it('ships explore as read-only with low effort and worker with file edits', () => {
+  it('ships explore as read-only with low effort, worker with bash edits, and reviewer read-only with bash', () => {
     const explore = agentOf('explore')
     const worker = agentOf('worker')
+    const reviewer = agentOf('reviewer')
 
     expect(explore.effort).toBe('low')
     expect(Object.keys(explore.profile.tools).sort()).toEqual(['find', 'grep', 'ls', 'read'])
     expect(explore.profile.skillScope).toBe('isolated')
     expect(Object.keys(worker.profile.tools).sort()).toEqual([
+      'bash',
       'edit',
       'find',
       'grep',
@@ -86,5 +89,13 @@ describe('builtin agents', () => {
       'read',
       'write',
     ])
+    expect(Object.keys(reviewer.profile.tools).sort()).toEqual([
+      'bash',
+      'find',
+      'grep',
+      'ls',
+      'read',
+    ])
+    expect(reviewer.profile.skillScope).toBe('isolated')
   })
 })

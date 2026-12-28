@@ -286,6 +286,7 @@ create table if not exists queued_prompts (
   text         text    not null,
   display      text,
   session_refs text,
+  agent_refs   text,
   -- 'steer' joins the reply in flight at its next boundary, 'followUp' waits for the run to end
   mode         text    not null default 'followUp',
   primary key (session_id, id)
@@ -338,8 +339,8 @@ create table if not exists codemode_store (
   primary key (session_id, key)
 ) strict;
 
--- Shared scratchpad notes scoped to a squad's root conversation.
-create table if not exists squad_notes (
+-- Shared scratchpad notes scoped to a conversation's root session.
+create table if not exists shared_notes (
   session_id      text not null references sessions (id) on delete cascade,
   name            text not null,
   content         text not null,
@@ -349,8 +350,8 @@ create table if not exists squad_notes (
   primary key (session_id, name)
 ) strict;
 
--- Append-only squad feed scoped to a squad's root conversation.
-create table if not exists squad_board (
+-- Append-only shared feed scoped to a conversation's root session.
+create table if not exists shared_board (
   id                text    primary key,
   session_id        text    not null references sessions (id) on delete cascade,
   seq               integer not null,
@@ -367,7 +368,7 @@ create table if not exists squad_board (
   unique (session_id, seq)
 ) strict;
 
-create index if not exists squad_board_by_session on squad_board (session_id, seq);
+create index if not exists shared_board_by_session on shared_board (session_id, seq);
 
 ${checkpointFilesTriggers}
 `
@@ -409,6 +410,10 @@ const ensureQueuedPromptColumns = (db: DatabaseSync) => {
 
   if (!columns.some((column) => column.name === 'session_refs')) {
     db.exec('alter table queued_prompts add column session_refs text')
+  }
+
+  if (!columns.some((column) => column.name === 'agent_refs')) {
+    db.exec('alter table queued_prompts add column agent_refs text')
   }
 
   if (!columns.some((column) => column.name === 'mode')) {
@@ -453,24 +458,6 @@ const ensureSessionSubagentColumns = (db: DatabaseSync) => {
 
   if (!draftColumns.some((column) => column.name === 'squad_id')) {
     db.exec('alter table drafts add column squad_id text')
-  }
-
-  const boardColumns = db.prepare('pragma table_info(squad_board)').all() as { name: string }[]
-
-  if (!boardColumns.some((column) => column.name === 'mentions')) {
-    db.exec('alter table squad_board add column mentions text')
-  }
-
-  if (!boardColumns.some((column) => column.name === 'thread_id')) {
-    db.exec('alter table squad_board add column thread_id text')
-  }
-
-  if (!boardColumns.some((column) => column.name === 'target_agent_id')) {
-    db.exec('alter table squad_board add column target_agent_id text')
-  }
-
-  if (!boardColumns.some((column) => column.name === 'reply_to_seq')) {
-    db.exec('alter table squad_board add column reply_to_seq integer')
   }
 
   db.exec(
@@ -602,7 +589,7 @@ class CachedDatabase extends DatabaseSync {
   }
 }
 
-const CURRENT_SCHEMA_VERSION = 2
+const CURRENT_SCHEMA_VERSION = 4
 
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -623,6 +610,7 @@ const connect = (file: string) => {
 
   if (schemaVersion < CURRENT_SCHEMA_VERSION) {
     db.exec(schema)
+    db.exec('drop table if exists squad_notes; drop table if exists squad_board')
     ensureQueuedPromptColumns(db)
     ensureSessionSideUsageColumn(db)
     ensureSessionSubagentColumns(db)

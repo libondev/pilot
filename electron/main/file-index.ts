@@ -20,7 +20,8 @@ import { createRemoteIgnoreLookup } from './workspace/remote-ignore.js'
 const INDEX_TTL = 15_000
 const MAX_FILES = 5000
 const MAX_DEPTH = 12
-const MAX_RESULTS = 50
+const MAX_INITIAL_RESULTS = 8
+const MAX_SEARCH_RESULTS = 15
 const MAX_GIT_FILES = 100_000
 const MAX_INDEXES = 6
 
@@ -292,8 +293,8 @@ const compareScored = (left: Scored, right: Scored) => {
   return left.entry.display > right.entry.display ? 1 : 0
 }
 
-/** Keeps the top MAX_RESULTS unique-path entries in O(N * K) without sorting up to 100k items. */
-const insertTopK = (top: Scored[], seen: Map<string, number>, candidate: Scored) => {
+/** Keeps the top `limit` unique-path entries in O(N * K) without sorting up to 100k items. */
+const insertTopK = (top: Scored[], seen: Map<string, number>, candidate: Scored, limit: number) => {
   const existingIndex = seen.get(candidate.entry.path)
 
   if (existingIndex !== undefined) {
@@ -302,7 +303,7 @@ const insertTopK = (top: Scored[], seen: Map<string, number>, candidate: Scored)
     }
 
     top.splice(existingIndex, 1)
-  } else if (top.length >= MAX_RESULTS && compareScored(candidate, top[top.length - 1]!) >= 0) {
+  } else if (top.length >= limit && compareScored(candidate, top[top.length - 1]!) >= 0) {
     return
   }
 
@@ -314,7 +315,7 @@ const insertTopK = (top: Scored[], seen: Map<string, number>, candidate: Scored)
 
   top.splice(insertAt, 0, candidate)
 
-  if (top.length > MAX_RESULTS) {
+  if (top.length > limit) {
     const dropped = top.pop()!
     seen.delete(dropped.entry.path)
   }
@@ -329,6 +330,7 @@ export const searchWorkspaceFiles = async (
   query: string,
 ): Promise<MentionFile[]> => {
   const needle = query.trim().toLowerCase()
+  const limit = needle ? MAX_SEARCH_RESULTS : MAX_INITIAL_RESULTS
   const entries = await entriesOf(roots)
   const top: Scored[] = []
   const seen = new Map<string, number>()
@@ -339,7 +341,7 @@ export const searchWorkspaceFiles = async (
         continue
       }
 
-      insertTopK(top, seen, { entry, score: entry.nameLower.startsWith('.') ? -6 : 0 })
+      insertTopK(top, seen, { entry, score: entry.nameLower.startsWith('.') ? -6 : 0 }, limit)
       continue
     }
 
@@ -357,7 +359,7 @@ export const searchWorkspaceFiles = async (
       whole = 14
     }
 
-    insertTopK(top, seen, { entry, score: match.score + whole })
+    insertTopK(top, seen, { entry, score: match.score + whole }, limit)
   }
 
   return top.map(({ entry }) => ({

@@ -1,9 +1,9 @@
-import type { ChatEvent, SquadNote } from '../../../shared/chat/chat.js'
+import type { ChatEvent, SharedNote } from '../../../shared/chat/chat.js'
 import { onUnmounted, shallowRef, watch } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
-export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: () => boolean) => {
-  const notes = shallowRef<SquadNote[]>([])
+export const useSharedWorkspace = (sessionId: () => string | undefined, enabled: () => boolean) => {
+  const notes = shallowRef<SharedNote[]>([])
   const loading = shallowRef(false)
 
   let loadGen = 0
@@ -19,7 +19,7 @@ export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: 
     loading.value = true
 
     try {
-      const nextNotes = await electronApi.chat.squadNotes(id)
+      const nextNotes = await electronApi.chat.sharedNotes(id)
 
       if (sessionId() === id && currentNotes === notesGen) {
         notes.value = nextNotes
@@ -55,7 +55,7 @@ export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: 
       return
     }
 
-    if (event.type === 'squad-notes' && event.sessionId === id) {
+    if (event.type === 'shared-notes' && event.sessionId === id) {
       notesGen += 1
       notes.value = event.notes
     }
@@ -70,7 +70,7 @@ export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: 
       return null
     }
 
-    return electronApi.chat.saveSquadNote(id, name, content)
+    return electronApi.chat.saveSharedNote(id, name, content)
   }
 
   const renameNote = async (oldName: string, nextName: string) => {
@@ -80,7 +80,7 @@ export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: 
       return null
     }
 
-    return electronApi.chat.renameSquadNote(id, oldName, nextName)
+    return electronApi.chat.renameSharedNote(id, oldName, nextName)
   }
 
   const deleteNote = async (name: string) => {
@@ -90,18 +90,8 @@ export const useSquadWorkspace = (sessionId: () => string | undefined, enabled: 
       return false
     }
 
-    return electronApi.chat.deleteSquadNote(id, name)
+    return electronApi.chat.deleteSharedNote(id, name)
   }
 
-  const postBoard = async (body: string) => {
-    const id = sessionId()
-
-    if (!id || !electronApi) {
-      return null
-    }
-
-    return electronApi.chat.postSquadBoard(id, body)
-  }
-
-  return { notes, loading, saveNote, renameNote, deleteNote, postBoard }
+  return { notes, loading, saveNote, renameNote, deleteNote }
 }

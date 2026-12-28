@@ -1,4 +1,5 @@
 import type {
+  ChatAgentRef,
   ChatImage,
   ChatModelRef,
   ChatQueuedPromptContent,
@@ -11,6 +12,7 @@ import type { ChatRun } from './chat-runtime.js'
 import { randomUUID } from 'node:crypto'
 import { beginRun } from '../../shared/chat/chat-store.js'
 import {
+  maxChatAgentRefs,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
@@ -46,6 +48,7 @@ export type PromptInput = {
   body: string
   shown: string | undefined
   sessionRefs: ChatSessionRef[]
+  agentRefs: ChatAgentRef[]
 }
 
 type ChatQueueActionsDeps = {
@@ -54,6 +57,7 @@ type ChatQueueActionsDeps = {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => PromptInput
   fitPromptImages?: (
     images: readonly ChatImage[],
@@ -75,6 +79,7 @@ export type ChatQueueActions = {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => Promise<ChatSessionState>
   /** Starts the prompt(s) a session queued while its last run was still working. */
   drain: (id: string) => Promise<void>
@@ -87,6 +92,7 @@ export type ChatQueueActions = {
     images: unknown,
     display: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => Promise<void>
   /**
    * Puts this prompt at the front so the run in flight absorbs it at its next boundary, without an
@@ -98,6 +104,7 @@ export type ChatQueueActions = {
     images: unknown,
     display: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => Promise<boolean>
   removeQueued: (id: string, promptId: string) => void
   /** Takes a prompt back into the box; its pictures come with it, unlike in the state. */
@@ -233,13 +240,21 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     return { images: fitted.images, body: body ? `${body}\n\n${noteText}` : noteText }
   }
 
-  const send: ChatQueueActions['send'] = async (id, text, images, display, sessionRefs) => {
+  const send: ChatQueueActions['send'] = async (
+    id,
+    text,
+    images,
+    display,
+    sessionRefs,
+    agentRefs,
+  ) => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     return withRunClaim(id, async (run) => {
@@ -270,6 +285,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
             ...(shown ? { display: shown } : {}),
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
+            ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       })
     })
@@ -284,6 +300,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
         display: only.display,
         images: [...only.images],
         sessionRefs: [...(only.sessionRefs ?? [])],
+        agentRefs: [...(only.agentRefs ?? [])],
       }
     }
 
@@ -302,6 +319,8 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     const images = prompts.flatMap((entry) => entry.images)
     const seenRefs = new Set<string>()
     const sessionRefs: ChatSessionRef[] = []
+    const seenAgentRefs = new Set<string>()
+    const agentRefs: ChatAgentRef[] = []
 
     for (const entry of prompts) {
       for (const ref of entry.sessionRefs ?? []) {
@@ -310,9 +329,16 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
           sessionRefs.push(ref)
         }
       }
+
+      for (const ref of entry.agentRefs ?? []) {
+        if (!seenAgentRefs.has(ref.agentId) && agentRefs.length < maxChatAgentRefs) {
+          seenAgentRefs.add(ref.agentId)
+          agentRefs.push(ref)
+        }
+      }
     }
 
-    return { text, display, images, sessionRefs }
+    return { text, display, images, sessionRefs, agentRefs }
   }
 
   const drain: ChatQueueActions['drain'] = async (id) => {
@@ -324,6 +350,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       maxImages: maxChatImages,
       maxImageBytes: maxChatImagesTotalBytes,
       maxSessionRefs: maxChatSessionRefs,
+      maxAgentRefs: maxChatAgentRefs,
     })
 
     if (!prompts.length) {
@@ -333,7 +360,14 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     const merged = mergeQueuedPrompts(prompts)
 
     try {
-      await send(id, merged.text, merged.images, merged.display, merged.sessionRefs)
+      await send(
+        id,
+        merged.text,
+        merged.images,
+        merged.display,
+        merged.sessionRefs,
+        merged.agentRefs,
+      )
     } catch (error) {
       // They stay queued: the user can fix the model or key, or take them back into the box
       unshiftQueuedPrompts(id, prompts)
@@ -360,17 +394,25 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
     }
   }
 
-  const enqueue: ChatQueueActions['enqueue'] = async (id, text, images, display, sessionRefs) => {
+  const enqueue: ChatQueueActions['enqueue'] = async (
+    id,
+    text,
+    images,
+    display,
+    sessionRefs,
+    agentRefs,
+  ) => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (!isBusy(id)) {
-      await send(id, body, attached, shown, refs)
+      await send(id, body, attached, shown, refs, parsedAgentRefs)
 
       return
     }
@@ -384,22 +426,31 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       ...(shown ? { display: shown } : {}),
       images: prepared.images,
       ...(refs.length ? { sessionRefs: refs } : {}),
+      ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
       mode: 'followUp',
     })
     emitQueue(id)
   }
 
-  const steer: ChatQueueActions['steer'] = async (id, text, images, display, sessionRefs) => {
+  const steer: ChatQueueActions['steer'] = async (
+    id,
+    text,
+    images,
+    display,
+    sessionRefs,
+    agentRefs,
+  ) => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (!isBusy(id)) {
-      await send(id, body, attached, shown, refs)
+      await send(id, body, attached, shown, refs, parsedAgentRefs)
 
       return false
     }
@@ -413,6 +464,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       ...(shown ? { display: shown } : {}),
       images: prepared.images,
       ...(refs.length ? { sessionRefs: refs } : {}),
+      ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
       mode: 'steer',
     })
     emitQueue(id)
@@ -451,6 +503,7 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       ...(prompt.display ? { display: prompt.display } : {}),
       images: [...prompt.images],
       sessionRefs: [...(prompt.sessionRefs ?? [])],
+      agentRefs: [...(prompt.agentRefs ?? [])],
     }
   }
 
@@ -467,7 +520,14 @@ export const createChatQueueActions = (deps: ChatQueueActionsDeps): ChatQueueAct
       emitQueue(id)
 
       try {
-        await send(id, prompt.text, prompt.images, prompt.display, prompt.sessionRefs)
+        await send(
+          id,
+          prompt.text,
+          prompt.images,
+          prompt.display,
+          prompt.sessionRefs,
+          prompt.agentRefs,
+        )
       } catch (error) {
         unshiftQueuedPrompts(id, [prompt])
         emitQueue(id)

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import type { ChatModelRef, ChatSessionRef } from '../../../shared/chat/chat.js'
+import type { AgentRow } from '../../../shared/agents/profile.js'
+import type { ChatAgentRef, ChatModelRef, ChatSessionRef } from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
 import type { ClipboardImages } from '../../composables/chat/attachments.js'
@@ -16,6 +18,7 @@ import { mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, defineAsyncComponent, nextTick, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
+import ITablerBotId from '~icons/tabler/bot-id'
 import ITablerCornerDownLeft from '~icons/tabler/corner-down-left'
 import ITablerFile from '~icons/tabler/file'
 import ITablerFolder from '~icons/tabler/folder'
@@ -33,6 +36,7 @@ import {
   chatImageBytesOf,
   chatImageExtensionOf,
   defaultChatContainerId,
+  maxChatAgentRefs,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
@@ -40,6 +44,8 @@ import {
 } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { appActions } from '../../actions/index.js'
+import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
+import { useAgents } from '../../composables/agents/use-agents.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
 import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
 import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
@@ -47,8 +53,11 @@ import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
 import {
+  countAgentRefs,
   countSessionRefs,
+  extractAgentRefs,
   extractSessionRefs,
+  searchMentionAgents,
   searchMentionSessions,
 } from '../../composables/chat/session-mentions.js'
 import {
@@ -59,6 +68,11 @@ import {
 } from '../../composables/chat/state.js'
 import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import {
+  isBuiltinAgentEnabled,
+  isBuiltinSquadEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
+import { useSquads } from '../../composables/squads/use-squads.js'
 import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { whenIdle } from '../../composables/when-idle.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
@@ -80,7 +94,13 @@ const ChatModelSwitchDialog = defineAsyncComponent(() => import('./ChatModelSwit
 
 /** Sending is emitted, not navigated: the URL already names the conversation. */
 const emit = defineEmits<{
-  send: [text: string, html: string, immediate: boolean, sessionRefs: ChatSessionRef[]]
+  send: [
+    text: string,
+    html: string,
+    immediate: boolean,
+    sessionRefs: ChatSessionRef[],
+    agentRefs: ChatAgentRef[],
+  ]
   cancelEdit: []
 }>()
 
@@ -120,53 +140,8 @@ const showConversationBrowser = () => {
   void browser.show()
 }
 
-const squadNotesActive = shallowRef<boolean | null>(null)
-const squadBoardActive = shallowRef<boolean | null>(null)
-
-watch(
-  () => activeChat.value?.session.id,
-  () => {
-    squadNotesActive.value = null
-    squadBoardActive.value = null
-  },
-)
-
-const stopSquadActivityWatch = api?.chat.onEvent((event) => {
-  const id = activeChat.value?.session.id
-
-  if (!id) {
-    return
-  }
-
-  if (event.type === 'squad-notes' && event.sessionId === id) {
-    squadNotesActive.value = event.notes.length > 0
-  } else if (event.type === 'squad-board' && event.sessionId === id) {
-    squadBoardActive.value = event.entries.length > 0
-  }
-})
-onUnmounted(() => stopSquadActivityWatch?.())
-
-const hasSquadWorkspaceActivity = computed(() => {
-  if (!activeChat.value?.session.squadId) {
-    return false
-  }
-
-  if (squadNotesActive.value === true || squadBoardActive.value === true) {
-    return true
-  }
-
-  if (squadNotesActive.value === false && squadBoardActive.value === false) {
-    return false
-  }
-
-  return activeChat.value.hasSquadActivity === true
-})
-
 const showSubagentsButton = computed(
-  () =>
-    !embedded.value &&
-    !chatDraft.value &&
-    Boolean(subagents.value.length || hasSquadWorkspaceActivity.value),
+  () => !embedded.value && !chatDraft.value && subagents.value.length > 0,
 )
 
 const subagentLabel = computed(() => activeChat.value?.session.subagentName ?? '')
@@ -178,7 +153,7 @@ const openSubagents = () => {
     panel.open({
       kind: 'subagents',
       sessionId: current.session.id,
-      squad: Boolean(current.session.squadId),
+      shared: true,
       title: current.session.squadId ? t('rightPanel.squad.title') : undefined,
     })
   }
@@ -473,6 +448,77 @@ const { rows: chatSkills, read: loadChatSkills } = createScopedList<
 
 const containerRoots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
 
+const mentionWorkspaces = computed<SettingsWorkspace[]>(() => {
+  const session = activeChat.value?.session
+
+  if (!session || embedded.value) {
+    return []
+  }
+
+  const container = containerById.value.get(session.containerId)
+  const roots = containerRoots.value
+
+  return container && roots.length
+    ? [{ id: container.id, name: container.name, roots: roots.map((root) => root.path) }]
+    : []
+})
+
+const mentionAgentsReady = computed(() => {
+  const session = activeChat.value?.session
+
+  if (!session || embedded.value) {
+    return false
+  }
+
+  return session.containerId === defaultChatContainerId || chatContainers.value.length > 0
+})
+
+const { rows: agentRows } = useAgents(mentionWorkspaces, mentionAgentsReady)
+const { rows: squadRows } = useSquads(mentionWorkspaces, mentionAgentsReady)
+
+const currentSquad = computed(() => {
+  const squadId = activeChat.value?.session.squadId
+
+  return squadId
+    ? (squadRows.value.find(
+        (row) => row.id === squadId && !row.error && isBuiltinSquadEnabled(row),
+      ) ?? null)
+    : null
+})
+
+const currentAgentRow = computed(() => {
+  const session = activeChat.value?.session
+  const agentId = session?.agentId ?? currentSquad.value?.leaderId ?? null
+
+  return agentId
+    ? (agentRows.value.find(
+        (row) => row.id === agentId && !row.error && isBuiltinAgentEnabled(row),
+      ) ?? null)
+    : null
+})
+
+const canMentionAgents = computed(() => {
+  if (embedded.value) {
+    return false
+  }
+
+  const globalMode = appSettings.value.toolToggles.delegate ?? 'always'
+
+  if (globalMode === 'off') {
+    return false
+  }
+
+  const row = currentAgentRow.value
+
+  if (!row) {
+    return true
+  }
+
+  const agentMode = row.profile.tools.delegate
+
+  return agentMode !== undefined && (agentMode === 'inherit' ? globalMode : agentMode) !== 'off'
+})
+
 const rootLocations = computed(() =>
   containerRoots.value.map((root) => ({ connectionId: root.connectionId, path: root.path })),
 )
@@ -745,6 +791,7 @@ const mentionIcons: Record<string, Component> = {
   file: ITablerFile,
   folder: ITablerFolder,
   session: ITablerMessageCircle,
+  agent: ITablerBotId,
 }
 
 /** Chips from before kinds existed carry none, so the trigger picks a stand-in. */
@@ -943,10 +990,40 @@ const sessionOptionsFor = (query: string): ListOption[] =>
     data: { kind: 'session' },
   }))
 
+const { nameOf: agentNameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
+
+const agentSourceLabel = (row: AgentRow) =>
+  row.source === 'workspace'
+    ? t('settings.agents.source.workspace', { name: row.workspace?.name ?? '' })
+    : t(`settings.agents.source.${row.source}`)
+
+const agentOptionsFor = (query: string): ListOption[] =>
+  searchMentionAgents({
+    agents: agentRows.value.filter(isBuiltinAgentEnabled),
+    squad: activeChat.value?.session.squadId ? currentSquad.value : null,
+    currentAgentId: activeChat.value?.session.agentId,
+    query,
+    sourceLabel: agentSourceLabel,
+    nameOf: agentNameOf,
+    descriptionOf: agentDescriptionOf,
+  }).map((entry) => ({
+    label: entry.label,
+    value: entry.id,
+    display: entry.label,
+    ...(entry.description ? { description: entry.description } : {}),
+    icon: mentionIcons.agent,
+    data: { kind: 'agent' },
+  }))
+
 const atOptions = async (query: string, range = ''): Promise<ListOptions> => {
+  const agentOptions = !range && canMentionAgents.value ? agentOptionsFor(query) : []
   const sessionOptions = range ? [] : sessionOptionsFor(query)
   const fileOptions = await searchFiles(query, range)
   const groups: ListOptions = []
+
+  if (agentOptions.length) {
+    groups.push({ type: 'group', label: t('chat.mention.agents'), options: agentOptions })
+  }
 
   if (sessionOptions.length) {
     groups.push({ type: 'group', label: t('chat.mention.sessions'), options: sessionOptions })
@@ -1064,9 +1141,28 @@ const sessionRefOver = computed(
   () => countSessionRefs(composerHtml.value, activeChat.value?.session.id) > maxChatSessionRefs,
 )
 
-const hasContent = computed(() =>
-  Boolean(chatComposer.value.trim() || chatAttachments.value.length),
-)
+const agentRefOver = computed(() => countAgentRefs(composerHtml.value) > maxChatAgentRefs)
+
+/** @agent chips alone are not a message: something must be asked of them. */
+const textWithoutAgentRefs = (text: string, refs: readonly ChatAgentRef[]) => {
+  let rest = text
+
+  for (const ref of refs) {
+    rest = rest.split(`@${ref.name}`).join('')
+  }
+
+  return rest.trim()
+}
+
+const hasContent = computed(() => {
+  const agentRefs = extractAgentRefs(composerHtml.value)
+
+  if (textWithoutAgentRefs(chatComposer.value, agentRefs) || chatAttachments.value.length) {
+    return true
+  }
+
+  return countSessionRefs(composerHtml.value, activeChat.value?.session.id) > 0
+})
 
 const sendBtnDisabled = computed(() => {
   if (!currentModel.value || chatCompacting.value) {
@@ -1151,8 +1247,13 @@ const submit = async (immediate = false) => {
 
     const text = hook.text.trim()
     const sessionRefs = extractSessionRefs(html, activeChat.value?.session.id)
+    const agentRefs = extractAgentRefs(html)
 
-    if (!text && !chatAttachments.value.length && !sessionRefs.length) {
+    if (
+      !textWithoutAgentRefs(text, agentRefs) &&
+      !chatAttachments.value.length &&
+      !sessionRefs.length
+    ) {
       return
     }
 
@@ -1165,7 +1266,7 @@ const submit = async (immediate = false) => {
     draftBeforeRecall = ''
 
     // The markup rides along so a failed send can put the chips back rather than their expansion
-    emit('send', text, html, immediate, sessionRefs)
+    emit('send', text, html, immediate, sessionRefs, agentRefs)
   } catch (error) {
     // Nothing left the box: a skill that could not be read names itself and the reader retries
     commandNotice.value = { text: errorText(error), error: true }
@@ -1270,6 +1371,10 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
     <p v-if="sessionRefOver" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
       {{ t('chat.sessionRef.limit', { max: maxChatSessionRefs }) }}
+    </p>
+
+    <p v-if="agentRefOver" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">
+      {{ t('chat.agentRef.limit', { max: maxChatAgentRefs }) }}
     </p>
 
     <p v-if="attachNotice.total" class="px-3 first:pbs-2 pbe-1 text-xs text-red-900">

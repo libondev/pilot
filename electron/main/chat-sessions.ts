@@ -1,4 +1,5 @@
 import type {
+  ChatAgentRef,
   ChatAnswer,
   ChatAnswers,
   ChatApprovalDecision,
@@ -77,6 +78,8 @@ import {
   isChatEffortLevel,
   isChatImageMimeType,
   isWorkspaceFile,
+  isValidAgentRef,
+  maxChatAgentRefs,
   maxChatImages,
   maxChatImagesTotalBytes,
   maxChatSessionRefs,
@@ -88,14 +91,13 @@ import {
 } from '../../shared/chat/draft-images.js'
 import { readPromptUpdates } from '../../shared/chat/prompt-updates.js'
 import {
-  deleteSquadNote,
-  hasSquadActivity,
-  renameSquadNote,
-  listLatestSquadBoard,
-  listSquadBoard,
-  listSquadNotes,
-  writeSquadNote,
-} from '../../shared/chat/squad-store.js'
+  deleteSharedNote,
+  renameSharedNote,
+  listLatestSharedBoard,
+  listSharedBoard,
+  listSharedNotes,
+  writeSharedNote,
+} from '../../shared/chat/shared-store.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { fileNameOf } from '../../shared/core/file-name.js'
@@ -125,9 +127,10 @@ import {
   broadcastSessions,
   emitMessages,
   emitMessagesReset,
+  messageRefOf,
   emitSession,
-  emitSquadBoard,
-  emitSquadNotes,
+  emitSharedBoard,
+  emitSharedNotes,
   emitState,
   listSubagentSummaries,
   listSummaries,
@@ -144,8 +147,8 @@ import {
   compactChatSession,
   regenerateChatTitle,
   setQueueDrain,
-  setSquadBoardPoster,
-  setSquadChildSettledHandler,
+  setSharedBoardPoster,
+  setChildSettledHandler,
   setSubagentHostFactory,
 } from './chat-run.js'
 import {
@@ -172,7 +175,7 @@ import { DEFAULT_IMAGE_LIMITS, fitChatImages, resolveImageLimits } from './image
 import { forgetInstructionAnnouncements } from './instructions.js'
 import { logError, logWarn } from './log.js'
 import { cachedModelProviders } from './model-providers.js'
-import { createSquadBoardRouter } from './squad-board-router.js'
+import { createSharedBoardRouter } from './shared-board-router.js'
 import { resolveSquadContext } from './squad-runtime.js'
 import { squadFor } from './squads.js'
 import { buildSubagentTimeline } from './subagent-timeline.js'
@@ -412,12 +415,56 @@ const asSessionRefs = (value: unknown): ChatSessionRef[] => {
   return refs
 }
 
-const readPrompt = (text: unknown, images: unknown, display?: unknown, sessionRefs?: unknown) => {
+const asAgentRefs = (value: unknown): ChatAgentRef[] => {
+  if (value === undefined) {
+    return []
+  }
+
+  if (!Array.isArray(value) || value.length > maxChatAgentRefs) {
+    throw invalidRequest('agent references')
+  }
+
+  const seen = new Set<string>()
+  const refs: ChatAgentRef[] = []
+
+  for (const entry of value) {
+    if (!isValidAgentRef(entry)) {
+      throw invalidRequest('agent references')
+    }
+
+    if (seen.has(entry.agentId)) {
+      continue
+    }
+
+    seen.add(entry.agentId)
+    refs.push({
+      agentId: entry.agentId,
+      name: entry.name.trim().slice(0, 200),
+    })
+  }
+
+  return refs
+}
+
+const readPrompt = (
+  text: unknown,
+  images: unknown,
+  display?: unknown,
+  sessionRefs?: unknown,
+  agentRefs?: unknown,
+) => {
   const attached = asImages(images)
   const refs = asSessionRefs(sessionRefs)
+  const agents = asAgentRefs(agentRefs)
   const body = asPrompt(text, attached.length > 0 || refs.length > 0)
 
-  return { attached, body, shown: asDisplay(display, body), sessionRefs: refs }
+  return {
+    attached,
+    body,
+    shown: asDisplay(display, body),
+    sessionRefs: refs,
+    agentRefs: agents,
+  }
 }
 
 /** Allow larger raw screenshots/BMPs at upload time; fitting shrinks them before storage. */
@@ -475,7 +522,7 @@ const subagentManager = createSubagentManager({
   load,
 })
 
-const squadBoardRouter = createSquadBoardRouter({
+const sharedBoardRouter = createSharedBoardRouter({
   readSession,
   listChildren: (parentId) => listSubagentSummaries(parentId),
   rootsOf: workspaceRootsOf,
@@ -514,12 +561,12 @@ const squadBoardRouter = createSquadBoardRouter({
       skipDispatchBoard: true,
     })
   },
-  emitBoard: emitSquadBoard,
+  emitBoard: emitSharedBoard,
 })
 
 const resetWakeupsIfUserRoot = (sessionId: string) => {
   if (!readChatSessionMeta(sessionId)?.parentSessionId) {
-    squadBoardRouter.resetWakeups(sessionId)
+    sharedBoardRouter.resetWakeups(sessionId)
   }
 }
 
@@ -1030,7 +1077,7 @@ const cancelImageRegeneration = (messageId: string, partId: string) => {
 }
 
 /** Claims the turn before any await; a failed start gives the claim back. */
-const switchVariant = (id: string, messageId: string, direction: unknown): ChatSessionState => {
+const switchVariant = (id: string, messageId: string, direction: unknown): void => {
   if (isBusy(id)) {
     throw new AppError('chat.busy')
   }
@@ -1045,14 +1092,16 @@ const switchVariant = (id: string, messageId: string, direction: unknown): ChatS
     throw failedFrom(error)
   }
 
-  // Every window showing this conversation saw the answer change, and its row carries a new timestamp
+  // The reply keeps its row, so a replace op finds it even when a window has only its newest page
   const next = load(id)
+  const message = next.messages.find((entry) => entry.id === messageId)
 
-  emitMessagesReset(next)
+  if (message) {
+    emitMessages(next.id, [{ op: 'replace', message: messageRefOf(message) }])
+  }
+
   emitState(next)
   broadcastSessions()
-
-  return stateOf(next)
 }
 
 /**
@@ -1398,8 +1447,8 @@ export const registerChatSessions = () => {
 
   setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
   setSubagentHostFactory((input) => subagentManager.forParent(input))
-  setSquadBoardPoster((input) => squadBoardRouter.post(input))
-  setSquadChildSettledHandler((session, outcome) => subagentManager.recordSettled(session, outcome))
+  setSharedBoardPoster((input) => sharedBoardRouter.post(input))
+  setChildSettledHandler((session, outcome) => subagentManager.recordSettled(session, outcome))
   setCascadeAbort((id) => {
     for (const childId of childSessionIdsOf(id)) {
       abortRun(childId, 'now')
@@ -1437,7 +1486,7 @@ export const registerChatSessions = () => {
   ipcMain.handle(ipcChannels.chat.subagentUsage, (_event, value: unknown) =>
     listDescendantUsageRows(asId(value)),
   )
-  const resolveSquadRootId = (value: unknown): string => {
+  const resolveSharedRootId = (value: unknown): string => {
     const id = asId(value)
     const meta = readChatSessionMeta(id)
 
@@ -1445,28 +1494,24 @@ export const registerChatSessions = () => {
       throw new AppError('chat.notFound')
     }
 
-    if (!meta.squadId) {
-      throw invalidRequest('squad session')
-    }
-
     return meta.parentSessionId ?? meta.id
   }
 
-  ipcMain.handle(ipcChannels.chat.squadNotes, (_event, value: unknown) =>
-    listSquadNotes(resolveSquadRootId(value)),
+  ipcMain.handle(ipcChannels.chat.sharedNotes, (_event, value: unknown) =>
+    listSharedNotes(resolveSharedRootId(value)),
   )
   ipcMain.handle(
-    ipcChannels.chat.saveSquadNote,
+    ipcChannels.chat.saveSharedNote,
     (_event, value: unknown, name: unknown, content: unknown) => {
-      const rootId = resolveSquadRootId(value)
+      const rootId = resolveSharedRootId(value)
 
       if (typeof name !== 'string' || typeof content !== 'string') {
-        throw invalidRequest('squad note')
+        throw invalidRequest('shared note')
       }
 
       try {
-        const note = writeSquadNote(rootId, { name, content, authorName: 'User' })
-        emitSquadNotes(rootId)
+        const note = writeSharedNote(rootId, { name, content, authorName: 'User' })
+        emitSharedNotes(rootId)
         return note
       } catch (error) {
         throw failedFrom(error)
@@ -1474,35 +1519,35 @@ export const registerChatSessions = () => {
     },
   )
   ipcMain.handle(
-    ipcChannels.chat.renameSquadNote,
+    ipcChannels.chat.renameSharedNote,
     (_event, value: unknown, oldName: unknown, nextName: unknown) => {
-      const rootId = resolveSquadRootId(value)
+      const rootId = resolveSharedRootId(value)
 
       if (typeof oldName !== 'string' || typeof nextName !== 'string') {
-        throw invalidRequest('squad note name')
+        throw invalidRequest('shared note name')
       }
 
       try {
-        const note = renameSquadNote(rootId, oldName, nextName)
-        emitSquadNotes(rootId)
+        const note = renameSharedNote(rootId, oldName, nextName)
+        emitSharedNotes(rootId)
         return note
       } catch (error) {
         throw failedFrom(error)
       }
     },
   )
-  ipcMain.handle(ipcChannels.chat.deleteSquadNote, (_event, value: unknown, name: unknown) => {
-    const rootId = resolveSquadRootId(value)
+  ipcMain.handle(ipcChannels.chat.deleteSharedNote, (_event, value: unknown, name: unknown) => {
+    const rootId = resolveSharedRootId(value)
 
     if (typeof name !== 'string') {
-      throw invalidRequest('squad note name')
+      throw invalidRequest('shared note name')
     }
 
     try {
-      const deleted = deleteSquadNote(rootId, name)
+      const deleted = deleteSharedNote(rootId, name)
 
       if (deleted) {
-        emitSquadNotes(rootId)
+        emitSharedNotes(rootId)
       }
 
       return deleted
@@ -1510,41 +1555,18 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
   })
-  ipcMain.handle(ipcChannels.chat.squadBoard, (_event, value: unknown, fromSeq: unknown) => {
-    const rootId = resolveSquadRootId(value)
+  ipcMain.handle(ipcChannels.chat.sharedBoard, (_event, value: unknown, fromSeq: unknown) => {
+    const rootId = resolveSharedRootId(value)
 
     if (fromSeq === undefined) {
-      return listLatestSquadBoard(rootId, 500)
+      return listLatestSharedBoard(rootId, 500)
     }
 
     if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 1) {
       throw invalidRequest('fromSeq')
     }
 
-    return listSquadBoard(rootId, fromSeq, 500)
-  })
-  ipcMain.handle(ipcChannels.chat.postSquadBoard, async (_event, value: unknown, body: unknown) => {
-    const rootId = resolveSquadRootId(value)
-
-    if (typeof body !== 'string') {
-      throw invalidRequest('squad board body')
-    }
-
-    try {
-      const outcome = await squadBoardRouter.post({
-        rootSessionId: rootId,
-        authorSessionId: null,
-        authorAgentId: null,
-        authorName: 'User',
-        kind: 'note',
-        body,
-        isUser: true,
-      })
-
-      return outcome.entry
-    } catch (error) {
-      throw failedFrom(error)
-    }
+    return listSharedBoard(rootId, fromSeq, 500)
   })
   ipcMain.handle(ipcChannels.chat.usageOverview, () =>
     usageOverview(listChatUsageRows(), readModelProviders()),
@@ -1610,7 +1632,6 @@ export const registerChatSessions = () => {
         draft: readChatDraft(id) ?? null,
         hasDraftImages: hasDraftImages(id),
         subagents: listSubagentSummaries(id),
-        hasSquadActivity: Boolean(view.session.squadId && hasSquadActivity(id)),
       }
     } catch (error) {
       throw failedFrom(error)
@@ -1772,6 +1793,7 @@ export const registerChatSessions = () => {
       display: unknown,
       sessionRefs: unknown,
       squadId: unknown,
+      agentRefs: unknown,
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
@@ -1787,6 +1809,7 @@ export const registerChatSessions = () => {
         display,
         sessionRefs,
         squadId,
+        agentRefs,
       )
     },
   )
@@ -1800,11 +1823,12 @@ export const registerChatSessions = () => {
       images: unknown,
       display: unknown,
       sessionRefs: unknown,
+      agentRefs: unknown,
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return send(sessionId, text, images, display, sessionRefs)
+      return send(sessionId, text, images, display, sessionRefs, agentRefs)
     },
   )
 
@@ -1817,11 +1841,12 @@ export const registerChatSessions = () => {
       images: unknown,
       display: unknown,
       sessionRefs: unknown,
+      agentRefs: unknown,
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return enqueue(sessionId, text, images, display, sessionRefs)
+      return enqueue(sessionId, text, images, display, sessionRefs, agentRefs)
     },
   )
 
@@ -1834,11 +1859,12 @@ export const registerChatSessions = () => {
       images: unknown,
       display: unknown,
       sessionRefs: unknown,
+      agentRefs: unknown,
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return steer(sessionId, text, images, display, sessionRefs)
+      return steer(sessionId, text, images, display, sessionRefs, agentRefs)
     },
   )
 
@@ -1882,6 +1908,7 @@ export const registerChatSessions = () => {
       images: unknown,
       display: unknown,
       sessionRefs: unknown,
+      agentRefs: unknown,
     ) => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
@@ -1893,6 +1920,7 @@ export const registerChatSessions = () => {
         images,
         display,
         sessionRefs,
+        agentRefs,
       )
     },
   )
@@ -2097,7 +2125,7 @@ export const registerChatSessions = () => {
     }
 
     forgetInstructionAnnouncements(id)
-    squadBoardRouter.resetWakeups(id)
+    sharedBoardRouter.resetWakeups(id)
     closeTabsOfSession(id)
     emitSessionEnd(id, 'other', roots)
     broadcastSessions()
@@ -2133,7 +2161,7 @@ export const registerChatSessions = () => {
 
     dropRuntime(id)
     clearRunSettledListeners(id)
-    squadBoardRouter.resetWakeups(id)
+    sharedBoardRouter.resetWakeups(id)
 
     try {
       deleteChatSession(id, instanceId())

@@ -39,7 +39,11 @@ const handleEvent = (event: ChatEvent) => {
     return
   }
 
-  if (event.type === 'subagents' || event.type === 'squad-notes' || event.type === 'squad-board') {
+  if (
+    event.type === 'subagents' ||
+    event.type === 'shared-notes' ||
+    event.type === 'shared-board'
+  ) {
     return
   }
 

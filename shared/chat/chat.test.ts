@@ -1,7 +1,9 @@
 import type { ChatPart } from './chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import {
+  agentRefsOf,
   historyEntryOf,
+  messageShownSizeOf,
   maxChatImageBytes,
   outputRateOf,
   pageOfMessages,
@@ -481,5 +483,55 @@ describe('history pages', () => {
     const long = historyEntryOf({ ...message(2, 'x'.repeat(200)), role: 'user' })
 
     expect(long.prompt?.text).toBe(`${'x'.repeat(120)}…`)
+  })
+})
+
+describe('agent reference parts', () => {
+  const agentPart = { id: 'a1', type: 'agent-ref' as const, agentId: 'worker', name: 'Worker' }
+  const promptPart = {
+    id: 'p1',
+    type: 'prompt' as const,
+    text: 'check it',
+    agentRefs: [agentPart],
+  }
+
+  it('keeps valid agent-ref parts and drops invalid ones', () => {
+    const read = parseChatParts(
+      JSON.stringify([
+        agentPart,
+        { id: 'bad', type: 'agent-ref', agentId: 'has space', name: 'Bad' },
+        { id: 'bad2', type: 'agent-ref', agentId: 'worker' },
+      ]),
+    )
+
+    expect(read).toEqual([agentPart])
+  })
+
+  it('keeps valid agentRefs on a prompt part and rejects invalid entries', () => {
+    expect(parseChatParts(JSON.stringify([promptPart]))).toEqual([promptPart])
+    expect(
+      parseChatParts(
+        JSON.stringify([
+          {
+            ...promptPart,
+            agentRefs: [{ id: 'x', type: 'agent-ref', agentId: '', name: 'X' }],
+          },
+        ]),
+      ),
+    ).toEqual([])
+  })
+
+  it('finds agent-ref parts and sizes them', () => {
+    const message: ChatMessage = {
+      id: 'm1',
+      role: 'user',
+      seq: 1,
+      content: 'check it',
+      createdAt: '2026-01-01T00:00:00Z',
+      parts: [agentPart, promptPart],
+    }
+
+    expect(agentRefsOf(message)).toEqual([agentPart])
+    expect(messageShownSizeOf(message)).toBeGreaterThan(128 + 'check it'.length)
   })
 })

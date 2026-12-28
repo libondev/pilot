@@ -3,9 +3,9 @@ import type {
   ChatQuestion,
   ChatSubagentSummary,
   ChatTodo,
-  SquadBoardEntry,
-  SquadBoardKind,
-  SquadNote,
+  SharedBoardEntry,
+  SharedBoardKind,
+  SharedNote,
 } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
@@ -131,36 +131,36 @@ export type SubagentReadResult = {
   messages: readonly { seq: number; role: 'user' | 'assistant'; text: string; error?: string }[]
 }
 
-export type SquadBoardWakeFailure = {
+export type SharedBoardWakeFailure = {
   target: string
   reason: string
 }
 
-export type SquadBoardPostResult = {
-  entry: SquadBoardEntry
+export type SharedBoardPostResult = {
+  entry: SharedBoardEntry
   woken: string[]
   skippedBudget: string[]
-  failed: SquadBoardWakeFailure[]
+  failed: SharedBoardWakeFailure[]
   ignoredMentions: string[]
   availableTargets: string[]
   truncated: boolean
   peerDisabled: boolean
 }
 
-export type SquadToolsHost = {
+export type SharedToolsHost = {
   notes: {
-    list: () => readonly SquadNote[]
-    read: (name: string) => SquadNote | null
-    write: (name: string, content: string, expectedUpdatedAt?: string) => SquadNote
-    append: (name: string, content: string) => SquadNote
+    list: () => readonly SharedNote[]
+    read: (name: string) => SharedNote | null
+    write: (name: string, content: string, expectedUpdatedAt?: string) => SharedNote
+    append: (name: string, content: string) => SharedNote
     delete: (name: string) => boolean
   }
   board: {
-    list: (fromSeq?: number, limit?: number) => readonly SquadBoardEntry[]
+    list: (fromSeq?: number, limit?: number) => readonly SharedBoardEntry[]
     post: (
-      kind: Exclude<SquadBoardKind, 'dispatch'>,
+      kind: Exclude<SharedBoardKind, 'dispatch'>,
       body: string,
-    ) => Promise<SquadBoardPostResult> | SquadBoardPostResult
+    ) => Promise<SharedBoardPostResult> | SharedBoardPostResult
   }
 }
 
@@ -196,7 +196,7 @@ export type ToolHost = {
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
   subagents?: SubagentHost
-  squad?: SquadToolsHost
+  shared?: SharedToolsHost
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>

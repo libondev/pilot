@@ -1,4 +1,4 @@
 export const delegateName = 'delegate'
 export const subagentName = 'subagent'
-export const squadNoteName = 'squad_note'
-export const squadBoardName = 'squad_board'
+export const sharedNoteName = 'shared_note'
+export const sharedBoardName = 'shared_board'

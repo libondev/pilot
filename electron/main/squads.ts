@@ -2,11 +2,14 @@ import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SquadRow } from '../../shared/squads/squad.js'
 import { ipcMain } from 'electron'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { toggledOff } from '../../shared/settings/toggles.js'
 import { defaultSquadMaxWakeups, fallbackSquadId, isSquadId } from '../../shared/squads/squad.js'
 import { broadcastToWindows } from './broadcast.js'
 import { builtinSquadsDir } from './builtin-assets.js'
 import { createMarkdownCatalog } from './markdown-catalog.js'
 import { markdownStem } from './markdown.js'
+import { currentSettings } from './settings-store.js'
 import { parseSquadDocument, parseSquadInput, serializeSquadDocument } from './squads-file.js'
 
 const catalog = createMarkdownCatalog({
@@ -33,6 +36,8 @@ const catalog = createMarkdownCatalog({
     maxWakeups: defaultSquadMaxWakeups,
     prompt: '',
   }),
+  disabled: (row) =>
+    row.source === 'builtin' && toggledOff(currentSettings()[settingsKeys.squads.toggles], row.id),
 })
 
 export const squadFor = (

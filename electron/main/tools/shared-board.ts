@@ -1,19 +1,19 @@
 import * as z from 'zod'
-import { maxBoardBodyLength } from '../../../shared/chat/squad-store.js'
+import { maxBoardBodyLength } from '../../../shared/chat/shared-store.js'
 import { messageOf } from '../../../shared/core/guards.js'
-import { squadBoardName } from '../../../shared/tools/delegate.js'
+import { sharedBoardName } from '../../../shared/tools/delegate.js'
 import { defineTool, textResult } from './define.js'
 
 const defaultReadLimit = 30
 const maxPreviewBodyLength = 2_000
 
-export const squadBoardModule = defineTool({
-  name: squadBoardName,
-  label: 'Squad Board',
+export const sharedBoardModule = defineTool({
+  name: sharedBoardName,
+  label: 'Shared Board',
   group: 'chat',
   defaultMode: 'always',
   description:
-    'Read or post concise updates on the current squad conversation’s append-only team board. Mention `@<agent-id>` or `@leader` in the body to wake that teammate.',
+    'Read or post concise updates on the current conversation’s append-only shared board. Mention `@<agent-id>` or `@leader` in the body to wake that teammate.',
   schema: z.object({
     action: z
       .enum(['read', 'post'])
@@ -36,17 +36,17 @@ export const squadBoardModule = defineTool({
       .describe('Message body for post. Use `@<agent-id>` or `@leader` to wake a teammate.'),
   }),
   execute: async (params, host) => {
-    if (!host.squad) {
-      return textResult('Squad board is only available inside a squad conversation.', true)
+    if (!host.shared) {
+      return textResult('Shared board is unavailable in this conversation.', true)
     }
 
     try {
       if (params.action === 'read') {
         const limit = params.limit ?? defaultReadLimit
-        const fetched = host.squad.board.list(params.from_seq, limit + 1)
+        const fetched = host.shared.board.list(params.from_seq, limit + 1)
 
         if (!fetched.length) {
-          return textResult('No squad board entries.')
+          return textResult('No shared board entries.')
         }
 
         const hasMore = fetched.length > limit
@@ -63,7 +63,7 @@ export const squadBoardModule = defineTool({
         if (hasMore) {
           const nextSeq = entries[entries.length - 1].seq + 1
           lines.push(
-            `(More entries available — call \`squad_board\` with action="read" and from_seq=${nextSeq}.)`,
+            `(More entries available — call \`shared_board\` with action="read" and from_seq=${nextSeq}.)`,
           )
         }
 
@@ -76,12 +76,12 @@ export const squadBoardModule = defineTool({
         return textResult('The "post" action requires a body.', true)
       }
 
-      const outcome = await host.squad.board.post(params.kind ?? 'update', body)
-      const notes = [`Posted #${outcome.entry.seq} [${outcome.entry.kind}] to the squad board.`]
+      const outcome = await host.shared.board.post(params.kind ?? 'update', body)
+      const notes = [`Posted #${outcome.entry.seq} [${outcome.entry.kind}] to the shared board.`]
 
       if (outcome.truncated) {
         notes.push(
-          `Body exceeded ${maxBoardBodyLength} chars and was truncated; split long updates or use \`squad_note\`.`,
+          `Body exceeded ${maxBoardBodyLength} chars and was truncated; split long updates or use \`shared_note\`.`,
         )
       }
 
@@ -102,7 +102,9 @@ export const squadBoardModule = defineTool({
       }
 
       if (outcome.peerDisabled) {
-        notes.push('Peer @mention wakeups are disabled for this squad; the note stays passive.')
+        notes.push(
+          'Peer @mention wakeups are disabled for this conversation; the note stays passive.',
+        )
       }
 
       if (outcome.ignoredMentions.length) {
@@ -112,7 +114,7 @@ export const squadBoardModule = defineTool({
           const valid = outcome.availableTargets.map((id) => `@${id}`).join(', ')
           notes.push(`Ignored unknown mentions: ${list} (available: ${valid}).`)
         } else {
-          notes.push(`Ignored mentions (${list}): squad roster is empty.`)
+          notes.push(`Ignored mentions (${list}): the shared roster is empty.`)
         }
       }
 

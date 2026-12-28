@@ -68,7 +68,11 @@ onMounted(() => scheduleMeasure(measure))
 </script>
 
 <template>
-  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col" @chat-find-reveal="expand">
+  <div
+    v-if="text"
+    class="chat-prompt-text flex bg-inherit min-w-0 flex-col"
+    @chat-find-reveal="expand"
+  >
     <div
       ref="clipRef"
       class="min-w-0 overflow-hidden"
@@ -84,7 +88,7 @@ onMounted(() => scheduleMeasure(measure))
       v-if="overflowing"
       type="button"
       :aria-expanded="expanded"
-      class="chat-prompt-text--toggle bg-gray-100 aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
+      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
       @click="toggle"
     >
       <span>{{ expanded ? t('chat.prompt.less') : t('chat.prompt.more') }}</span>

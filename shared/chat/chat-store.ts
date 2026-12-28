@@ -1,5 +1,6 @@
 import type { AgentToolSnapshot } from '../tools/tool-catalog.js'
 import type {
+  ChatAgentRef,
   ChatContainer,
   ChatContainerKind,
   ChatDraft,
@@ -1675,6 +1676,7 @@ type BeginRunInput = {
   display?: string
   images?: readonly ChatImage[]
   sessionRefs?: readonly ChatSessionRef[]
+  agentRefs?: readonly ChatAgentRef[]
 }
 
 const partsOfImages = (images: readonly ChatImage[] | undefined): ChatPart[] =>
@@ -1692,6 +1694,14 @@ const partsOfSessionRefs = (refs: readonly ChatSessionRef[] | undefined): ChatPa
     type: 'session-ref' as const,
     sessionId: ref.sessionId,
     title: ref.title,
+  }))
+
+const partsOfAgentRefs = (refs: readonly ChatAgentRef[] | undefined): ChatPart[] =>
+  (refs ?? []).map((ref) => ({
+    id: randomUUID(),
+    type: 'agent-ref' as const,
+    agentId: ref.agentId,
+    name: ref.name,
   }))
 
 /**
@@ -1746,7 +1756,11 @@ const beginRunIn = (db: DatabaseSync, input: BeginRunInput) => {
   const provisional = !session.title
   const title = session.title || titleFromPrompt(prompt)
 
-  const attachments = [...partsOfImages(input.images), ...partsOfSessionRefs(input.sessionRefs)]
+  const attachments = [
+    ...partsOfImages(input.images),
+    ...partsOfSessionRefs(input.sessionRefs),
+    ...partsOfAgentRefs(input.agentRefs),
+  ]
 
   insertMessage(db, {
     id: randomUUID(),
@@ -2371,6 +2385,7 @@ export const beginEditRun = (input: {
   /** An edit replaces the row's parts with these. */
   images?: readonly ChatImage[]
   sessionRefs?: readonly ChatSessionRef[]
+  agentRefs?: readonly ChatAgentRef[]
 }) =>
   transaction(() => {
     const db = chatDatabase()
@@ -2392,6 +2407,7 @@ export const beginEditRun = (input: {
       ...(text ? [{ id: randomUUID(), type: 'text' as const, text }] : []),
       ...partsOfImages(input.images),
       ...partsOfSessionRefs(input.sessionRefs),
+      ...partsOfAgentRefs(input.agentRefs),
     ]
 
     const storedDisplay = input.display && input.display !== text ? input.display : null
@@ -2464,6 +2480,7 @@ type StartSessionInput = {
   display?: string
   images?: readonly ChatImage[]
   sessionRefs?: readonly ChatSessionRef[]
+  agentRefs?: readonly ChatAgentRef[]
   runId: string
   owner: string
   replyId: string
@@ -2513,6 +2530,7 @@ export const startSession = (input: StartSessionInput) => {
       ...(input.display ? { display: input.display } : {}),
       ...(input.images ? { images: input.images } : {}),
       ...(input.sessionRefs?.length ? { sessionRefs: input.sessionRefs } : {}),
+      ...(input.agentRefs?.length ? { agentRefs: input.agentRefs } : {}),
     })
 
     db.prepare('delete from drafts where id = ?').run(id)

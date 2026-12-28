@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import type { ChatMessage, ChatQueuedPrompt, ChatSessionRef } from '../../../shared/chat/chat.js'
+import type {
+  ChatAgentRef,
+  ChatMessage,
+  ChatQueuedPrompt,
+  ChatSessionRef,
+} from '../../../shared/chat/chat.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, watch } from 'vue'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import ITablerX from '~icons/tabler/x'
-import { imagesOf, promptTextOf, sessionRefsOf } from '../../../shared/chat/chat.js'
+import { agentRefsOf, imagesOf, promptTextOf, sessionRefsOf } from '../../../shared/chat/chat.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { provideChatTranscript } from '../../contexts/chat-transcript.js'
 import { errorText } from '../../i18n/errors.js'
@@ -161,8 +166,14 @@ const steerText = (prompt: ChatQueuedPrompt) => {
   return prompt.imageCount ? t('chat.imageCount', { count: prompt.imageCount }) : ''
 }
 
-const send = (text: string, html: string, immediate: boolean, sessionRefs: ChatSessionRef[]) => {
-  void chat.send(text, html, { immediate, sessionRefs })
+const send = (
+  text: string,
+  html: string,
+  immediate: boolean,
+  sessionRefs: ChatSessionRef[],
+  agentRefs: ChatAgentRef[],
+) => {
+  void chat.send(text, html, { immediate, sessionRefs, agentRefs })
 }
 </script>
 
@@ -224,6 +235,7 @@ const send = (text: string, html: string, immediate: boolean, sessionRefs: ChatS
               :display="segment.part.display"
               :images="segment.part.images"
               :session-refs="segment.part.sessionRefs"
+              :agent-refs="segment.part.agentRefs"
               :message-id="item.id"
             />
 
@@ -257,6 +269,7 @@ const send = (text: string, html: string, immediate: boolean, sessionRefs: ChatS
           :text="promptTextOf(item)"
           :images="imagesOf(item)"
           :session-refs="sessionRefsOf(item)"
+          :agent-refs="agentRefsOf(item)"
         />
       </template>
     </PBubbleGroup>

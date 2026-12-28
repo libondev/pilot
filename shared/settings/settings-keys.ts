@@ -101,6 +101,12 @@ export const settingsKeys = {
     files: 'commands.files',
     toggles: 'commands.toggles',
   },
+  agents: {
+    toggles: 'agents.toggles',
+  },
+  squads: {
+    toggles: 'squads.toggles',
+  },
   actions: {
     toggles: 'actions.toggles',
   },

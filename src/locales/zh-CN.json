@@ -189,6 +189,7 @@
     },
     "mention": {
       "actions": "应用操作",
+      "agents": "智能体",
       "builtin": "内置命令",
       "commands": "命令",
       "files": "文件",
@@ -202,6 +203,12 @@
       "deleted": "引用的会话已被删除",
       "count": "{count} 个引用会话",
       "limit": "一条消息最多引用 {max} 个会话，多余的已跳过"
+    },
+    "agentRef": {
+      "open": "打开子智能体：{name}",
+      "missing": "{name} 还没有子会话",
+      "count": "{count} 个提及智能体",
+      "limit": "一条消息最多 {'@'} {max} 个智能体，多余的已跳过"
     },
     "insert": {
       "label": "添加",
@@ -232,7 +239,6 @@
       "migrate": "把其他工具的规则、命令、技能和 Agent 迁移过来",
       "plan": "只做调研并给出实施计划，不修改任何内容",
       "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构",
-      "review": "基于证据审查当前改动，按严重度输出报告，不修改文件",
       "pull": "拉取远端的最新改动",
       "push": "推送当前分支到远端",
       "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
@@ -252,13 +258,17 @@
       },
       "worker": {
         "name": "执行助手",
-        "description": "在独立上下文中专注完成代码实现与文件编辑"
+        "description": "在独立上下文中完成代码实现、验证与文件编辑"
+      },
+      "reviewer": {
+        "name": "审查助手",
+        "description": "在独立上下文中基于证据审查当前改动，按严重度输出问题，不修改文件"
       }
     },
     "builtinSquads": {
       "dev-team": {
         "name": "开发小队",
-        "description": "由主控协调探索助手与执行助手协作的默认小队"
+        "description": "由主控协调探索助手、执行助手与审查助手的默认小队"
       }
     },
     "discard": {
@@ -887,9 +897,10 @@
     },
     "squad": {
       "title": "小队",
-      "open": "打开小队面板",
+      "open": "打开小队面板"
+    },
+    "shared": {
       "tabs": {
-        "members": "成员",
         "notes": "文档"
       },
       "notes": {
@@ -898,15 +909,12 @@
         "deleteDescription": "删除 {name}？此操作无法撤销。",
         "deleteConfirm": "删除",
         "exists": "已存在名为 {name} 的文档",
-        "updatedExternally": "{name} 已被小队成员修改，你继续保存会覆盖对方的改动。",
+        "updatedExternally": "{name} 已被其他成员修改，你继续保存会覆盖对方的改动。",
         "saving": "保存中…",
         "saved": "已保存",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "主控与所有小队成员共享的公共文档内容…",
-        "empty": "还没有共享文档，可在这里新建或由成员写入"
-      },
-      "board": {
-        "placeholder": "发送动态… 可用 {'@'}agent-id 或 {'@'}leader 唤醒成员"
+        "contentPlaceholder": "主控与所有子智能体共享的公共文档内容…",
+        "empty": "还没有共享文档，可在这里新建或由子智能体写入"
       }
     }
   },
@@ -980,6 +988,7 @@
     },
     "agents": {
       "add": "新建智能体",
+      "builtinToggle": "启用或禁用内置智能体 {name}",
       "addTitle": "新建智能体",
       "cancel": "取消",
       "close": "关闭",
@@ -1081,6 +1090,7 @@
     },
     "squads": {
       "add": "新建小队",
+      "builtinToggle": "启用或禁用内置小队 {name}",
       "addTitle": "新建小队",
       "edit": "编辑小队",
       "editTitle": "编辑小队",
@@ -1707,13 +1717,13 @@
       "description": "将独立任务指派给当前成员列表中的智能体；子会话使用该智能体自身的模型、思考强度、工具、技能和指令",
       "label": "委派任务"
     },
-    "squad_note": {
-      "description": "查看、读取、写入、追加或删除当前小队会话的共享文档",
-      "label": "读写小队文档"
+    "shared_note": {
+      "description": "查看、读取、写入、追加或删除当前对话的共享文档",
+      "label": "读写共享文档"
     },
-    "squad_board": {
-      "description": "读取或发布当前小队会话的团队动态更新",
-      "label": "读写小队动态"
+    "shared_board": {
+      "description": "读取或发布当前对话的共享动态更新",
+      "label": "读写共享动态"
     },
     "advisor": {
       "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",

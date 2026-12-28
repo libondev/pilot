@@ -1,14 +1,13 @@
 <script setup lang="ts">
-import type { SquadNote } from '../../../shared/chat/chat.js'
+import type { SharedNote } from '../../../shared/chat/chat.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerFileText from '~icons/tabler/file-text'
 import ITablerPlus from '~icons/tabler/plus'
-import ITablerSend from '~icons/tabler/send'
 import ITablerTimeline from '~icons/tabler/timeline'
 import ITablerX from '~icons/tabler/x'
-import { useSquadWorkspace } from '../../composables/chat/use-squad-workspace.js'
+import { useSharedWorkspace } from '../../composables/chat/use-shared-workspace.js'
 import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { errorText } from '../../i18n/errors.js'
@@ -22,7 +21,7 @@ const props = defineProps<{ target: PanelTarget }>()
 const { t } = useI18n()
 
 const parentId = computed(() => (props.target.kind === 'subagents' ? props.target.sessionId : ''))
-const isSquad = computed(() => props.target.kind === 'subagents' && props.target.squad === true)
+const shared = computed(() => props.target.kind === 'subagents' && props.target.shared === true)
 
 const activeTab = shallowRef<'members' | 'notes' | 'timeline'>('timeline')
 const selectedId = shallowRef('')
@@ -32,10 +31,9 @@ const {
   saveNote,
   renameNote: renameSavedNote,
   deleteNote,
-  postBoard,
-} = useSquadWorkspace(
+} = useSharedWorkspace(
   () => parentId.value,
-  () => isSquad.value,
+  () => shared.value,
 )
 
 const viewValue = computed(() =>
@@ -56,6 +54,14 @@ const handleSelect = (value: string) => {
 watch(
   items,
   (list) => {
+    const focusId = props.target.kind === 'subagents' ? props.target.childId : undefined
+
+    if (focusId && list.some((item) => item.id === focusId)) {
+      activeTab.value = 'members'
+      selectedId.value = focusId
+      return
+    }
+
     if (list.some((item) => item.id === selectedId.value)) {
       return
     }
@@ -64,6 +70,17 @@ watch(
       list.find((item) => item.waiting) ?? list.find((item) => item.running) ?? list.at(0)
 
     selectedId.value = next?.id ?? ''
+  },
+  { immediate: true },
+)
+
+watch(
+  () => (props.target.kind === 'subagents' ? props.target.childId : undefined),
+  (childId) => {
+    if (childId && items.value.some((item) => item.id === childId)) {
+      activeTab.value = 'members'
+      selectedId.value = childId
+    }
   },
   { immediate: true },
 )
@@ -83,8 +100,8 @@ const saveState = shallowRef<'idle' | 'saving' | 'saved'>('idle')
 
 const saveLabel = computed(() =>
   saveState.value === 'saving'
-    ? t('rightPanel.squad.notes.saving')
-    : t('rightPanel.squad.notes.saved'),
+    ? t('rightPanel.shared.notes.saving')
+    : t('rightPanel.shared.notes.saved'),
 )
 
 let contentTimer: ReturnType<typeof setTimeout> | undefined
@@ -157,7 +174,7 @@ watch(noteContentDraft, (content) => {
   }, 500)
 })
 
-const openNote = (note: SquadNote) => {
+const openNote = (note: SharedNote) => {
   flushContent()
   activeNoteName.value = note.name
   syncedContent.value = note.content
@@ -170,7 +187,7 @@ const renameNote = async (oldName: string, next: string) => {
   contentTimer = undefined
 
   if (notes.value.some((note) => note.name === next)) {
-    useMessage(t('rightPanel.squad.notes.exists', { name: next }), { variant: 'error' })
+    useMessage(t('rightPanel.shared.notes.exists', { name: next }), { variant: 'error' })
     void discardPendingNewNote(oldName)
     return
   }
@@ -319,7 +336,7 @@ watch(notes, (list) => {
   }
 
   syncedContent.value = updated.content
-  useMessage(t('rightPanel.squad.notes.updatedExternally', { name: updated.name }), {
+  useMessage(t('rightPanel.shared.notes.updatedExternally', { name: updated.name }), {
     variant: 'warning',
   })
 
@@ -336,7 +353,7 @@ watch(notes, (list) => {
 })
 
 const deleteDescription = computed(() =>
-  t('rightPanel.squad.notes.deleteDescription', { name: pendingDeleteNote.value }),
+  t('rightPanel.shared.notes.deleteDescription', { name: pendingDeleteNote.value }),
 )
 
 const handleDeleteNote = async () => {
@@ -361,59 +378,12 @@ const handleDeleteNote = async () => {
     useMessage(errorText(cause), { variant: 'error' })
   }
 }
-
-// Board state
-const boardDraft = shallowRef('')
-const boardPosting = shallowRef(false)
-const boardInputRef = shallowRef<{ focus: () => void }>()
-
-const quickMentionTargets = computed(() => {
-  const seen = new Set<string>(['leader'])
-  const targets = ['leader']
-
-  for (const item of items.value) {
-    if (item.agentId && !seen.has(item.agentId)) {
-      seen.add(item.agentId)
-      targets.push(item.agentId)
-    }
-  }
-
-  return targets
-})
-
-const insertMention = (target: string) => {
-  const token = `@${target} `
-  const current = boardDraft.value
-
-  boardDraft.value =
-    current && !current.endsWith(' ') ? `${current} ${token}` : `${current}${token}`
-  boardInputRef.value?.focus()
-}
-
-const handlePostBoard = async () => {
-  const body = boardDraft.value.trim()
-
-  if (!body || boardPosting.value) {
-    return
-  }
-
-  boardPosting.value = true
-
-  try {
-    await postBoard(body)
-    boardDraft.value = ''
-  } catch (cause) {
-    useMessage(errorText(cause), { variant: 'error' })
-  } finally {
-    boardPosting.value = false
-  }
-}
 </script>
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <SubagentHeader
-      v-if="isSquad || items.length"
+      v-if="shared || items.length"
       :items="items"
       :selected-id="viewValue"
       @select="handleSelect"
@@ -424,9 +394,9 @@ const handlePostBoard = async () => {
           <ITablerTimeline class="size-em" />
           {{ t('rightPanel.subagents.timeline') }}
         </PToggleButton>
-        <PToggleButton v-if="isSquad" value="notes">
+        <PToggleButton v-if="shared" value="notes">
           <ITablerFileText class="size-em" />
-          {{ t('rightPanel.squad.tabs.notes') }}
+          {{ t('rightPanel.shared.tabs.notes') }}
         </PToggleButton>
         <span class="h-4 w-px shrink-0 self-center bg-gray-400" />
       </template>
@@ -447,9 +417,9 @@ const handlePostBoard = async () => {
       <div class="flex min-h-0 flex-1 flex-col">
         <PPopconfirm
           trigger-selector="[data-remove-note]"
-          :heading="t('rightPanel.squad.notes.delete')"
+          :heading="t('rightPanel.shared.notes.delete')"
           :description="deleteDescription"
-          :confirm-text="t('rightPanel.squad.notes.deleteConfirm')"
+          :confirm-text="t('rightPanel.shared.notes.deleteConfirm')"
           confirm-variant="error"
           position="bottom-end"
         >
@@ -458,8 +428,8 @@ const handlePostBoard = async () => {
               icon-only
               size="xs"
               variant="ghost"
-              :title="t('rightPanel.squad.notes.new')"
-              :aria-label="t('rightPanel.squad.notes.new')"
+              :title="t('rightPanel.shared.notes.new')"
+              :aria-label="t('rightPanel.shared.notes.new')"
               @click="newNote"
             >
               <ITablerPlus />
@@ -480,7 +450,7 @@ const handlePostBoard = async () => {
                 :ref="setRenameInput"
                 v-model="renameText"
                 spellcheck="false"
-                :placeholder="t('rightPanel.squad.notes.namePlaceholder')"
+                :placeholder="t('rightPanel.shared.notes.namePlaceholder')"
                 class="h-7 w-36 min-w-0 appearance-none bg-transparent px-1.5 text-xs outline-none"
                 @click.stop
                 @keydown.stop
@@ -508,9 +478,9 @@ const handlePostBoard = async () => {
                     : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
                 "
                 data-remove-note
-                :data-agent-confirm="t('rightPanel.squad.notes.deleteConfirm')"
-                :title="t('rightPanel.squad.notes.delete')"
-                :aria-label="t('rightPanel.squad.notes.delete')"
+                :data-agent-confirm="t('rightPanel.shared.notes.deleteConfirm')"
+                :title="t('rightPanel.shared.notes.delete')"
+                :aria-label="t('rightPanel.shared.notes.delete')"
                 @click="pendingDeleteNote = note.name"
               >
                 <ITablerX class="size-3" />
@@ -531,11 +501,11 @@ const handlePostBoard = async () => {
             v-model="noteContentDraft"
             class="min-h-0 flex-1"
             :rows="12"
-            :placeholder="t('rightPanel.squad.notes.contentPlaceholder')"
+            :placeholder="t('rightPanel.shared.notes.contentPlaceholder')"
           />
 
           <p v-if="!notes.length" class="text-xs text-foreground-secondary">
-            {{ t('rightPanel.squad.notes.empty') }}
+            {{ t('rightPanel.shared.notes.empty') }}
           </p>
         </div>
       </div>
@@ -547,38 +517,6 @@ const handlePostBoard = async () => {
           :session-id="parentId"
           :empty-text="t('rightPanel.subagents.timelineEmpty')"
         />
-
-        <div v-if="isSquad" class="shrink-0 border-t bg-background-100 p-2 flex flex-col gap-1.5">
-          <div class="flex flex-wrap items-center gap-1">
-            <PButton
-              v-for="target in quickMentionTargets"
-              :key="target"
-              size="xxs"
-              variant="ghost"
-              class="px-1"
-              @click="insertMention(target)"
-            >
-              @{{ target }}
-            </PButton>
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <PInput
-              ref="boardInputRef"
-              v-model="boardDraft"
-              class="min-w-0 flex-1"
-              :placeholder="t('rightPanel.squad.board.placeholder')"
-              @keydown.enter.exact.prevent="handlePostBoard"
-            />
-            <PButton
-              :loading="boardPosting"
-              :disabled="!boardDraft.trim()"
-              @click="handlePostBoard"
-            >
-              <ITablerSend class="size-em" />
-            </PButton>
-          </div>
-        </div>
       </div>
     </template>
   </div>

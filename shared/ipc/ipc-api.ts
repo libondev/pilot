@@ -3,6 +3,7 @@ import type { UpdateCheck } from '../app/updates.js'
 import type { ChatBackgroundChange, ChatBackgroundProcess } from '../background/process.js'
 import type {
   ChatAbortMode,
+  ChatAgentRef,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -27,8 +28,8 @@ import type {
   ChatUsageOverview,
   ChatUsageRow,
   ChatModelCatalog,
-  SquadBoardEntry,
-  SquadNote,
+  SharedBoardEntry,
+  SharedNote,
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
@@ -373,12 +374,11 @@ export type ElectronApi = {
     listSubagents: (parentSessionId: string) => Promise<ChatSubagentSummary[]>
     subagentTimeline: (sessionId: string) => Promise<SubagentTimeline>
     subagentUsage: (sessionId: string) => Promise<ChatUsageRow[]>
-    squadNotes: (sessionId: string) => Promise<SquadNote[]>
-    saveSquadNote: (sessionId: string, name: string, content: string) => Promise<SquadNote>
-    renameSquadNote: (sessionId: string, oldName: string, nextName: string) => Promise<SquadNote>
-    deleteSquadNote: (sessionId: string, name: string) => Promise<boolean>
-    squadBoard: (sessionId: string, fromSeq?: number) => Promise<SquadBoardEntry[]>
-    postSquadBoard: (sessionId: string, body: string) => Promise<SquadBoardEntry>
+    sharedNotes: (sessionId: string) => Promise<SharedNote[]>
+    saveSharedNote: (sessionId: string, name: string, content: string) => Promise<SharedNote>
+    renameSharedNote: (sessionId: string, oldName: string, nextName: string) => Promise<SharedNote>
+    deleteSharedNote: (sessionId: string, name: string) => Promise<boolean>
+    sharedBoard: (sessionId: string, fromSeq?: number) => Promise<SharedBoardEntry[]>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
@@ -450,6 +450,7 @@ export type ElectronApi = {
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
       squadId?: string | null,
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<ChatSessionState>
     /**
      * Replies with the state the run started from, its `parts` still empty; it can arrive after the
@@ -461,6 +462,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<ChatSessionState>
     /** Queues a prompt for the run in flight to end; starts it at once when the conversation is idle. */
     enqueue: (
@@ -469,6 +471,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<void>
     /**
      * Puts the prompt before anything already queued so the run in flight absorbs it at its next
@@ -480,6 +483,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<boolean>
     removeQueued: (id: string, promptId: string) => Promise<void>
     /** Removes a queued prompt and hands it back with its pictures, for the box to edit. */
@@ -488,8 +492,8 @@ export type ElectronApi = {
     sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
     regenerate: (id: string) => Promise<ChatSessionState>
     continueReply: (id: string) => Promise<ChatSessionState>
-    /** Moves a reply to the archived answer before (-1) or after (1) it. */
-    switchVariant: (id: string, messageId: string, direction: -1 | 1) => Promise<ChatSessionState>
+    /** Moves a reply to the archived answer before (-1) or after (1) it; the replace arrives as an event. */
+    switchVariant: (id: string, messageId: string, direction: -1 | 1) => Promise<void>
     /** Saves a conversation as JSON; null when the save dialog was closed. */
     exportChat: (id: string) => Promise<string | null>
     importChat: (fallbackTitle: string) => Promise<string | null>
@@ -501,6 +505,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<ChatSessionState>
     /** Rewinds the conversation from a prompt and/or the files later turns changed; files first. */
     rollback: (

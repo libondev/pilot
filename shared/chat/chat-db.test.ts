@@ -245,3 +245,42 @@ it('migrates legacy checkpoint_files without double-counting snapshot blob refs'
     rmSync(legacyHome, { recursive: true, force: true })
   }
 })
+
+it('adds queued_prompts.agent_refs when a version 2 database is opened', () => {
+  const oldHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-v2-'))
+  const raw = new DatabaseSync(join(oldHome, 'sessions.db'))
+
+  try {
+    raw.exec(`
+      create table queued_prompts (
+        session_id   text    not null,
+        id           text    not null,
+        position     integer not null,
+        text         text    not null,
+        display      text,
+        session_refs text,
+        mode         text    not null default 'followUp',
+        primary key (session_id, id)
+      ) strict;
+      pragma user_version = 2;
+    `)
+    raw.close()
+
+    closeChatDatabase()
+    setDataDirForTest(oldHome)
+
+    const columns = chatDatabase().prepare('pragma table_info(queued_prompts)').all() as {
+      name: string
+    }[]
+
+    expect(columns.map((column) => column.name)).toContain('agent_refs')
+  } finally {
+    if (raw.isOpen) {
+      raw.close()
+    }
+
+    closeChatDatabase()
+    setDataDirForTest(home)
+    rmSync(oldHome, { recursive: true, force: true })
+  }
+})

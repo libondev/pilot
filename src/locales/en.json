@@ -189,6 +189,7 @@
     },
     "mention": {
       "actions": "App actions",
+      "agents": "Agents",
       "builtin": "Built-in Commands",
       "commands": "Commands",
       "files": "Files",
@@ -202,6 +203,12 @@
       "deleted": "Referenced chat was deleted",
       "count": "{count} referenced chat | {count} referenced chats",
       "limit": "Up to {max} chats per message; extras were skipped"
+    },
+    "agentRef": {
+      "open": "Open subagent: {name}",
+      "missing": "No child session yet for {name}",
+      "count": "{count} mentioned agent | {count} mentioned agents",
+      "limit": "Up to {max} agents per message; extras were skipped"
     },
     "insert": {
       "label": "Add",
@@ -232,7 +239,6 @@
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
       "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour",
-      "review": "Review the current changes with evidence and report findings by severity without modifying files",
       "pull": "Pull the latest changes from the remote",
       "push": "Push the current branch to its remote",
       "retry": "Resume the task an interruption or failure cut short, with the same scope"
@@ -252,13 +258,17 @@
       },
       "worker": {
         "name": "Worker",
-        "description": "Focused code implementation and file editing in an isolated context."
+        "description": "Focused code implementation, verification, and file editing in an isolated context."
+      },
+      "reviewer": {
+        "name": "Reviewer",
+        "description": "Reviews current changes with evidence and reports findings by severity without editing files."
       }
     },
     "builtinSquads": {
       "dev-team": {
         "name": "Dev Team",
-        "description": "Default squad with a coordinator leading Explore and Worker members."
+        "description": "Default squad with a coordinator leading Explore, Worker and Reviewer members."
       }
     },
     "discard": {
@@ -887,9 +897,10 @@
     },
     "squad": {
       "title": "Squad",
-      "open": "Open squad panel",
+      "open": "Open squad panel"
+    },
+    "shared": {
       "tabs": {
-        "members": "Members",
         "notes": "Docs"
       },
       "notes": {
@@ -898,15 +909,12 @@
         "deleteDescription": "Delete {name}? This cannot be undone.",
         "deleteConfirm": "Delete",
         "exists": "A doc named {name} already exists.",
-        "updatedExternally": "{name} was changed by a squad member. Saving your edits next will overwrite their change.",
+        "updatedExternally": "{name} was changed by another member. Saving your edits next will overwrite their change.",
         "saving": "Saving…",
         "saved": "Saved",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "Shared document visible to the leader and all squad members…",
-        "empty": "No shared docs yet. Create one here or let squad members write to it."
-      },
-      "board": {
-        "placeholder": "Post to the board… Use {'@'}agent-id or {'@'}leader to wake a member"
+        "contentPlaceholder": "Shared document visible to the main conversation and every delegated agent…",
+        "empty": "No shared docs yet. Create one here or let a delegated agent write to it."
       }
     }
   },
@@ -980,6 +988,7 @@
     },
     "agents": {
       "add": "New agent",
+      "builtinToggle": "Enable or disable built-in agent {name}",
       "addTitle": "New agent",
       "cancel": "Cancel",
       "close": "Close",
@@ -1081,6 +1090,7 @@
     },
     "squads": {
       "add": "New squad",
+      "builtinToggle": "Enable or disable built-in squad {name}",
       "addTitle": "New squad",
       "edit": "Edit squad",
       "editTitle": "Edit squad",
@@ -1123,7 +1133,7 @@
       },
       "peerCommunication": {
         "label": "Peer {'@'}mention wakeups",
-        "hint": "Allows squad members to wake each other or {'@'}leader directly via squad_board. When off, only you and the leader wake members."
+        "hint": "Allows squad members to wake each other or {'@'}leader directly via shared_board. When off, only you and the leader wake members."
       },
       "maxWakeups": {
         "label": "Max wakeups per turn",
@@ -1132,7 +1142,7 @@
       "prompt": {
         "label": "Coordination instructions",
         "hint": "Shared by the leader and every delegated member of this squad.",
-        "placeholder": "For example: write shared interfaces to shared docs (squad_note) before parallel edits."
+        "placeholder": "For example: write shared interfaces to shared docs (shared_note) before parallel edits."
       }
     },
     "fonts": {
@@ -1707,13 +1717,13 @@
       "description": "Assign a self-contained task to an agent in your current roster; it runs in a persisted child session with its own model, thinking level, tools, skills, and instructions.",
       "label": "Delegate tasks"
     },
-    "squad_note": {
-      "description": "List, read, write, append, or delete shared documents scoped to the current squad conversation.",
-      "label": "Manage squad docs"
+    "shared_note": {
+      "description": "List, read, write, append, or delete shared documents scoped to the current conversation.",
+      "label": "Manage shared docs"
     },
-    "squad_board": {
-      "description": "Read or post concise updates on the current squad conversation's team board.",
-      "label": "Use squad board"
+    "shared_board": {
+      "description": "Read or post concise updates on the current conversation's shared board.",
+      "label": "Use shared board"
     },
     "advisor": {
       "description": "Consult a stronger model at a decision point; it reads the recent turns of the conversation and answers with guidance only.",

@@ -15,6 +15,7 @@ import {
 } from '../../../shared/squads/squad.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
+import { isBuiltinAgentEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -60,9 +61,10 @@ const { rows: agentRows } = useAgents(
   computed(() => props.workspaces),
   open,
 )
-const activeAgents = computed<AgentRow[]>(() =>
+const validAgents = computed<AgentRow[]>(() =>
   agentRows.value.filter((row) => !row.error && !row.shadowedBy),
 )
+const activeAgents = computed<AgentRow[]>(() => validAgents.value.filter(isBuiltinAgentEnabled))
 const title = computed(() => {
   if (isNew.value) {
     return t('settings.squads.addTitle')
@@ -79,8 +81,17 @@ const agentOption = (row: AgentRow) => ({
 
 const leaderOptions = computed(() => {
   const memberIds = new Set((draft.value?.members ?? []).map((member) => member.agentId))
-  const members = activeAgents.value.filter((row) => memberIds.has(row.id))
+  const members = validAgents.value.filter((row) => memberIds.has(row.id))
+  const leaderId = draft.value?.leaderId ?? null
   const others = activeAgents.value.filter((row) => !memberIds.has(row.id))
+  const disabledLeader =
+    leaderId && !others.some((row) => row.id === leaderId)
+      ? validAgents.value.find((row) => row.id === leaderId)
+      : undefined
+
+  if (disabledLeader && !memberIds.has(disabledLeader.id)) {
+    others.unshift(disabledLeader)
+  }
 
   return [
     { value: '', label: t('settings.squads.leader.default') },
@@ -115,13 +126,13 @@ const addableAgents = computed(() => {
 })
 
 const agentLabelOf = (agentId: string) => {
-  const found = activeAgents.value.find((row) => row.id === agentId)
+  const found = validAgents.value.find((row) => row.id === agentId)
 
   return found ? agentNameOf(found) : agentId
 }
 
 const agentDefaultRoleOf = (agentId: string) => {
-  const found = activeAgents.value.find((row) => row.id === agentId)
+  const found = validAgents.value.find((row) => row.id === agentId)
 
   return found ? agentDescriptionOf(found) : ''
 }

@@ -1,5 +1,5 @@
 import type { ChatMessageRun } from '../../shared/chat/chat-store.js'
-import type { ChatSubagentSummary, SquadBoardEntry } from '../../shared/chat/chat.js'
+import type { ChatSubagentSummary, SharedBoardEntry } from '../../shared/chat/chat.js'
 import type {
   SubagentActivity,
   SubagentActivityLane,
@@ -10,7 +10,7 @@ import {
   listMessageRuns,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { listLatestSquadBoard } from '../../shared/chat/squad-store.js'
+import { listLatestSharedBoard } from '../../shared/chat/shared-store.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { agentFor } from './agents.js'
 import { listSubagentSummaries } from './chat-broadcast.js'
@@ -146,15 +146,15 @@ const laneIdOf = (name: string, leaderName: string) => {
   return name === leaderName ? 'leader' : `member:${name}`
 }
 
-const buildSquadTimeline = (
+const buildSharedTimeline = (
   sessionId: string,
   children: readonly ChatSubagentSummary[],
 ): SubagentTimeline => {
-  const entries = listLatestSquadBoard(sessionId, 500)
+  const entries = listLatestSharedBoard(sessionId, 500)
   const leaderName = entries.find((entry) => entry.kind === 'dispatch')?.authorName || 'Leader'
   const resolveName = (id: string) => children.find((item) => item.agentId === id)?.agentName ?? id
-  const authorOf = (entry: SquadBoardEntry) => entry.authorName || 'System'
-  const targetsOf = (entry: SquadBoardEntry): string[] => {
+  const authorOf = (entry: SharedBoardEntry) => entry.authorName || 'System'
+  const targetsOf = (entry: SharedBoardEntry): string[] => {
     if (entry.kind === 'dispatch') {
       return entry.targetAgentId ? [resolveName(entry.targetAgentId)] : []
     }
@@ -195,7 +195,7 @@ const buildSquadTimeline = (
   }))
 
   const entryBySeq = new Map(entries.map((entry) => [entry.seq, entry] as const))
-  const replyBySeq = new Map<number, SquadBoardEntry>()
+  const replyBySeq = new Map<number, SharedBoardEntry>()
 
   for (const entry of entries) {
     if (entry.replyToSeq !== undefined && !replyBySeq.has(entry.replyToSeq)) {
@@ -203,7 +203,7 @@ const buildSquadTimeline = (
     }
   }
 
-  const statusOf = (entry: SquadBoardEntry): SubagentActivity['status'] => {
+  const statusOf = (entry: SharedBoardEntry): SubagentActivity['status'] => {
     if (entry.kind === 'result') {
       return 'completed'
     }
@@ -258,14 +258,15 @@ const buildSquadTimeline = (
 }
 
 export const buildSubagentTimeline = async (sessionId: string): Promise<SubagentTimeline> => {
-  if (!readChatSessionMeta(sessionId)) {
+  const meta = readChatSessionMeta(sessionId)
+
+  if (!meta) {
     throw new AppError('chat.notFound')
   }
 
   const children = listSubagentSummaries(sessionId)
-  const squadId = readChatSessionMeta(sessionId)?.squadId
 
-  return squadId
-    ? buildSquadTimeline(sessionId, children)
+  return meta.squadId || children.length > 0
+    ? buildSharedTimeline(sessionId, children)
     : await buildOrdinaryTimeline(sessionId, children)
 }

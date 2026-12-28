@@ -426,11 +426,49 @@ describe('draft saving and sending', () => {
       undefined,
       undefined,
       null,
+      undefined,
     )
 
     vi.advanceTimersByTime(500)
     expect(h.api.saveDraft).toHaveBeenCalledTimes(1)
     expect(h.api.saveDraft).toHaveBeenLastCalledWith('draft', '', 'workspace', 'old', model, null)
+    chat.release()
+  })
+
+  it('keeps earlier loaded messages when a send returns only the newest page', async () => {
+    stubDocument()
+    const message = (id: string, seq: number): ChatMessage => ({
+      id,
+      role: seq % 2 ? 'user' : 'assistant',
+      seq,
+      content: id,
+      createdAt: '2026-12-19T00:00:00.000Z',
+    })
+    const older = message('m1', 1)
+    const middle = message('m2', 2)
+    const latest = message('m3', 3)
+    const sent = message('m4', 4)
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [latest], hasEarlier: true }))
+    h.api.earlier.mockResolvedValueOnce({ messages: [older, middle], hasEarlier: false })
+
+    const chat = createChatSession()
+    await chat.open('s1')
+    await chat.loadEarlier()
+    expect(chat.chat.value?.session.messages.map((entry) => entry.id)).toEqual(['m1', 'm2', 'm3'])
+
+    h.api.send.mockResolvedValueOnce(
+      sessionState('s1', { revision: 2, messages: [latest, sent], hasEarlier: true }),
+    )
+
+    expect(await chat.send('继续')).toBe('s1')
+    expect(chat.chat.value?.session.messages.map((entry) => entry.id)).toEqual([
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+    ])
+    expect(chat.chat.value?.session.history.hasEarlier).toBe(false)
     chat.release()
   })
 
@@ -460,18 +498,25 @@ describe('draft saving and sending', () => {
     await chat.open('s1')
 
     await chat.send('queued')
-    expect(h.api.enqueue).toHaveBeenCalledWith('s1', 'queued', [], undefined, undefined)
+    expect(h.api.enqueue).toHaveBeenCalledWith('s1', 'queued', [], undefined, undefined, undefined)
     expect(h.api.steer).not.toHaveBeenCalled()
 
     await chat.send('urgent', '', { immediate: true })
-    expect(h.api.steer).toHaveBeenCalledWith('s1', 'urgent', [], undefined, undefined)
+    expect(h.api.steer).toHaveBeenCalledWith('s1', 'urgent', [], undefined, undefined, undefined)
     expect(chat.waitingForThought.value).toBe(false)
 
     await chat.abort('afterThinking')
     expect(chat.waitingForThought.value).toBe(true)
 
     await chat.send('still queued', '', { immediate: true })
-    expect(h.api.enqueue).toHaveBeenLastCalledWith('s1', 'still queued', [], undefined, undefined)
+    expect(h.api.enqueue).toHaveBeenLastCalledWith(
+      's1',
+      'still queued',
+      [],
+      undefined,
+      undefined,
+      undefined,
+    )
     expect(h.api.steer).toHaveBeenCalledTimes(1)
     chat.release()
   })
@@ -573,6 +618,7 @@ describe('draft saving and sending', () => {
       'm1',
       'edited',
       [{ mimeType: 'image/png', data: 'bWVzc2FnZQ==' }],
+      undefined,
       undefined,
       undefined,
     )

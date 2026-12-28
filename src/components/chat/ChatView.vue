@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type {
+  ChatAgentRef,
   ChatContextCompaction,
   ChatMessage,
   ChatPart,
@@ -35,6 +36,7 @@ import ITablerSend from '~icons/tabler/send'
 import ITablerSparkles from '~icons/tabler/sparkles'
 import ITablerX from '~icons/tabler/x'
 import {
+  agentRefsOf,
   defaultChatContainerId,
   imagesOf,
   outputRateOf,
@@ -54,6 +56,7 @@ import {
 import { useChatDrop } from '../../composables/chat/use-chat-drop.js'
 import { useChatFind } from '../../composables/chat/use-chat-find.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
+import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { appSettings } from '../../composables/use-app-settings.js'
 import { useConnectionDisplay } from '../../composables/use-connection-display.js'
 import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
@@ -108,6 +111,11 @@ const {
   editing: composerEditing,
   queue,
 } = chat
+
+const { items: subagents } = useSubagents(
+  () => (isDraft.value ? undefined : activeChat.value?.session.id),
+  () => (isDraft.value ? undefined : activeChat.value?.subagents),
+)
 
 provideChatTranscript({
   containerId: computed(() => chat.chat.value?.session.containerId),
@@ -236,8 +244,12 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => {
     return t('chat.imageCount', { count: prompt.imageCount })
   }
 
-  return prompt.sessionRefCount
-    ? t('chat.sessionRef.count', { count: prompt.sessionRefCount }, prompt.sessionRefCount)
+  if (prompt.sessionRefCount) {
+    return t('chat.sessionRef.count', { count: prompt.sessionRefCount }, prompt.sessionRefCount)
+  }
+
+  return prompt.agentRefCount
+    ? t('chat.agentRef.count', { count: prompt.agentRefCount }, prompt.agentRefCount)
     : ''
 }
 
@@ -701,8 +713,14 @@ const rateText = (message: ChatMessage) => {
 
 const messageTime = useMessageTime()
 
-const send = (text: string, html: string, immediate: boolean, sessionRefs: ChatSessionRef[]) => {
-  void chat.send(text, html, { immediate, sessionRefs })
+const send = (
+  text: string,
+  html: string,
+  immediate: boolean,
+  sessionRefs: ChatSessionRef[],
+  agentRefs: ChatAgentRef[],
+) => {
+  void chat.send(text, html, { immediate, sessionRefs, agentRefs })
 }
 
 // A chip is sent as the user's own message; the box, its draft and its pictures are left alone
@@ -804,9 +822,13 @@ const rolledBack = (outcome: ChatRollbackOutcome, restore: ChatRollbackRestore) 
   if (restore !== 'code') {
     const content = target?.content ?? ''
     const refs = target ? sessionRefsOf(target.message) : []
+    const agentRefs = target ? agentRefsOf(target.message) : []
 
     chat.dropEdit()
-    chat.setComposer(content, refs.length ? restorePromptHtml(content, refs) : undefined)
+    chat.setComposer(
+      content,
+      refs.length || agentRefs.length ? restorePromptHtml(content, refs, agentRefs) : undefined,
+    )
     chat.clearAttachments()
     chat.addAttachments(target?.images ?? [])
   }
@@ -1273,6 +1295,8 @@ onBeforeUnmount(() => {
                 :display="segment.part.display"
                 :images="segment.part.images"
                 :session-refs="segment.part.sessionRefs"
+                :agent-refs="segment.part.agentRefs"
+                :subagents="subagents"
                 :message-id="replyMessageIdOf(item)"
                 data-prompt-part
               />
@@ -1437,6 +1461,8 @@ onBeforeUnmount(() => {
             :text="promptTextOf(item)"
             :images="imagesOf(item)"
             :session-refs="sessionRefsOf(item)"
+            :agent-refs="agentRefsOf(item)"
+            :subagents="subagents"
           >
             <template #footer>
               <PButton

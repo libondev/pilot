@@ -6,7 +6,7 @@ import type { DispatchContext } from './hooks/dispatch.js'
 import type {
   NestedCallInput,
   NestedCallOutcome,
-  SquadToolsHost,
+  SharedToolsHost,
   SubagentHost,
   ToolDeclaration,
   ToolHost,
@@ -64,7 +64,7 @@ type ToolHostDeps = {
   callable: () => readonly ToolDeclaration[]
   callTool: (input: NestedCallInput) => Promise<NestedCallOutcome>
   subagents?: SubagentHost
-  squad?: SquadToolsHost
+  shared?: SharedToolsHost
 }
 
 export const createToolHost = (deps: ToolHostDeps): ToolHost => {
@@ -78,7 +78,7 @@ export const createToolHost = (deps: ToolHostDeps): ToolHost => {
     notify: deps.notify,
     ask: (questions, callId) => askUser(session.id, questions, signal, deps.notifyPause, callId),
     ...(deps.subagents ? { subagents: deps.subagents } : {}),
-    ...(deps.squad ? { squad: deps.squad } : {}),
+    ...(deps.shared ? { shared: deps.shared } : {}),
     // Read when the tool runs, not when the host is built: the run keeps appending to this list
     advise: async (question, abortSignal) => {
       const settings = currentSettings()

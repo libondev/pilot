@@ -1,6 +1,7 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { WorkspaceRoot } from '../workspace/connections.js'
 import type { Tool } from '@earendil-works/pi-ai'
+import { isEntityId } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
 
 export type { WorkspaceRoot } from '../workspace/connections.js'
@@ -238,6 +239,18 @@ export type ChatSessionRef = {
   title: string
 }
 
+/** One prompt's worth of mentioned agents. */
+export const maxChatAgentRefs = 8
+
+/** Snapshot of a mentioned agent attached to a prompt; `name` survives deletion or rename. */
+export type ChatAgentRef = {
+  agentId: string
+  name: string
+}
+
+export const isValidAgentRef = (value: unknown): value is ChatAgentRef =>
+  isRecord(value) && isEntityId(value.agentId) && typeof value.name === 'string'
+
 /** Generated pictures in one reply; their bytes ride on part events and in the reply row. */
 export const maxChatOutputImages = 8
 
@@ -361,6 +374,14 @@ export type ChatPart =
       [key: string]: unknown
     }
   | {
+      /** An agent mentioned by a prompt; its `name` is a snapshot for deleted agents. */
+      id: string
+      type: 'agent-ref'
+      agentId: string
+      name: string
+      [key: string]: unknown
+    }
+  | {
       /** A steered prompt absorbed by the reply in flight; its id is the queue item's. */
       id: string
       type: 'prompt'
@@ -379,6 +400,13 @@ export type ChatPart =
         type: 'session-ref'
         sessionId: string
         title: string
+        [key: string]: unknown
+      }[]
+      agentRefs?: {
+        id: string
+        type: 'agent-ref'
+        agentId: string
+        name: string
         [key: string]: unknown
       }[]
       [key: string]: unknown
@@ -438,6 +466,7 @@ export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
 export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
 export type ChatSessionRefPart = Extract<ChatPart, { type: 'session-ref' }>
+export type ChatAgentRefPart = Extract<ChatPart, { type: 'agent-ref' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
 
 /**
@@ -493,6 +522,28 @@ export const imagesOf = (message: ChatMessage): ChatImagePart[] =>
 
 export const sessionRefsOf = (message: ChatMessage): ChatSessionRefPart[] =>
   (message.parts ?? []).filter((part): part is ChatSessionRefPart => part.type === 'session-ref')
+
+export const agentRefsOf = (message: ChatMessage): ChatAgentRefPart[] =>
+  (message.parts ?? []).filter((part): part is ChatAgentRefPart => part.type === 'agent-ref')
+
+/** Every agent a conversation's history mentions, in first-seen order. */
+export const mentionedAgentIdsOf = (messages: readonly ChatMessage[]): string[] => {
+  const ids: string[] = []
+
+  for (const message of messages) {
+    for (const part of message.parts ?? []) {
+      if (part.type === 'agent-ref') {
+        ids.push(part.agentId)
+      } else if (part.type === 'prompt') {
+        for (const ref of part.agentRefs ?? []) {
+          ids.push(ref.agentId)
+        }
+      }
+    }
+  }
+
+  return ids
+}
 
 /** The pictures a reply returned, which the next prompt sends back so the model can edit its own output. */
 export const outputImagePartsOf = (message: ChatMessage): ChatOutputImagePart[] =>
@@ -566,6 +617,7 @@ export const chatHistoryPageRawChars = 500_000
 const imagePartChars = 2048
 const outputImagePartChars = 4096
 const sessionRefPartChars = 128
+const agentRefPartChars = 96
 
 const stringSizeOf = (value: unknown): number => {
   if (typeof value === 'string') {
@@ -599,10 +651,13 @@ export const messageShownSizeOf = (message: ChatMessage) => {
       size += outputImagePartChars
     } else if (part.type === 'session-ref') {
       size += sessionRefPartChars
+    } else if (part.type === 'agent-ref') {
+      size += agentRefPartChars
     } else if (part.type === 'prompt') {
       size += part.text.length + (part.display?.length ?? 0)
       size += (part.images?.length ?? 0) * imagePartChars
       size += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
+      size += (part.agentRefs?.length ?? 0) * agentRefPartChars
     }
   }
 
@@ -701,10 +756,13 @@ export const messageMetaOf = (
       shownLen += outputImagePartChars
     } else if (part.type === 'session-ref') {
       shownLen += sessionRefPartChars
+    } else if (part.type === 'agent-ref') {
+      shownLen += agentRefPartChars
     } else if (part.type === 'prompt') {
       shownLen += part.text.length + (part.display?.length ?? 0)
       shownLen += (part.images?.length ?? 0) * imagePartChars
       shownLen += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
+      shownLen += (part.agentRefs?.length ?? 0) * agentRefPartChars
     } else if (part.type === 'tool') {
       toolCallCount += 1
     }
@@ -994,7 +1052,7 @@ export type ChatCompactionOutcome =
   | 'not-worth-cutting'
   | 'cancelled'
 
-export type SquadNote = {
+export type SharedNote = {
   sessionId: string
   name: string
   content: string
@@ -1003,17 +1061,17 @@ export type SquadNote = {
   updatedAt: string
 }
 
-const squadBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
-export type SquadBoardKind = (typeof squadBoardKinds)[number]
+const sharedBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
+export type SharedBoardKind = (typeof sharedBoardKinds)[number]
 
-export type SquadBoardEntry = {
+export type SharedBoardEntry = {
   id: string
   sessionId: string
   seq: number
   authorSessionId: string | null
   authorAgentId: string | null
   authorName: string
-  kind: SquadBoardKind
+  kind: SharedBoardKind
   body: string
   mentions?: string[]
   /** Task thread shared by a dispatch, the posts of the member it spawned, and its result. */
@@ -1203,6 +1261,8 @@ export type ChatQueuedPrompt = {
   imageCount: number
   /** Present when the prompt references other conversations. */
   sessionRefCount?: number
+  /** Present when the prompt mentions agents. */
+  agentRefCount?: number
   mode: ChatQueuePromptMode
 }
 
@@ -1212,6 +1272,7 @@ export type ChatQueuedPromptContent = {
   display?: string
   images: ChatImage[]
   sessionRefs: ChatSessionRef[]
+  agentRefs: ChatAgentRef[]
 }
 
 export type ChatRunState = {
@@ -1267,7 +1328,6 @@ export type ChatSessionState = {
   draft?: ChatDraft | null
   hasDraftImages?: boolean
   subagents?: ChatSubagentSummary[]
-  hasSquadActivity?: boolean
 } & ChatRunState
 
 /** One skill the frozen prompt offered, read back out of it: plain text, `…` when the prompt cut it short. */
@@ -1408,8 +1468,8 @@ export type ChatEvent =
   | { type: 'part'; sessionId: string; revision: number; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
-  | { type: 'squad-notes'; sessionId: string; notes: SquadNote[] }
-  | { type: 'squad-board'; sessionId: string; entries: SquadBoardEntry[] }
+  | { type: 'shared-notes'; sessionId: string; notes: SharedNote[] }
+  | { type: 'shared-board'; sessionId: string; entries: SharedBoardEntry[] }
   | { type: 'containers'; containers: ChatContainer[] }
 
 const isOptionalNumber = (value: unknown) => value === undefined || typeof value === 'number'
@@ -1491,6 +1551,13 @@ const isValidSessionRefPart = (value: unknown) =>
   value.type === 'session-ref' &&
   typeof value.sessionId === 'string' &&
   typeof value.title === 'string'
+
+const isValidAgentRefPart = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  value.type === 'agent-ref' &&
+  isEntityId(value.agentId) &&
+  typeof value.name === 'string'
 
 const isValidTranslation = (value: unknown) =>
   isRecord(value) &&
@@ -1593,6 +1660,9 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
         ? (value as ChatPart)
         : undefined
 
+    case 'agent-ref':
+      return isValidAgentRefPart(value) ? (value as ChatPart) : undefined
+
     case 'prompt':
       if (typeof value.text !== 'string') {
         return undefined
@@ -1608,6 +1678,13 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
       if (
         value.sessionRefs !== undefined &&
         (!Array.isArray(value.sessionRefs) || !value.sessionRefs.every(isValidSessionRefPart))
+      ) {
+        return undefined
+      }
+
+      if (
+        value.agentRefs !== undefined &&
+        (!Array.isArray(value.agentRefs) || !value.agentRefs.every(isValidAgentRefPart))
       ) {
         return undefined
       }

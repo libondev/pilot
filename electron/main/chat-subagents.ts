@@ -11,16 +11,16 @@ import { randomUUID } from 'node:crypto'
 import { startSession } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { clampEffortLevel } from '../../shared/chat/chat.js'
-import { dispatchSeqOfThread, postSquadBoard } from '../../shared/chat/squad-store.js'
+import { dispatchSeqOfThread, postSharedBoard } from '../../shared/chat/shared-store.js'
 import { messageOf } from '../../shared/core/guards.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { delegateName, subagentName } from '../../shared/tools/delegate.js'
-import { emitSquadBoard, emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
+import { emitSharedBoard, emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import { beginTurn, onRunSettled } from './chat-run.js'
 import { abortRun, isBusy } from './chat-runtime.js'
 import { logWarn } from './log.js'
-import { buildSquadBrief, withSquadTools } from './squad-runtime.js'
+import { buildSharedBrief, withSharedTools } from './squad-runtime.js'
 import { agentToolSnapshot } from './tools/index.js'
 
 export type SubagentHostFactoryInput = {
@@ -92,8 +92,8 @@ const extractResult = (
   }
 }
 
-const buildChildToolSnapshot = (agent: Agent, inSquad: boolean): AgentToolSnapshot => {
-  const snapshot = withSquadTools(agentToolSnapshot(agent.profile), inSquad)
+const buildChildToolSnapshot = (agent: Agent): AgentToolSnapshot => {
+  const snapshot = withSharedTools(agentToolSnapshot(agent.profile), true)
 
   // One level of delegation in phase 1 prevents recursive spawn loops.
   snapshot.modes[delegateName] = 'off'
@@ -175,7 +175,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
   const forParent = (input: SubagentHostFactoryInput): SubagentHost => {
     const parent = input.session
-    const inSquad = Boolean(parent.squadId)
+    const parentInSquad = Boolean(parent.squadId)
 
     return {
       spawn: async ({
@@ -226,9 +226,12 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           effort = levels.length ? 'default' : 'off'
         }
 
-        const agentTools = buildChildToolSnapshot(member.agent, inSquad)
+        const memberInSquad =
+          parentInSquad &&
+          (input.squadContext.squad?.members.some((entry) => entry.agentId === agentId) ?? false)
+        const agentTools = buildChildToolSnapshot(member.agent)
         const resolvedTitle = title?.trim() || `[${member.agent.name}] ${titleFromPrompt(prompt)}`
-        const brief = inSquad ? buildSquadBrief(parent.id) : ''
+        const brief = buildSharedBrief(parent.id)
         const childPrompt = brief ? `${brief}\n\n${prompt}` : prompt
         const childId = randomUUID()
         const runId = randomUUID()
@@ -239,7 +242,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             id: childId,
             containerId: parent.containerId,
             agentId: member.agent.id,
-            squadId: parent.squadId ?? null,
+            squadId: memberInSquad ? (parent.squadId ?? null) : null,
             parentSessionId: parent.id,
             parentToolCallId,
             subagentName: member.agent.name,
@@ -258,11 +261,11 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             input.attachChildSession?.(parentToolCallId, childId)
           }
 
-          if (inSquad && !skipDispatchBoard) {
+          if (!skipDispatchBoard) {
             const leaderName = input.agent?.name ?? 'Leader'
 
             try {
-              postSquadBoard(parent.id, {
+              postSharedBoard(parent.id, {
                 authorSessionId: parent.id,
                 authorAgentId: input.agent?.id ?? null,
                 authorName: leaderName,
@@ -271,9 +274,9 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
                 threadId: childId,
                 targetAgentId: member.agent.id,
               })
-              emitSquadBoard(parent.id)
+              emitSharedBoard(parent.id)
             } catch (error) {
-              logWarn('squad', 'failed to post dispatch entry to squad board', {
+              logWarn('shared', 'failed to post dispatch entry to shared board', {
                 rootSessionId: parent.id,
                 childId,
                 error: messageOf(error),
@@ -366,7 +369,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   const recordSettled = (child: ChatSession, outcome: 'done' | 'error' | 'aborted') => {
     const parentId = child.parentSessionId
 
-    if (!parentId || !child.squadId || !deps.readSession(parentId)) {
+    if (!parentId || !deps.readSession(parentId)) {
       return
     }
 
@@ -382,7 +385,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     try {
       const replyToSeq = dispatchSeqOfThread(parentId, child.id)
 
-      postSquadBoard(parentId, {
+      postSharedBoard(parentId, {
         authorSessionId: child.id,
         authorAgentId: child.agentId ?? null,
         authorName: child.subagentName ?? child.agentId ?? 'Member',
@@ -391,9 +394,9 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         threadId: child.id,
         ...(replyToSeq === null ? {} : { replyToSeq }),
       })
-      emitSquadBoard(parentId)
+      emitSharedBoard(parentId)
     } catch (error) {
-      logWarn('squad', 'failed to post settled member result to squad board', {
+      logWarn('shared', 'failed to post settled child result to shared board', {
         rootSessionId: parentId,
         childId: child.id,
         error: messageOf(error),

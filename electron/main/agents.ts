@@ -3,11 +3,14 @@ import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import { ipcMain } from 'electron'
 import { emptyAgentProfile, fallbackAgentId, isAgentId } from '../../shared/agents/profile.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
+import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { toggledOff } from '../../shared/settings/toggles.js'
 import { parseAgentDocument, parseAgentInput, serializeAgentDocument } from './agents-file.js'
 import { broadcastToWindows } from './broadcast.js'
 import { builtinAgentsDir } from './builtin-assets.js'
 import { createMarkdownCatalog } from './markdown-catalog.js'
 import { markdownStem } from './markdown.js'
+import { currentSettings } from './settings-store.js'
 
 /**
  * Agents are markdown files, discovered the way skills and commands are: a workspace's own
@@ -37,6 +40,8 @@ const catalog = createMarkdownCatalog({
     prompt: '',
     profile: emptyAgentProfile(),
   }),
+  disabled: (row) =>
+    row.source === 'builtin' && toggledOff(currentSettings()[settingsKeys.agents.toggles], row.id),
 })
 
 /** All active (non-error, non-shadowed) agents visible to the given roots. */

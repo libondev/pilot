@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 18
+const systemPromptVersion = 19
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -351,7 +351,7 @@ export const promptSkills = (prompt: string | null): ChatPromptSkill[] => {
 export type PromptDelegation = {
   squadName?: string
   squadPrompt?: string
-  inSquad: boolean
+  shared: boolean
   peerCommunication?: boolean
   roster: readonly { id: string; name: string; role: string }[]
 }
@@ -359,7 +359,7 @@ export type PromptDelegation = {
 export type PromptSubagentContext = {
   agentName: string
   role?: string
-  inSquad: boolean
+  shared: boolean
   squadName?: string
   squadPrompt?: string
   peerCommunication?: boolean
@@ -367,13 +367,13 @@ export type PromptSubagentContext = {
 }
 
 const delegationHint = (delegation: PromptDelegation | null | undefined) => {
-  if (!delegation || (!delegation.roster.length && !delegation.inSquad)) {
+  if (!delegation || (!delegation.roster.length && !delegation.shared)) {
     return ''
   }
 
   const lines: string[] = []
 
-  if (delegation.inSquad && delegation.squadName) {
+  if (delegation.shared && delegation.squadName) {
     lines.push(`This conversation runs as the "${delegation.squadName}" squad.`)
   }
 
@@ -392,15 +392,15 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
     )
   }
 
-  if (delegation.inSquad) {
+  if (delegation.shared) {
     const peerNote = delegation.peerCommunication
-      ? 'Mention `@<agent-id>` on `squad_board` to wake a member directly; members can also `@mention` teammates or `@leader`.'
-      : 'Mention `@<agent-id>` on `squad_board` to wake a member directly (member-to-member wakeups are disabled).'
+      ? 'Mention `@<agent-id>` on `shared_board` to wake a member directly; members can also `@mention` teammates or `@leader`.'
+      : 'Mention `@<agent-id>` on `shared_board` to wake a member directly (member-to-member wakeups are disabled).'
     lines.push(
       [
-        'Use `squad_note` for shared structured documents (plans, contracts, findings) and reference note names when delegating instead of repeating long summaries.',
-        'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `squad_board`); do not also `@mention` the same agent on `squad_board` immediately after `delegate`.',
-        'Reuse an existing member via `subagent` (`follow_up` / `steer`) or `@<agent-id>` on `squad_board` rather than spawning duplicates, and assign disjoint file boundaries when members edit in parallel.',
+        'Use `shared_note` for shared structured documents (plans, contracts, findings) and reference note names when delegating instead of repeating long summaries.',
+        'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `shared_board`); do not also `@mention` the same agent on `shared_board` immediately after `delegate`.',
+        'Reuse an existing member via `subagent` (`follow_up` / `steer`) or `@<agent-id>` on `shared_board` rather than spawning duplicates, and assign disjoint file boundaries when members edit in parallel.',
         peerNote,
       ].join(' '),
     )
@@ -420,15 +420,18 @@ const subagentContextHint = (context: PromptSubagentContext | null | undefined) 
     'Lead with key findings or what changed, keep exact file paths and line numbers, and omit search noise.',
   ]
 
-  if (context.inSquad) {
+  if (context.shared) {
+    const workspace = context.squadName
+      ? `You are part of the "${context.squadName}" squad`
+      : 'You are part of a shared workspace conversation'
     lines.push(
-      `You are part of the "${context.squadName ?? 'squad'}" squad. Your final reply is automatically summarized onto \`squad_board\` when your turn finishes — do not duplicate your final conclusion on \`squad_board\`. Only call \`squad_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`squad_note\` to read existing notes or save structured artifacts under a named slot.`,
+      `${workspace}. Your final reply is automatically summarized onto \`shared_board\` when your turn finishes — do not duplicate your final conclusion on \`shared_board\`. Only call \`shared_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`shared_note\` to read existing notes or save structured artifacts under a named slot.`,
     )
 
     if (context.peerCommunication) {
       lines.push(
-        'To hand off work or ask a concrete question directly, `@mention` a teammate on `squad_board` (only when action is needed; never reply with bare acknowledgments):',
-        '- `@leader` (Squad leader)',
+        'To hand off work or ask a concrete question directly, `@mention` a teammate on `shared_board` (only when action is needed; never reply with bare acknowledgments):',
+        '- `@leader` (conversation leader)',
         ...(context.teammates ?? []).map((member) =>
           member.role
             ? `- \`@${member.id}\` (${member.name}): ${member.role}`

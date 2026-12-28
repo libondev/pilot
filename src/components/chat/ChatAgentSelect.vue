@@ -9,6 +9,10 @@ import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { chatContainers, containerOf, containerRootsOf } from '../../composables/chat/state.js'
+import {
+  isBuiltinAgentEnabled,
+  isBuiltinSquadEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
 import { useSquadCopy } from '../../composables/squads/use-squad-copy.js'
 import { useSquads } from '../../composables/squads/use-squads.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
@@ -48,10 +52,10 @@ const { rows: agentRows, loading: agentsLoading } = useAgents(workspaces, ready)
 const { rows: squadRows, loading: squadsLoading } = useSquads(workspaces, ready)
 
 const selectableAgents = computed(() =>
-  agentRows.value.filter((row) => !row.error && !row.shadowedBy),
+  agentRows.value.filter((row) => !row.error && !row.shadowedBy && isBuiltinAgentEnabled(row)),
 )
 const selectableSquads = computed(() =>
-  squadRows.value.filter((row) => !row.error && !row.shadowedBy),
+  squadRows.value.filter((row) => !row.error && !row.shadowedBy && isBuiltinSquadEnabled(row)),
 )
 
 const summaryOf = (prompt: string) => prompt.trim().split('\n')[0] ?? ''
@@ -107,10 +111,16 @@ const selectedValue = computed(() => {
 })
 
 const knownAgent = computed(
-  () => agentRows.value.find((row) => row.id === agentId.value && !row.error) ?? null,
+  () =>
+    agentRows.value.find(
+      (row) => row.id === agentId.value && !row.error && isBuiltinAgentEnabled(row),
+    ) ?? null,
 )
 const knownSquad = computed(
-  () => squadRows.value.find((row) => row.id === squadId.value && !row.error) ?? null,
+  () =>
+    squadRows.value.find(
+      (row) => row.id === squadId.value && !row.error && isBuiltinSquadEnabled(row),
+    ) ?? null,
 )
 
 const options = computed(() => {

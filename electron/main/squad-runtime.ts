@@ -2,13 +2,13 @@ import type { AgentRow } from '../../shared/agents/profile.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SquadRow } from '../../shared/squads/squad.js'
 import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
-import { listLatestSquadBoard, listSquadNotes } from '../../shared/chat/squad-store.js'
+import { listLatestSharedBoard, listSharedNotes } from '../../shared/chat/shared-store.js'
 import { squadDelegateMembers } from '../../shared/squads/squad.js'
-import { squadBoardName, squadNoteName } from '../../shared/tools/delegate.js'
+import { sharedBoardName, sharedNoteName } from '../../shared/tools/delegate.js'
 import { agentsForRoots } from './agents.js'
 import { squadFor } from './squads.js'
 
-type SquadRosterMember = {
+export type SquadRosterMember = {
   agent: AgentRow
   role: string
 }
@@ -17,6 +17,7 @@ export type ResolvedSquadContext = {
   squad: SquadRow | null
   leader: AgentRow | null
   roster: SquadRosterMember[]
+  activeAgents: readonly AgentRow[]
 }
 
 export const resolveSquadContext = async (
@@ -27,19 +28,13 @@ export const resolveSquadContext = async (
   const byId = new Map(activeAgents.map((entry) => [entry.id, entry]))
 
   if (!squadId) {
-    const explore = byId.get('explore')
-
-    return {
-      squad: null,
-      leader: null,
-      roster: explore ? [{ agent: explore, role: explore.description }] : [],
-    }
+    return { squad: null, leader: null, roster: [], activeAgents }
   }
 
   const squad = await squadFor(roots, squadId)
 
   if (!squad) {
-    return { squad: null, leader: null, roster: [] }
+    return { squad: null, leader: null, roster: [], activeAgents }
   }
 
   const leader = squad.leaderId ? (byId.get(squad.leaderId) ?? null) : null
@@ -53,20 +48,53 @@ export const resolveSquadContext = async (
     }
   }
 
-  return { squad, leader, roster }
+  return { squad, leader, roster, activeAgents }
+}
+
+/** Appends each available referenced agent to `roster` once, keeping squad roles it already has. */
+export const appendRosterAgents = (
+  roster: SquadRosterMember[],
+  input: {
+    agentIds: Iterable<string>
+    availableAgents: readonly AgentRow[]
+    squadRoleByAgentId: ReadonlyMap<string, string>
+    selfAgentId?: string | null
+  },
+): AgentRow[] => {
+  const seen = new Set(roster.map((entry) => entry.agent.id))
+  const byId = new Map(input.availableAgents.map((agent) => [agent.id, agent]))
+  const added: AgentRow[] = []
+
+  for (const agentId of input.agentIds) {
+    if (seen.has(agentId) || agentId === input.selfAgentId) {
+      continue
+    }
+
+    const agent = byId.get(agentId)
+
+    if (!agent) {
+      continue
+    }
+
+    seen.add(agentId)
+    roster.push({ agent, role: input.squadRoleByAgentId.get(agentId) || agent.description })
+    added.push(agent)
+  }
+
+  return added
 }
 
 /**
  * Compact index of shared notes and recent board entries, attached to the delegated task prompt
  * rather than the system prompt so the member's cached prefix stays intact.
  */
-export const buildSquadBrief = (rootSessionId: string): string => {
-  const notes = listSquadNotes(rootSessionId)
-  const board = listLatestSquadBoard(rootSessionId, 6)
+export const buildSharedBrief = (rootSessionId: string): string => {
+  const notes = listSharedNotes(rootSessionId)
+  const board = listLatestSharedBoard(rootSessionId, 6)
   const lines: string[] = []
 
   if (notes.length) {
-    lines.push('Shared notes (read full content with `squad_note`):')
+    lines.push('Shared notes (read full content with `shared_note`):')
 
     for (const note of notes) {
       const author = note.authorName ? ` by ${note.authorName}` : ''
@@ -75,7 +103,7 @@ export const buildSquadBrief = (rootSessionId: string): string => {
   }
 
   if (board.length) {
-    lines.push('Recent board entries (read more with `squad_board`):')
+    lines.push('Recent board entries (read more with `shared_board`):')
 
     for (const entry of board) {
       const author = entry.authorName || 'System'
@@ -84,32 +112,32 @@ export const buildSquadBrief = (rootSessionId: string): string => {
     }
   }
 
-  return lines.length ? `<squad-brief>\n${lines.join('\n')}\n</squad-brief>` : ''
+  return lines.length ? `<shared-brief>\n${lines.join('\n')}\n</shared-brief>` : ''
 }
 
-export const withSquadTools = (
+export const withSharedTools = (
   snapshot: AgentToolSnapshot,
-  inSquad: boolean,
+  shared: boolean,
 ): AgentToolSnapshot => {
   const modes = { ...snapshot.modes }
   const allow = snapshot.allow === null ? null : [...snapshot.allow]
 
-  if (inSquad) {
-    modes[squadNoteName] = 'always'
-    modes[squadBoardName] = 'always'
+  if (shared) {
+    modes[sharedNoteName] = 'always'
+    modes[sharedBoardName] = 'always'
 
     if (allow !== null) {
-      if (!allow.includes(squadNoteName)) {
-        allow.push(squadNoteName)
+      if (!allow.includes(sharedNoteName)) {
+        allow.push(sharedNoteName)
       }
 
-      if (!allow.includes(squadBoardName)) {
-        allow.push(squadBoardName)
+      if (!allow.includes(sharedBoardName)) {
+        allow.push(sharedBoardName)
       }
     }
   } else {
-    modes[squadNoteName] = 'off'
-    modes[squadBoardName] = 'off'
+    modes[sharedNoteName] = 'off'
+    modes[sharedBoardName] = 'off'
   }
 
   return { modes, allow }

@@ -6,6 +6,7 @@ import type {
 } from '../../shared/background/process.js'
 import type {
   ChatAbortMode,
+  ChatAgentRef,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -30,8 +31,8 @@ import type {
   ChatUsageOverview,
   ChatUsageRow,
   ChatModelCatalog,
-  SquadBoardEntry,
-  SquadNote,
+  SharedBoardEntry,
+  SharedNote,
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
 import type { MentionFile } from '../../shared/chat/file-mention.js'
@@ -373,17 +374,16 @@ const api: ElectronApi = {
       invoke<SubagentTimeline>(ipcChannels.chat.subagentTimeline, sessionId),
     subagentUsage: (sessionId: string) =>
       invoke<ChatUsageRow[]>(ipcChannels.chat.subagentUsage, sessionId),
-    squadNotes: (sessionId: string) => invoke<SquadNote[]>(ipcChannels.chat.squadNotes, sessionId),
-    saveSquadNote: (sessionId: string, name: string, content: string) =>
-      invoke<SquadNote>(ipcChannels.chat.saveSquadNote, sessionId, name, content),
-    renameSquadNote: (sessionId: string, oldName: string, nextName: string) =>
-      invoke<SquadNote>(ipcChannels.chat.renameSquadNote, sessionId, oldName, nextName),
-    deleteSquadNote: (sessionId: string, name: string) =>
-      invoke<boolean>(ipcChannels.chat.deleteSquadNote, sessionId, name),
-    squadBoard: (sessionId: string, fromSeq?: number) =>
-      invoke<SquadBoardEntry[]>(ipcChannels.chat.squadBoard, sessionId, fromSeq),
-    postSquadBoard: (sessionId: string, body: string) =>
-      invoke<SquadBoardEntry>(ipcChannels.chat.postSquadBoard, sessionId, body),
+    sharedNotes: (sessionId: string) =>
+      invoke<SharedNote[]>(ipcChannels.chat.sharedNotes, sessionId),
+    saveSharedNote: (sessionId: string, name: string, content: string) =>
+      invoke<SharedNote>(ipcChannels.chat.saveSharedNote, sessionId, name, content),
+    renameSharedNote: (sessionId: string, oldName: string, nextName: string) =>
+      invoke<SharedNote>(ipcChannels.chat.renameSharedNote, sessionId, oldName, nextName),
+    deleteSharedNote: (sessionId: string, name: string) =>
+      invoke<boolean>(ipcChannels.chat.deleteSharedNote, sessionId, name),
+    sharedBoard: (sessionId: string, fromSeq?: number) =>
+      invoke<SharedBoardEntry[]>(ipcChannels.chat.sharedBoard, sessionId, fromSeq),
     usageOverview: () => invoke<ChatUsageOverview>(ipcChannels.chat.usageOverview),
     containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>
@@ -444,6 +444,7 @@ const api: ElectronApi = {
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
       squadId?: string | null,
+      agentRefs?: readonly ChatAgentRef[],
     ) =>
       invoke<ChatSessionState>(
         ipcChannels.chat.start,
@@ -457,6 +458,7 @@ const api: ElectronApi = {
         display,
         sessionRefs,
         squadId,
+        agentRefs,
       ),
     send: (
       id: string,
@@ -464,21 +466,33 @@ const api: ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
-    ) => invoke<ChatSessionState>(ipcChannels.chat.send, id, text, images, display, sessionRefs),
+      agentRefs?: readonly ChatAgentRef[],
+    ) =>
+      invoke<ChatSessionState>(
+        ipcChannels.chat.send,
+        id,
+        text,
+        images,
+        display,
+        sessionRefs,
+        agentRefs,
+      ),
     enqueue: (
       id: string,
       text: string,
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
-    ) => invoke<void>(ipcChannels.chat.enqueue, id, text, images, display, sessionRefs),
+      agentRefs?: readonly ChatAgentRef[],
+    ) => invoke<void>(ipcChannels.chat.enqueue, id, text, images, display, sessionRefs, agentRefs),
     steer: (
       id: string,
       text: string,
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
-    ) => invoke<boolean>(ipcChannels.chat.steer, id, text, images, display, sessionRefs),
+      agentRefs?: readonly ChatAgentRef[],
+    ) => invoke<boolean>(ipcChannels.chat.steer, id, text, images, display, sessionRefs, agentRefs),
     removeQueued: (id: string, promptId: string) =>
       invoke<void>(ipcChannels.chat.removeQueued, id, promptId),
     takeQueued: (id: string, promptId: string) =>
@@ -488,7 +502,7 @@ const api: ElectronApi = {
     regenerate: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.regenerate, id),
     continueReply: (id: string) => invoke<ChatSessionState>(ipcChannels.chat.continueReply, id),
     switchVariant: (id: string, messageId: string, direction: -1 | 1) =>
-      invoke<ChatSessionState>(ipcChannels.chat.switchVariant, id, messageId, direction),
+      invoke<void>(ipcChannels.chat.switchVariant, id, messageId, direction),
     exportChat: (id: string) => invoke<string | null>(ipcChannels.chat.exportChat, id),
     importChat: (fallbackTitle: string) =>
       invoke<string | null>(ipcChannels.chat.importChat, fallbackTitle),
@@ -499,6 +513,7 @@ const api: ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) =>
       invoke<ChatSessionState>(
         ipcChannels.chat.editResend,
@@ -508,6 +523,7 @@ const api: ElectronApi = {
         images,
         display,
         sessionRefs,
+        agentRefs,
       ),
     rollback: (
       id: string,

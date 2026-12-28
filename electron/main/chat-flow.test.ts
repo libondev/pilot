@@ -52,6 +52,7 @@ const h = vi.hoisted(() => {
       description: string
       parameters: Record<string, unknown>
     }[],
+    toolCalls: [] as { frozen?: readonly string[]; exclude: string[]; shared: boolean }[],
     promptDigests: {
       custom: 'c',
       agent: 'a',
@@ -178,7 +179,7 @@ vi.mock('./tools/index.js', () => {
         : ({ content: [{ type: 'text', text: 'slow ok' }] } as ToolOutcome)
     },
   }
-  const resolveTools = (host?: import('./tools/types.js').ToolHost) => {
+  const buildAvailable = (host?: import('./tools/types.js').ToolHost) => {
     const available = new Map<string, unknown>([
       ['ask_user', askTool],
       ['bash', bashTool],
@@ -287,9 +288,9 @@ vi.mock('./tools/index.js', () => {
       })
     }
 
-    if (host?.squad) {
-      available.set('squad_note', {
-        name: 'squad_note',
+    if (host?.shared) {
+      available.set('shared_note', {
+        name: 'shared_note',
         description: '',
         parameters: {},
         execute: async (_callId: string, args: unknown) => {
@@ -299,7 +300,7 @@ vi.mock('./tools/index.js', () => {
             content?: string
             expected_updated_at?: string
           }
-          const notes = host.squad!.notes
+          const notes = host.shared!.notes
 
           if (action === 'list') {
             return { content: [{ type: 'text', text: JSON.stringify(notes.list()) }] }
@@ -330,8 +331,8 @@ vi.mock('./tools/index.js', () => {
           return { content: [{ type: 'text', text: 'invalid' }], isError: true }
         },
       })
-      available.set('squad_board', {
-        name: 'squad_board',
+      available.set('shared_board', {
+        name: 'shared_board',
         description: '',
         parameters: {},
         execute: async (_callId: string, args: unknown) => {
@@ -342,7 +343,7 @@ vi.mock('./tools/index.js', () => {
             kind?: 'update' | 'result' | 'error' | 'note'
             body?: string
           }
-          const board = host.squad!.board
+          const board = host.shared!.board
 
           if (action === 'read') {
             return {
@@ -360,14 +361,49 @@ vi.mock('./tools/index.js', () => {
       })
     }
 
+    return available
+  }
+
+  const resolveTools = (
+    host: import('./tools/types.js').ToolHost,
+    options: {
+      frozen?: readonly string[]
+      exclude?: readonly string[]
+      onLoaded?: (tools: unknown[]) => void
+    } = {},
+  ) => {
+    const all = buildAvailable(host)
+    const excluded = new Set(options.exclude ?? [])
+
+    for (const name of excluded) {
+      all.delete(name)
+    }
+
+    h.toolCalls.push({
+      ...(options.frozen ? { frozen: options.frozen } : {}),
+      exclude: [...excluded],
+      shared: Boolean(host?.shared),
+    })
+
+    const entries = [...all.entries()]
+    const declared = options.frozen
+      ? entries.filter(([name]) => options.frozen?.includes(name))
+      : entries
+    const added = options.frozen ? entries.filter(([name]) => !options.frozen?.includes(name)) : []
+    const tools = declared.map(([, tool]) => tool) as { name: string }[]
+    const additions = [
+      ...(options.frozen ? added.map(([, tool]) => tool) : h.toolAdditions),
+      ...(options.frozen ? h.toolAdditions : []),
+    ]
+
     return {
-      tools: [],
-      additions: h.toolAdditions,
+      tools,
+      additions,
       deferred: [],
       unavailable: [],
       guidelines: [],
-      names: [...available.keys()],
-      available,
+      names: tools.map((tool) => tool.name),
+      available: new Map([...declared, ...added]),
       disabled: new Set<string>(),
     }
   }
@@ -378,6 +414,16 @@ vi.mock('./tools/index.js', () => {
     agentToolSnapshot: () => ({ modes: {}, allow: [] }),
     declaredTools: resolveTools,
     isToolReachable: () => true,
+    toolModeOf: () => 'always',
+    createToolsByNames: (host: import('./tools/types.js').ToolHost, names: readonly string[]) => {
+      const all = buildAvailable(host)
+
+      return names.flatMap((name) => {
+        const tool = all.get(name)
+
+        return tool ? [tool] : []
+      })
+    },
     toolReplayOf: () => 'unsafe',
   }
 })
@@ -483,6 +529,24 @@ vi.mock('./agents.js', () => {
       workspace: null,
       writable: false,
     },
+    {
+      id: 'writer',
+      name: 'Writer',
+      description: 'External docs writer',
+      model: null,
+      effort: 'medium',
+      prompt: 'Write docs.',
+      profile: {
+        tools: { read: 'always' },
+        skillScope: 'isolated',
+        skillNames: [],
+        instructionScope: 'inherit',
+      },
+      path: '/builtin/writer.md',
+      source: 'builtin',
+      workspace: null,
+      writable: false,
+    },
   ]
 
   return {
@@ -505,7 +569,7 @@ vi.mock('./squads.js', () => ({
           ],
           peerCommunication: true,
           maxWakeups: 6,
-          prompt: 'Share findings in squad_note.',
+          prompt: 'Share findings in shared_note.',
           path: '/builtin/dev-team.md',
           source: 'builtin',
           workspace: null,
@@ -629,7 +693,12 @@ const nextSessionId = () => {
   return `11111111-1111-4111-8111-${String(sessionSeq).padStart(12, '0')}`
 }
 
-const startSession = (id: string, text: string, squadId?: string) =>
+const startSession = (
+  id: string,
+  text: string,
+  squadId?: string,
+  agentRefs?: { agentId: string; name: string }[],
+) =>
   invoke(
     'chat:start',
     id,
@@ -642,6 +711,7 @@ const startSession = (id: string, text: string, squadId?: string) =>
     undefined,
     undefined,
     squadId,
+    agentRefs,
   ) as Promise<ChatSessionState>
 
 const seedCompactableSession = async () => {
@@ -687,6 +757,7 @@ beforeEach(() => {
   h.openTurn = null
   h.promptUpdate = null
   h.toolAdditions = []
+  h.toolCalls.length = 0
   h.promptDigests = {
     custom: 'c',
     agent: 'a',
@@ -1602,6 +1673,7 @@ describe('chat run flow', () => {
       text: 'one',
       images: [],
       sessionRefs: [],
+      agentRefs: [],
     })
     expect((await stateOf(id))?.queue.map((prompt) => prompt.text)).toEqual(['two'])
 
@@ -2546,7 +2618,7 @@ describe('chat run flow', () => {
     h.scripts.push(textStream('Found 3 widgets.'))
     h.scripts.push(textStream('Parent done.'))
 
-    await startSession(id, 'delegate search')
+    await startSession(id, 'delegate search', undefined, [{ agentId: 'explore', name: 'Explore' }])
     await waitFor(async () => {
       const state = await stateOf(id)
 
@@ -2627,7 +2699,9 @@ describe('chat run flow', () => {
       }
     }
 
-    await startSession(id, 'start background explore')
+    await startSession(id, 'start background explore', undefined, [
+      { agentId: 'explore', name: 'Explore' },
+    ])
     await waitFor(() => childStarted)
     await waitFor(async () => {
       const state = await stateOf(id)
@@ -2657,7 +2731,7 @@ describe('chat run flow', () => {
     expect(await stateOf(beforeAbort[0]!.id)).toBeNull()
   })
 
-  it('runs an end-to-end squad workflow across delegate, squad_note, @mention handoff, and @leader wakeup', async () => {
+  it('runs an end-to-end squad workflow across delegate, shared_note, @mention handoff, and @leader wakeup', async () => {
     const id = nextSessionId()
     const nonSquadId = nextSessionId()
     let leaderTurns = 0
@@ -2719,7 +2793,7 @@ describe('chat run flow', () => {
         return textStream('Health endpoint ready.')()
       }
 
-      if (joined.includes('<squad-mention')) {
+      if (joined.includes('<shared-mention')) {
         workerTurns += 1
 
         if (joined.includes('findings.md')) {
@@ -2729,7 +2803,7 @@ describe('chat run flow', () => {
         if (workerTurns === 1) {
           return toolScript({
             id: 'call-read-note',
-            name: 'squad_note',
+            name: 'shared_note',
             arguments: { action: 'read', name: 'findings.md' },
           })()
         }
@@ -2741,7 +2815,7 @@ describe('chat run flow', () => {
         if (workerTurns === 2) {
           return toolScript({
             id: 'call-post-leader',
-            name: 'squad_board',
+            name: 'shared_board',
             arguments: {
               action: 'post',
               body: '@leader implemented health route.',
@@ -2757,7 +2831,7 @@ describe('chat run flow', () => {
       if (exploreTurns === 1) {
         return toolScript({
           id: 'call-write-note',
-          name: 'squad_note',
+          name: 'shared_note',
           arguments: {
             action: 'write',
             name: 'findings.md',
@@ -2769,7 +2843,7 @@ describe('chat run flow', () => {
       if (exploreTurns === 2) {
         return toolScript({
           id: 'call-post-worker',
-          name: 'squad_board',
+          name: 'shared_board',
           arguments: {
             action: 'post',
             body: '@worker please implement based on findings.md',
@@ -2801,22 +2875,22 @@ describe('chat run flow', () => {
     expect(workerSawMention).toBe(true)
     expect(workerSawFindings).toBe(true)
 
-    const notes = (await invoke('chat:squadNotes', id)) as { name: string; content: string }[]
+    const notes = (await invoke('chat:sharedNotes', id)) as { name: string; content: string }[]
     expect(notes).toHaveLength(1)
     expect(notes[0]).toMatchObject({
       name: 'findings.md',
       content: 'Routes live in src/routes.ts',
     })
 
-    const renamed = (await invoke('chat:renameSquadNote', id, 'findings.md', 'report.md')) as {
+    const renamed = (await invoke('chat:renameSharedNote', id, 'findings.md', 'report.md')) as {
       name: string
       content: string
     }
     expect(renamed).toMatchObject({ name: 'report.md', content: 'Routes live in src/routes.ts' })
-    const afterRename = (await invoke('chat:squadNotes', id)) as { name: string }[]
+    const afterRename = (await invoke('chat:sharedNotes', id)) as { name: string }[]
     expect(afterRename.map((note) => note.name)).toEqual(['report.md'])
 
-    const board = (await invoke('chat:squadBoard', id)) as {
+    const board = (await invoke('chat:sharedBoard', id)) as {
       kind: string
       authorAgentId: string | null
       body: string
@@ -2851,10 +2925,190 @@ describe('chat run flow', () => {
       ),
     ).toBe(true)
 
-    await expect(invoke('chat:squadBoard', id, Number.NaN)).rejects.toThrow()
-    await expect(invoke('chat:squadNotes', nonSquadId)).rejects.toThrow()
+    await expect(invoke('chat:sharedBoard', id, Number.NaN)).rejects.toThrow()
+    expect(await invoke('chat:sharedNotes', nonSquadId)).toEqual([])
 
     await invoke('chat:delete', id)
-    await expect(invoke('chat:squadNotes', id)).rejects.toThrow()
+    await expect(invoke('chat:sharedNotes', id)).rejects.toThrow()
+  })
+
+  it('keeps delegation off in a plain conversation and unlocks it when an agent is mentioned', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('plain answer'))
+    await startSession(id, 'hello')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'plain answer'
+    })
+
+    expect(h.toolCalls[0]?.exclude).toEqual(
+      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+    )
+
+    const stored = () =>
+      (
+        chatDatabase().prepare('select tool_names from sessions where id = ?').get(id) as {
+          tool_names: string
+        }
+      ).tool_names
+    const frozen = JSON.parse(stored()) as string[]
+
+    expect(frozen).not.toContain('delegate')
+    expect(frozen).not.toContain('subagent')
+    expect(frozen).not.toContain('shared_note')
+    expect(frozen).not.toContain('shared_board')
+
+    h.scripts.push(
+      toolScript({
+        id: 'call-worker',
+        name: 'delegate',
+        arguments: { agent: 'worker', prompt: 'fix auth' },
+      }),
+    )
+    h.scripts.push(textStream('Worker finished'))
+    h.scripts.push(textStream('Done via worker'))
+    await invoke('chat:send', id, 'fix the auth bug', [], undefined, undefined, [
+      { agentId: 'worker', name: 'Worker' },
+    ])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Done via worker'
+    })
+
+    expect(h.toolCalls[1]?.exclude).not.toContain('delegate')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_note')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_board')
+    expect(JSON.parse(stored())).toEqual(frozen)
+
+    const sent = h.contexts.at(-1) as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+    const addedNames = sent.messages
+      .filter((message) => message.role === 'system')
+      .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
+
+    expect(addedNames).toEqual(
+      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+    )
+    expect(JSON.stringify(sent.messages)).toContain('<mentioned-agents>')
+    expect(JSON.stringify(sent.messages)).toContain('Shared workspace tools are available')
+
+    const children = (await invoke('chat:listSubagents', id)) as { agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('worker')
+
+    await waitFor(async () => {
+      const board = (await invoke('chat:sharedBoard', id)) as {
+        kind: string
+        authorAgentId: string | null
+        targetAgentId?: string
+      }[]
+
+      return (
+        board.some((entry) => entry.kind === 'dispatch' && entry.targetAgentId === 'worker') &&
+        board.some((entry) => entry.authorAgentId === 'worker' && entry.kind === 'result')
+      )
+    })
+
+    await invoke('chat:saveSharedNote', id, 'constraints.md', 'Do not touch auth')
+    expect(await invoke('chat:sharedNotes', id)).toHaveLength(1)
+  })
+
+  it('unlocks delegation for a steered mention mid-run', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let toolStarted = false
+
+    h.slowRun = async () => {
+      toolStarted = true
+      await gate.promise
+
+      return { content: [{ type: 'text', text: 'slow ok' }] }
+    }
+    h.scripts.push(toolScript({ id: 'call-slow', name: 'slow', arguments: {} }))
+    h.scripts.push(
+      toolScript({
+        id: 'call-steer-explore',
+        name: 'delegate',
+        arguments: { agent: 'explore', prompt: 'scan' },
+      }),
+    )
+    h.scripts.push(textStream('Found via explore'))
+    h.scripts.push(textStream('Steer complete'))
+
+    await startSession(id, 'work')
+    await waitFor(() => toolStarted)
+    expect(
+      await invoke('chat:steer', id, 'also check the widget', [], undefined, undefined, [
+        { agentId: 'explore', name: 'Explore' },
+      ]),
+    ).toBe(true)
+
+    gate.resolve()
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Steer complete'
+    })
+
+    const steered = h.contexts[1] as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+    const addedNames = steered.messages
+      .filter((message) => message.role === 'system')
+      .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
+
+    expect(addedNames).toEqual(
+      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+    )
+    expect(JSON.stringify(steered.messages)).toContain('<mentioned-agents>')
+    expect(JSON.stringify(steered.messages)).toContain('Shared workspace tools are available')
+
+    const children = (await invoke('chat:listSubagents', id)) as { agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('explore')
+  })
+
+  it('runs an out-of-squad mentioned agent as a shared child session', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(
+      toolScript({
+        id: 'call-writer',
+        name: 'delegate',
+        arguments: { agent: 'writer', prompt: 'draft notes' },
+      }),
+    )
+    h.scripts.push(textStream('Draft ready'))
+    h.scripts.push(textStream('Squad finished'))
+
+    await startSession(id, 'ask writer', 'dev-team', [{ agentId: 'writer', name: 'Writer' }])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Squad finished'
+    })
+
+    const children = (await invoke('chat:listSubagents', id)) as { id: string; agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('writer')
+
+    const childState = await stateOf(children[0]!.id)
+
+    expect(childState?.session.squadId).toBeNull()
+
+    const board = (await invoke('chat:sharedBoard', id)) as {
+      authorAgentId: string | null
+      targetAgentId?: string
+    }[]
+
+    expect(board.some((entry) => entry.authorAgentId === 'writer')).toBe(true)
+    expect(board.some((entry) => entry.targetAgentId === 'writer')).toBe(true)
   })
 })

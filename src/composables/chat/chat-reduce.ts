@@ -14,64 +14,24 @@ export type ChatSessionEvent = Extract<
   { type: 'session' | 'messages' | 'run' | 'delta' | 'part' }
 >
 
-/** Applies transcript ops the way the main process emits them, copying only once a change lands. */
-export const applyMessageOps = (
-  messages: readonly ChatMessage[],
-  ops: readonly ChatMessageOp[],
-): ChatMessage[] => {
-  let next = messages as ChatMessage[]
-  let copied = false
-  const copy = () => {
-    if (!copied) {
-      next = [...next]
-      copied = true
-    }
+/** A read or reset hands over the newest page; messages already loaded before it stay. */
+export const keepLoadedEarlier = (
+  loaded: readonly ChatMessage[],
+  loadedHasEarlier: boolean,
+  page: ChatMessage[],
+  pageHasEarlier: boolean,
+): { messages: ChatMessage[]; hasEarlier: boolean } => {
+  const first = page[0]
+  const loadedFirst = loaded[0]
+
+  if (!pageHasEarlier || !first || !loadedFirst || loadedFirst.seq >= first.seq) {
+    return { messages: page, hasEarlier: pageHasEarlier }
   }
 
-  for (const op of ops) {
-    if (op.op === 'reset') {
-      next = [...op.messages]
-      copied = true
-      continue
-    }
-
-    if (op.op === 'remove') {
-      next = next.filter((message) => message.id !== op.id)
-      copied = true
-      continue
-    }
-
-    copy()
-
-    if (op.op === 'append') {
-      const last = next.length - 1
-
-      if (last >= 0 && next[last]!.id === op.message.id) {
-        next[last] = op.message
-      } else {
-        next.push(op.message)
-      }
-
-      continue
-    }
-
-    const last = next.length - 1
-
-    if (last >= 0 && next[last]!.id === op.message.id) {
-      next[last] = op.message
-      continue
-    }
-
-    const index = next.findIndex((message) => message.id === op.message.id)
-
-    if (index < 0) {
-      next.push(op.message)
-    } else {
-      next[index] = op.message
-    }
+  return {
+    messages: [...loaded.filter((message) => message.seq < first.seq), ...page],
+    hasEarlier: loadedHasEarlier,
   }
-
-  return next
 }
 
 export const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[] => {
@@ -94,16 +54,31 @@ export const withPart = (parts: readonly ChatPart[], part: ChatPart): ChatPart[]
   return next
 }
 
-const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): ChatHistory => {
-  let entries = history.entries as ChatHistoryEntry[]
-  let hasEarlier = history.hasEarlier
-  let copied = false
-  const copy = () => {
-    if (!copied) {
-      entries = [...entries]
-      copied = true
+/** Applies transcript ops the way the main process emits them, copying only once a change lands. */
+export const applyTranscriptOps = (
+  transcript: { messages: readonly ChatMessage[]; history: ChatHistory },
+  ops: readonly ChatMessageOp[],
+): { messages: ChatMessage[]; history: ChatHistory } => {
+  let messages = transcript.messages as ChatMessage[]
+  let entries = transcript.history.entries as ChatHistoryEntry[]
+  let hasEarlier = transcript.history.hasEarlier
+  let copiedMessages = false
+  let copiedEntries = false
+
+  const copyMessages = () => {
+    if (!copiedMessages) {
+      messages = [...messages]
+      copiedMessages = true
     }
   }
+
+  const copyEntries = () => {
+    if (!copiedEntries) {
+      entries = [...entries]
+      copiedEntries = true
+    }
+  }
+
   const applyEntry = (entry: ChatHistoryEntry) => {
     const last = entries.length - 1
 
@@ -121,16 +96,52 @@ const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): C
     }
   }
 
+  const applyMessage = (message: ChatMessage, append: boolean) => {
+    const last = messages.length - 1
+
+    if (last >= 0 && messages[last]!.id === message.id) {
+      messages[last] = message
+      return
+    }
+
+    if (append) {
+      messages.push(message)
+      return
+    }
+
+    const index = messages.findIndex((item) => item.id === message.id)
+
+    if (index < 0) {
+      messages.push(message)
+    } else {
+      messages[index] = message
+    }
+  }
+
   for (const op of ops) {
     if (op.op === 'reset') {
+      const kept = keepLoadedEarlier(messages, hasEarlier, op.messages, op.history.hasEarlier)
+      messages = kept.messages
+      hasEarlier = kept.hasEarlier
       entries = [...op.history.entries]
-      hasEarlier = op.history.hasEarlier
-      copied = true
-    } else if (op.op === 'remove') {
+      copiedMessages = true
+      copiedEntries = true
+      continue
+    }
+
+    if (op.op === 'remove') {
+      messages = messages.filter((message) => message.id !== op.id)
       entries = entries.filter((entry) => entry.id !== op.id)
-      copied = true
-    } else if (op.op === 'append') {
-      copy()
+      copiedMessages = true
+      copiedEntries = true
+      continue
+    }
+
+    copyMessages()
+    applyMessage(op.message, op.op === 'append')
+    copyEntries()
+
+    if (op.op === 'append') {
       const entry = historyEntryOf(op.message)
       const last = entries.length - 1
 
@@ -140,12 +151,14 @@ const applyHistoryOps = (history: ChatHistory, ops: readonly ChatMessageOp[]): C
         entries.push(entry)
       }
     } else {
-      copy()
       applyEntry(historyEntryOf(op.message))
     }
   }
 
-  return { hasEarlier, entries }
+  return {
+    messages,
+    history: copiedEntries ? { entries, hasEarlier } : transcript.history,
+  }
 }
 
 /** Applies one session-scoped event to a snapshot; undefined when the event is stale or not one. */
@@ -170,12 +183,14 @@ export const applyChatEvent = (
   }
 
   if (event.type === 'messages') {
+    const transcript = applyTranscriptOps(state.session, event.ops)
+
     return {
       ...state,
       session: {
         ...state.session,
-        messages: applyMessageOps(state.session.messages, event.ops),
-        history: applyHistoryOps(state.session.history, event.ops),
+        messages: transcript.messages,
+        history: transcript.history,
       },
       revision: event.revision,
     }

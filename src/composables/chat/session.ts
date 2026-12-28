@@ -1,6 +1,7 @@
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import type {
   ChatAbortMode,
+  ChatAgentRef,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -24,6 +25,7 @@ import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
 import { computed, readonly, shallowRef, watch } from 'vue'
 import {
+  agentRefsOf,
   clampEffortLevel,
   defaultChatEffort,
   imagesOf,
@@ -41,7 +43,7 @@ import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
 import { sendApproval } from './approvals.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
-import { applyChatEvent } from './chat-reduce.js'
+import { applyChatEvent, keepLoadedEarlier } from './chat-reduce.js'
 import { clearDraftRow, draftContainerOf, forgetDraft, moveDraft } from './drafts.js'
 import { ensureImage } from './images.js'
 import { fileMentionHtml, restorePromptHtml } from './session-mentions.js'
@@ -104,6 +106,36 @@ const keepPauses = (before: ChatSessionState, after: ChatSessionState): ChatSess
   approval:
     before.approval?.requestId === after.approval?.requestId ? before.approval : after.approval,
 })
+
+/** A read or a send hands back the newest page; messages this page already loaded above it stay. */
+const withLoadedEarlier = (latest: ChatSessionState, next: ChatSessionState): ChatSessionState => {
+  if (latest.session.id !== next.session.id) {
+    return next
+  }
+
+  const kept = keepLoadedEarlier(
+    latest.session.messages,
+    latest.session.history.hasEarlier,
+    next.session.messages,
+    next.session.history.hasEarlier,
+  )
+
+  if (
+    kept.messages === next.session.messages &&
+    kept.hasEarlier === next.session.history.hasEarlier
+  ) {
+    return next
+  }
+
+  return {
+    ...next,
+    session: {
+      ...next.session,
+      messages: kept.messages,
+      history: { ...next.session.history, hasEarlier: kept.hasEarlier },
+    },
+  }
+}
 
 /** A read generation: only the newest read a page started may apply its result. */
 const createGeneration = () => {
@@ -344,7 +376,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       return
     }
 
-    state.value = keepPauses(latest, next)
+    state.value = keepPauses(latest, withLoadedEarlier(latest, next))
   }
 
   const disarmWatchdog = () => {
@@ -563,8 +595,12 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     // A command keeps its shorthand here too: sending re-expands it against the templates of the day
     const shown = promptTextOf(message)
     const refs = sessionRefsOf(message)
+    const agentRefs = agentRefsOf(message)
     composerText.value = shown
-    composerHtml.value = refs.length ? restorePromptHtml(shown, refs) : escapePlainTextAsHtml(shown)
+    composerHtml.value =
+      refs.length || agentRefs.length
+        ? restorePromptHtml(shown, refs, agentRefs)
+        : escapePlainTextAsHtml(shown)
 
     editImagesReady = Promise.all(
       imagesOf(message).map(async (part) => ({
@@ -608,6 +644,13 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
   // --- events -------------------------------------------------------------------------------------
 
+  /** Applies a state read back from the main process on top of the messages already on screen. */
+  const adoptState = (next: ChatSessionState) => {
+    const latest = state.value
+
+    state.value = latest ? withLoadedEarlier(latest, next) : next
+  }
+
   const applySnapshot = (snapshot: ChatSessionState) => {
     const latest = state.value
 
@@ -620,7 +663,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       return
     }
 
-    state.value = snapshot
+    adoptState(snapshot)
   }
 
   const handleEvent = (event: ChatSessionEvent) => {
@@ -914,7 +957,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     }
 
     if (next.revision > latest.revision || next.session.updatedAt !== latest.session.updatedAt) {
-      state.value = next
+      state.value = withLoadedEarlier(latest, next)
     }
   }
 
@@ -960,6 +1003,9 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
   const payloadSessionRefs = (refs: readonly ChatSessionRef[] | undefined): ChatSessionRef[] =>
     (refs ?? []).map((ref) => ({ sessionId: ref.sessionId, title: ref.title }))
 
+  const payloadAgentRefs = (refs: readonly ChatAgentRef[] | undefined): ChatAgentRef[] =>
+    (refs ?? []).map((ref) => ({ agentId: ref.agentId, name: ref.name }))
+
   /** Returns the conversation id, or null when nothing was sent. */
   const send = async (
     value: string,
@@ -968,6 +1014,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       fromSuggestion?: boolean
       immediate?: boolean
       sessionRefs?: readonly ChatSessionRef[]
+      agentRefs?: readonly ChatAgentRef[]
     } = {},
   ): Promise<string | null> => {
     const { fromSuggestion = false, immediate = false } = options
@@ -987,6 +1034,8 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     const images = fromSuggestion ? [] : payloadImages(composerImages.value)
     const refs = fromSuggestion ? [] : payloadSessionRefs(options.sessionRefs)
     const refsArg = refs.length ? refs : undefined
+    const agentRefs = fromSuggestion ? [] : payloadAgentRefs(options.agentRefs)
+    const agentRefsArg = agentRefs.length ? agentRefs : undefined
     // The model reads the expanded `value`; the reader's shorthand rides along for the bubble.
     const shown = html ? mentionHtmlToText(html).trim() : ''
 
@@ -1015,6 +1064,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
             images,
             shown || undefined,
             refsArg,
+            agentRefsArg,
           )
         } else {
           await api.chat.enqueue(
@@ -1023,6 +1073,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
             images,
             shown || undefined,
             refsArg,
+            agentRefsArg,
           )
         }
       } catch (cause) {
@@ -1052,6 +1103,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
           images,
           shown || undefined,
           refsArg,
+          agentRefsArg,
         )
 
         clearBox()
@@ -1094,8 +1146,16 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
             shown || undefined,
             refsArg,
             current.session.squadId ?? null,
+            agentRefsArg,
           )
-        : await api.chat.send(current.session.id, value, images, shown || undefined, refsArg)
+        : await api.chat.send(
+            current.session.id,
+            value,
+            images,
+            shown || undefined,
+            refsArg,
+            agentRefsArg,
+          )
 
       draft.value = false
       forgetDraft(current.session.id)
@@ -1179,7 +1239,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
   const switchVariant = (messageId: string, direction: -1 | 1) =>
     forCurrent(async (current, bridge) => {
-      state.value = await bridge.chat.switchVariant(current.session.id, messageId, direction)
+      await bridge.chat.switchVariant(current.session.id, messageId, direction)
       error.value = ''
     })
 
@@ -1215,7 +1275,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
     try {
       const outcome = await api.chat.rollback(current.session.id, messageId, restore, confirmation)
-      state.value = outcome.state
+      adoptState(outcome.state)
       error.value = ''
 
       return outcome
@@ -1300,7 +1360,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       if (draft.value) {
         state.value = { ...current, session: { ...current.session, effort: level } }
       } else {
-        state.value = await api.chat.setEffort(current.session.id, level)
+        adoptState(await api.chat.setEffort(current.session.id, level))
       }
 
       if (current.session.model) {
@@ -1356,11 +1416,11 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
           current.session.squadId ?? null,
         )
       } else {
-        state.value = await api.chat.setModel(current.session.id, model)
+        adoptState(await api.chat.setModel(current.session.id, model))
 
         // A session has one effort field, not one per model, so the level is written here
         if (current.session.effort !== nextEffort) {
-          state.value = await api.chat.setEffort(current.session.id, nextEffort)
+          adoptState(await api.chat.setEffort(current.session.id, nextEffort))
         }
       }
 
@@ -1706,7 +1766,10 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
       dropEdit()
       const shown = item.display ?? item.text
-      const html = item.sessionRefs.length ? restorePromptHtml(shown, item.sessionRefs) : undefined
+      const html =
+        item.sessionRefs.length || item.agentRefs.length
+          ? restorePromptHtml(shown, item.sessionRefs, item.agentRefs)
+          : undefined
       setComposer(shown, html)
       addAttachments(item.images)
     } catch (cause) {

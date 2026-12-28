@@ -1,10 +1,12 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
+  ChatAgentRef,
   ChatImage,
   ChatMessage,
   ChatPromptPart,
   ChatSession,
   ChatSessionState,
+  ChatSubagentSummary,
   ChatUsageRequest,
 } from '../../shared/chat/chat.js'
 import type { PromptInputDigests } from '../../shared/chat/prompt-updates.js'
@@ -14,7 +16,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ChatRun } from './chat-runtime.js'
 import type { SubagentHostFactoryInput } from './chat-subagents.js'
-import type { SquadBoardPostInput, SquadBoardPostOutcome } from './squad-board-router.js'
+import type { SharedBoardPostInput, SharedBoardPostOutcome } from './shared-board-router.js'
 import type { SubagentHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
@@ -42,23 +44,29 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampEffortLevel, promptTokensOf, sessionRefsOf } from '../../shared/chat/chat.js'
+import {
+  agentRefsOf,
+  clampEffortLevel,
+  mentionedAgentIdsOf,
+  promptTokensOf,
+  sessionRefsOf,
+} from '../../shared/chat/chat.js'
 import {
   readPromptState,
   readPromptUpdates,
   savePromptState,
 } from '../../shared/chat/prompt-updates.js'
 import {
-  appendSquadNote,
-  deleteSquadNote,
+  appendSharedNote,
+  deleteSharedNote,
   dispatchSeqOfThread,
-  listSquadBoard,
-  listSquadNotes,
+  listSharedBoard,
+  listSharedNotes,
   normalizeBoardBody,
-  postSquadBoard,
-  readSquadNote,
-  writeSquadNote,
-} from '../../shared/chat/squad-store.js'
+  postSharedBoard,
+  readSharedNote,
+  writeSharedNote,
+} from '../../shared/chat/shared-store.js'
 import { clearToolIntents, recordToolIntents } from '../../shared/chat/tool-intents.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -75,10 +83,11 @@ import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import {
   delegateName,
-  squadBoardName,
-  squadNoteName,
+  sharedBoardName,
+  sharedNoteName,
   subagentName,
 } from '../../shared/tools/delegate.js'
+import { buildMentionedAgentsContext } from './agent-context.js'
 import { agentFor } from './agents.js'
 import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
@@ -91,12 +100,13 @@ import {
   emitQueue,
   emitRun,
   emitSession,
-  emitSquadBoard,
-  emitSquadNotes,
+  emitSharedBoard,
+  emitSharedNotes,
   emitState,
   emitSubagents,
   flushRunDeltas,
   isBeingViewed,
+  listSubagentSummaries,
   messageRefOf,
   refreshSession,
   stateOf,
@@ -176,7 +186,13 @@ import { providerFetch, watchProviderAttempts } from './provider-fetch.js'
 import { buildReferencedSessionsContext } from './session-context.js'
 import { currentSettings } from './settings-store.js'
 import { skillsSnapshot, type SkillsSnapshot } from './skills.js'
-import { resolveSquadContext, withSquadTools, type ResolvedSquadContext } from './squad-runtime.js'
+import {
+  appendRosterAgents,
+  resolveSquadContext,
+  withSharedTools,
+  type ResolvedSquadContext,
+  type SquadRosterMember,
+} from './squad-runtime.js'
 import {
   buildPromptUpdate,
   buildSystemPrompt,
@@ -192,10 +208,12 @@ import {
 } from './system-prompt.js'
 import {
   agentToolSnapshot,
+  createToolsByNames,
   declaredTools,
   isToolReachable,
   resolveTools,
   toolLimits,
+  toolModeOf,
   toolReplayOf,
 } from './tools/index.js'
 import { readSessionName } from './tools/read-session.js'
@@ -252,21 +270,23 @@ export const setSubagentHostFactory = (
   subagentHostFactory = factory
 }
 
-let squadBoardPoster: ((input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>) | undefined
-let squadChildSettledHandler:
+let sharedBoardPoster:
+  | ((input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>)
+  | undefined
+let childSettledHandler:
   | ((session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void)
   | undefined
 
-export const setSquadBoardPoster = (
-  poster: (input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>,
+export const setSharedBoardPoster = (
+  poster: (input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>,
 ) => {
-  squadBoardPoster = poster
+  sharedBoardPoster = poster
 }
 
-export const setSquadChildSettledHandler = (
+export const setChildSettledHandler = (
   handler: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void,
 ) => {
-  squadChildSettledHandler = handler
+  childSettledHandler = handler
 }
 
 type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
@@ -381,11 +401,11 @@ const settle = (
     broadcastSessions()
   }
 
-  if (session.parentSessionId && session.squadId && squadChildSettledHandler) {
+  if (session.parentSessionId && childSettledHandler) {
     try {
-      squadChildSettledHandler(session, outcome)
+      childSettledHandler(session, outcome)
     } catch (error) {
-      logError('chat', 'squad settled handler failed', error)
+      logError('chat', 'child settled handler failed', error)
     }
   }
 
@@ -433,7 +453,7 @@ const delegationOf = (
     return null
   }
 
-  const inSquad = Boolean(session.squadId)
+  const shared = squadContext.squad !== null
   const roster = delegateReachable
     ? squadContext.roster.map((entry) => ({
         id: entry.agent.id,
@@ -442,12 +462,12 @@ const delegationOf = (
       }))
     : []
 
-  if (!inSquad && !roster.length) {
+  if (!shared && !roster.length) {
     return null
   }
 
   return {
-    inSquad,
+    shared,
     peerCommunication: squadContext.squad?.peerCommunication ?? true,
     squadName: squadContext.squad?.name,
     squadPrompt: squadContext.squad?.prompt,
@@ -458,6 +478,7 @@ const delegationOf = (
 const subagentContextOf = (
   session: ChatSession,
   squadContext: ResolvedSquadContext,
+  shared: boolean,
 ): PromptSubagentContext | null => {
   if (!session.parentSessionId) {
     return null
@@ -470,7 +491,7 @@ const subagentContextOf = (
   return {
     agentName: session.subagentName ?? session.agentId ?? 'Member',
     ...(session.subagentRole ? { role: session.subagentRole } : {}),
-    inSquad: Boolean(session.squadId),
+    shared,
     peerCommunication: squadContext.squad?.peerCommunication ?? true,
     squadName: squadContext.squad?.name,
     squadPrompt: squadContext.squad?.prompt,
@@ -1036,7 +1057,6 @@ const executeRun = async (
     opened = runtime
 
     const isChild = Boolean(session.parentSessionId)
-    const inSquad = Boolean(session.squadId)
     const rootSessionId = session.parentSessionId ?? session.id
 
     // A prompt that already names a task is titled now; a greeting waits for the reply to say what
@@ -1046,8 +1066,45 @@ const executeRun = async (
     }
 
     const squadContext = await resolveSquadContext(roots, session.squadId ?? null)
+    const inSquad = squadContext.squad !== null
     const agent = await agentOf(session, roots, squadContext)
     const profile = agent?.profile ?? null
+    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
+    const existingSubagents: ChatSubagentSummary[] = isChild ? [] : listSubagentSummaries(id)
+    const selfAgentId = agent?.id ?? session.agentId ?? null
+    const squadRoleByAgentId = new Map(
+      squadContext.roster.map((entry) => [entry.agent.id, entry.role]),
+    )
+    const activeRoster: SquadRosterMember[] = [...squadContext.roster]
+    // A child knows its teammates from the root conversation, the same way the board router reads them.
+    const rosterSource = isChild ? readChatSession(rootSessionId) : session
+    const siblingAgents = isChild ? listSubagentSummaries(rootSessionId) : existingSubagents
+
+    appendRosterAgents(activeRoster, {
+      agentIds: [
+        ...mentionedAgentIdsOf(rosterSource?.messages ?? []),
+        ...(promptMessage && !isChild ? agentRefsOf(promptMessage).map((ref) => ref.agentId) : []),
+        ...siblingAgents.flatMap((child) => (child.agentId ? [child.agentId] : [])),
+      ],
+      availableAgents: squadContext.activeAgents,
+      squadRoleByAgentId,
+      selfAgentId,
+    })
+
+    const shared = inSquad || isChild || activeRoster.length > 0
+    // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
+    // keeps the last stored snapshot so a later run can never widen what it allowed.
+    const storedAgentTools = readSessionAgentTools(session.id)
+    const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
+    const agentTools = rawAgentTools ? withSharedTools(rawAgentTools, shared) : rawAgentTools
+    const delegatePolicyAllowed =
+      !isChild &&
+      isToolReachable(delegateName, {
+        modes: agentTools?.modes,
+        allow: agentTools?.allow,
+      })
+
+    const runSquadContext: ResolvedSquadContext = { ...squadContext, roster: activeRoster }
     // Once per session per process: what it injects is read back from the transcript, so a per-turn
     // dispatch would only stack the same text again
     const resumed = session.messages.some((message) => message.role === 'assistant')
@@ -1121,102 +1178,99 @@ const executeRun = async (
             callers: callersOfTool(tool),
           })),
       callTool: (input) => nested.call(input),
-      subagents: isChild
-        ? undefined
-        : subagentHostFactory?.({
-            session,
-            providers,
-            models,
-            model,
-            agent,
-            roots,
-            squadContext,
-            signal: controller.signal,
-            attachChildSession: reply.attachChildSession,
-          }),
-      squad: inSquad
-        ? {
-            notes: {
-              list: () => listSquadNotes(rootSessionId),
-              read: (name) => readSquadNote(rootSessionId, name),
-              write: (name, content, expectedUpdatedAt) => {
-                const note = writeSquadNote(rootSessionId, {
-                  name,
-                  content,
-                  authorAgentId: agent?.id ?? null,
-                  authorName:
-                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
-                  expectedUpdatedAt,
-                })
-                emitSquadNotes(rootSessionId)
-                return note
-              },
-              append: (name, content) => {
-                const note = appendSquadNote(rootSessionId, {
-                  name,
-                  content,
-                  authorAgentId: agent?.id ?? null,
-                  authorName:
-                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
-                })
-                emitSquadNotes(rootSessionId)
-                return note
-              },
-              delete: (name) => {
-                const deleted = deleteSquadNote(rootSessionId, name)
-                if (deleted) {
-                  emitSquadNotes(rootSessionId)
-                }
-                return deleted
-              },
-            },
-            board: {
-              list: (fromSeq, limit) => listSquadBoard(rootSessionId, fromSeq, limit),
-              post: async (kind, body) => {
-                const authorName =
-                  session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
-                const threadId = isChild ? session.id : null
-                const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
+      subagents:
+        !isChild && delegatePolicyAllowed
+          ? subagentHostFactory?.({
+              session,
+              providers,
+              models,
+              model,
+              agent,
+              roots,
+              squadContext: runSquadContext,
+              signal: controller.signal,
+              attachChildSession: reply.attachChildSession,
+            })
+          : undefined,
+      shared: {
+        notes: {
+          list: () => listSharedNotes(rootSessionId),
+          read: (name) => readSharedNote(rootSessionId, name),
+          write: (name, content, expectedUpdatedAt) => {
+            const note = writeSharedNote(rootSessionId, {
+              name,
+              content,
+              authorAgentId: agent?.id ?? null,
+              authorName: session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+              expectedUpdatedAt,
+            })
+            emitSharedNotes(rootSessionId)
+            return note
+          },
+          append: (name, content) => {
+            const note = appendSharedNote(rootSessionId, {
+              name,
+              content,
+              authorAgentId: agent?.id ?? null,
+              authorName: session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+            })
+            emitSharedNotes(rootSessionId)
+            return note
+          },
+          delete: (name) => {
+            const deleted = deleteSharedNote(rootSessionId, name)
+            if (deleted) {
+              emitSharedNotes(rootSessionId)
+            }
+            return deleted
+          },
+        },
+        board: {
+          list: (fromSeq, limit) => listSharedBoard(rootSessionId, fromSeq, limit),
+          post: async (kind, body) => {
+            const authorName =
+              session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
+            const threadId = isChild ? session.id : null
+            const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
 
-                if (squadBoardPoster) {
-                  return squadBoardPoster({
-                    rootSessionId,
-                    authorSessionId: session.id,
-                    authorAgentId: agent?.id ?? null,
-                    authorName,
-                    kind,
-                    body,
-                    threadId,
-                    replyToSeq,
-                  })
-                }
+            if (sharedBoardPoster) {
+              return sharedBoardPoster({
+                rootSessionId,
+                authorSessionId: session.id,
+                authorAgentId: agent?.id ?? null,
+                authorName,
+                kind,
+                body,
+                threadId,
+                replyToSeq,
+              })
+            }
 
-                const normalized = normalizeBoardBody(body)
-                const entry = postSquadBoard(rootSessionId, {
-                  authorSessionId: session.id,
-                  authorAgentId: agent?.id ?? null,
-                  authorName,
-                  kind,
-                  body: normalized.body,
-                  threadId,
-                  replyToSeq,
-                })
-                emitSquadBoard(rootSessionId)
+            const normalized = normalizeBoardBody(body)
+            const entry = postSharedBoard(rootSessionId, {
+              authorSessionId: session.id,
+              authorAgentId: agent?.id ?? null,
+              authorName,
+              kind,
+              body: normalized.body,
+              threadId,
+              replyToSeq,
+            })
+            emitSharedBoard(rootSessionId)
 
-                return {
-                  entry,
-                  woken: [],
-                  skippedBudget: [],
-                  failed: [],
-                  ignoredMentions: [],
-                  availableTargets: [],
-                  truncated: normalized.truncated,
-                  peerDisabled: false,
-                }
-              },
-            },
-          }
-        : undefined,
+            return {
+              entry,
+              woken: [],
+              skippedBudget: [],
+              failed: [],
+              ignoredMentions: [],
+              availableTargets: [],
+              truncated: normalized.truncated,
+              peerDisabled: false,
+            }
+          },
+        },
+      },
     })
     // Executable calls, which grows when the model loads a tool mid-turn
     const byName = new Map<string, AgentTool<any>>()
@@ -1225,12 +1279,6 @@ const executeRun = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
-    // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
-    // keeps the last stored snapshot so a later run can never widen what it allowed.
-    const storedAgentTools = readSessionAgentTools(session.id)
-    const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
-    const agentTools =
-      rawAgentTools && inSquad ? withSquadTools(rawAgentTools, true) : rawAgentTools
 
     // Let starting servers appear before this run decides its tool set; a server that finishes later
     // still reaches the next run as an announcement.
@@ -1246,7 +1294,6 @@ const executeRun = async (
       }
     }
 
-    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
     const images = modelReadsImages(provider, model.id)
     const reminders = takeHookReminders(id)
 
@@ -1257,6 +1304,7 @@ const executeRun = async (
     // The date and model live in the frozen system prompt: they are the same for this conversation's
     // whole life, and a message would be cut by compaction.
     const contextText = run.hookContext.join('\n\n')
+    const delegationReady = delegatePolicyAllowed && shared
 
     // The prompt's turn is written before anything is read: whatever this run sends, the row says it
     // sent. A regenerate reuses the row and may run on another model, so it is written again rather
@@ -1275,7 +1323,18 @@ const executeRun = async (
             }),
           })
         : ''
-      const promptContext = [contextText, referencedContext].filter(Boolean).join('\n\n')
+      const mentionedContext = buildMentionedAgentsContext({
+        refs: agentRefsOf(promptMessage),
+        availableAgents: squadContext.activeAgents,
+        existingSubagents,
+        squadRoleByAgentId,
+        delegateAllowed: delegationReady,
+        shared: shared && !inSquad && !isChild,
+        selfAgentId,
+      })
+      const promptContext = [contextText, referencedContext, mentionedContext]
+        .filter(Boolean)
+        .join('\n\n')
 
       try {
         savePromptTranscript(
@@ -1314,18 +1373,12 @@ const executeRun = async (
 
     const excludeTools: string[] = []
 
-    if (!inSquad) {
-      excludeTools.push(squadNoteName, squadBoardName)
+    if (!shared) {
+      excludeTools.push(sharedNoteName, sharedBoardName)
     }
 
-    const canDelegate =
-      !isChild &&
-      squadContext.roster.length > 0 &&
-      isToolReachable(delegateName, {
-        frozen: toolNames ?? undefined,
-        modes: agentTools?.modes,
-        allow: agentTools?.allow,
-      })
+    const hasDelegationDemand = shared || loadedToolsOf(messages).includes(delegateName)
+    const canDelegate = delegatePolicyAllowed && hasDelegationDemand
 
     if (!canDelegate) {
       excludeTools.push(delegateName, subagentName)
@@ -1409,7 +1462,7 @@ const executeRun = async (
       promptModelOf(model, provider),
       skills,
       delegationOf(session, squadContext, canDelegate),
-      subagentContextOf(session, squadContext),
+      subagentContextOf(session, runSquadContext, shared),
     )
     const prompt = promptContext.prompt
     const promptUpdate = promptContext.update
@@ -1586,6 +1639,12 @@ const executeRun = async (
           sessionId: ref.sessionId,
           title: ref.title,
         }))
+        const agentRefParts = (prompt.agentRefs ?? []).map((ref) => ({
+          id: randomUUID(),
+          type: 'agent-ref' as const,
+          agentId: ref.agentId,
+          name: ref.name,
+        }))
         const part: ChatPromptPart = {
           id: prompt.id,
           type: 'prompt',
@@ -1593,7 +1652,50 @@ const executeRun = async (
           ...(prompt.display ? { display: prompt.display } : {}),
           ...(imageParts.length ? { images: imageParts } : {}),
           ...(sessionRefParts.length ? { sessionRefs: sessionRefParts } : {}),
+          ...(agentRefParts.length ? { agentRefs: agentRefParts } : {}),
         }
+        const mentionedRefs: readonly ChatAgentRef[] = prompt.agentRefs ?? []
+
+        appendRosterAgents(activeRoster, {
+          agentIds: mentionedRefs.map((ref) => ref.agentId),
+          availableAgents: squadContext.activeAgents,
+          squadRoleByAgentId,
+          selfAgentId,
+        })
+
+        const policyOptions = { modes: agentTools?.modes, allow: agentTools?.allow }
+        const sharedNow =
+          inSquad || isChild || activeRoster.length > 0 || listSubagentSummaries(id).length > 0
+        const unlockable = [
+          ...(sharedNow && !inSquad && !isChild
+            ? [sharedNoteName, sharedBoardName].filter((name) => !byName.has(name))
+            : []),
+          ...[delegateName, subagentName].filter(
+            (name) =>
+              !byName.has(name) &&
+              delegatePolicyAllowed &&
+              toolModeOf(name, policyOptions) === 'always',
+          ),
+        ]
+
+        if (unlockable.length) {
+          const added = createToolsByNames(host, unlockable)
+
+          for (const tool of added) {
+            byName.set(tool.name, tool)
+          }
+
+          const declarations = added.map((tool) => toToolDeclaration(tool))
+
+          record({ role: 'system', content: '', toolsAdded: declarations, timestamp: Date.now() })
+          const folded = withNewPart(reply.parts(), (partId) => ({
+            id: partId,
+            type: 'tools',
+            declarations,
+          }))
+          reply.setParts(folded.parts)
+        }
+
         const refs = prompt.sessionRefs ?? []
         const referencedContext = refs.length
           ? buildReferencedSessionsContext({
@@ -1606,6 +1708,18 @@ const executeRun = async (
               }),
             })
           : ''
+        const mentionedContext = buildMentionedAgentsContext({
+          refs: mentionedRefs,
+          availableAgents: squadContext.activeAgents,
+          existingSubagents: listSubagentSummaries(id),
+          squadRoleByAgentId,
+          delegateAllowed:
+            delegatePolicyAllowed &&
+            (canDelegate || mentionedRefs.length > 0 || activeRoster.length > 0),
+          shared: sharedNow && !inSquad && !isChild,
+          selfAgentId,
+        })
+        const steerContext = [referencedContext, mentionedContext].filter(Boolean).join('\n\n')
         const message: ChatMessage = {
           id: prompt.id,
           role: 'user',
@@ -1613,11 +1727,11 @@ const executeRun = async (
           content: prompt.text,
           ...(prompt.display ? { display: prompt.display } : {}),
           createdAt: new Date().toISOString(),
-          parts: [...imageParts, ...sessionRefParts],
+          parts: [...imageParts, ...sessionRefParts, ...agentRefParts],
         }
         const entry = promptMessageOf(message, {
           images,
-          ...(referencedContext ? { context: referencedContext } : {}),
+          ...(steerContext ? { context: steerContext } : {}),
         })
 
         // The part reaches the renderer before the queue item leaves, so the pending bubble turns into

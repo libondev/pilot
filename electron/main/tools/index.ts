@@ -112,6 +112,30 @@ const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
     ? 'always'
     : (toolModeFor(toggles, module.name) ?? module.defaultMode ?? defaultToolMode)
 
+/** The effective mode a tool gets in this conversation, after agent narrowing and global toggles. */
+export const toolModeOf = (
+  name: string,
+  options: { modes?: Record<string, ToolMode>; allow?: readonly string[] | null } = {},
+): ToolMode | undefined => {
+  const module = toolModules().find((entry) => entry.name === name)
+
+  if (!module) {
+    return undefined
+  }
+
+  if (!toolAllowed(module, options.allow)) {
+    return 'off'
+  }
+
+  return modeOf(module, options.modes ?? readToolSettings().toggles)
+}
+
+/** Builds named model-facing tools for a run that unlocks them mid-turn. */
+export const createToolsByNames = (host: ToolHost, names: readonly string[]): AgentTool<any>[] =>
+  toolModules()
+    .filter((module) => names.includes(module.name) && isCallableBy(module.callers, 'model'))
+    .map((module) => module.create(host))
+
 /** The index carries one line per tool, so its first sentence and a hard cap are enough. */
 const summaryLimit = 200
 

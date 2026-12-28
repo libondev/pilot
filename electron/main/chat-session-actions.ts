@@ -25,6 +25,7 @@ type ChatSessionActionsDeps = {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => PromptInput
   fitPromptImages?: (
     images: readonly ChatImage[],
@@ -65,13 +66,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     display?: unknown,
     sessionRefs?: unknown,
     squadId?: unknown,
+    agentRefs?: unknown,
   ): Promise<ChatSessionState> => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
     const roots = workspaceRootsOf(containerId)
     const squad = deps.asSquadId ? await deps.asSquadId(squadId, roots) : null
@@ -79,7 +82,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const agent = await deps.asAgentId(agentId, roots)
 
     if (deps.readSession(id)) {
-      return queue.send(id, body, attached, shown, refs)
+      return queue.send(id, body, attached, shown, refs, parsedAgentRefs)
     }
 
     await queue.assertWorkspaceConnection(containerId)
@@ -114,6 +117,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             ...(shown ? { display: shown } : {}),
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
+            ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       })
     })
@@ -182,13 +186,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ): Promise<ChatSessionState> => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (isBusy(id)) {
@@ -219,6 +225,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             ...(shown ? { display: shown } : {}),
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
+            ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       }),
     )

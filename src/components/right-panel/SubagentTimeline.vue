@@ -68,7 +68,7 @@ watch(
 const stopListening = electronApi?.chat.onEvent((event) => {
   const id = props.sessionId
 
-  if (event.type === 'squad-board' && event.sessionId === id) {
+  if (event.type === 'shared-board' && event.sessionId === id) {
     void load()
     return
   }

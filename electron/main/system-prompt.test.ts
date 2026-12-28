@@ -268,7 +268,7 @@ describe('prompt updates', () => {
       model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
       customPrompt: '',
       delegation: {
-        inSquad: true,
+        shared: true,
         squadName: 'Dev Team',
         peerCommunication: true,
         roster: [
@@ -280,7 +280,7 @@ describe('prompt updates', () => {
 
     expect(text).toContain('<delegation>')
     expect(text).toContain(
-      'do not also `@mention` the same agent on `squad_board` immediately after `delegate`',
+      'do not also `@mention` the same agent on `shared_board` immediately after `delegate`',
     )
     expect(text).toContain('disjoint file boundaries')
   })
@@ -297,7 +297,7 @@ describe('prompt updates', () => {
       subagentContext: {
         agentName: 'Solo',
         role: 'Implement',
-        inSquad: true,
+        shared: true,
         squadName: 'Solo Squad',
         peerCommunication: true,
         teammates: [],
@@ -305,7 +305,7 @@ describe('prompt updates', () => {
     })
 
     expect(text).toContain('<subagent-context>')
-    expect(text).toContain('automatically summarized onto `squad_board`')
+    expect(text).toContain('automatically summarized onto `shared_board`')
     expect(text).toContain('do not duplicate your final conclusion')
     expect(text).toContain('`@leader`')
   })

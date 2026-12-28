@@ -268,6 +268,10 @@ export const settings = {
   commandSources: define(settingsKeys.commands.files, pathSourceCodec, []),
   // Only the built-in commands the user switched off, so one added later stays available
   commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
+  // Only the built-in agents the user switched off, so one added later stays available
+  agentToggles: define(settingsKeys.agents.toggles, z.record(z.string(), z.boolean()), {}),
+  // Only the built-in squads the user switched off, so one added later stays available
+  squadToggles: define(settingsKeys.squads.toggles, z.record(z.string(), z.boolean()), {}),
   // Only the actions the user switched off, so one added later stays available
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // Off until the user opts in; configured hooks stay in place either way

@@ -27,7 +27,7 @@ export type PanelTarget =
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }
   /** The conversation's child subagents; `title` is what its tab shows, the default being the view's name. */
-  | { kind: 'subagents'; sessionId: string; squad?: boolean; title?: string }
+  | { kind: 'subagents'; sessionId: string; shared?: boolean; title?: string; childId?: string }
   /** The usage overview over every conversation, archived ones included. */
   | { kind: 'usage' }
   /** The entry page with the open-file and open-browser actions. */

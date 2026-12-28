@@ -19,7 +19,7 @@ import {
 import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
-import { listLatestSquadBoard, listSquadNotes } from '../../shared/chat/squad-store.js'
+import { listLatestSharedBoard, listSharedNotes } from '../../shared/chat/shared-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
 import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
@@ -115,27 +115,27 @@ export const emitSubagents = (parentSessionId: string) => {
   }
 }
 
-export const emitSquadNotes = (sessionId: string) => {
+export const emitSharedNotes = (sessionId: string) => {
   try {
     broadcastChatEvent({
-      type: 'squad-notes',
+      type: 'shared-notes',
       sessionId,
-      notes: listSquadNotes(sessionId),
+      notes: listSharedNotes(sessionId),
     })
   } catch (error) {
-    logError('chat', 'failed to list squad notes', error)
+    logError('chat', 'failed to list shared notes', error)
   }
 }
 
-export const emitSquadBoard = (sessionId: string) => {
+export const emitSharedBoard = (sessionId: string) => {
   try {
     broadcastChatEvent({
-      type: 'squad-board',
+      type: 'shared-board',
       sessionId,
-      entries: listLatestSquadBoard(sessionId, 500),
+      entries: listLatestSharedBoard(sessionId, 500),
     })
   } catch (error) {
-    logError('chat', 'failed to list squad board', error)
+    logError('chat', 'failed to list shared board', error)
   }
 }
 

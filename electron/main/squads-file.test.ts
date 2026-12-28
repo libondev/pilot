@@ -13,7 +13,7 @@ const sample: Squad = {
   ],
   peerCommunication: true,
   maxWakeups: 12,
-  prompt: 'Record API contracts in squad_note before editing.',
+  prompt: 'Record API contracts in shared_note before editing.',
 }
 
 describe('squads-file', () => {

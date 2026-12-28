@@ -8,6 +8,10 @@ import ITablerPencil from '~icons/tabler/pencil'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
+import {
+  isBuiltinAgentEnabled,
+  setBuiltinResourceEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
@@ -163,6 +167,11 @@ const groups = computed(() =>
                 :key="row.path"
                 :label="nameOf(row)"
                 :description="summaryOf(row)"
+                :label-class="
+                  row.source === 'builtin' && !isBuiltinAgentEnabled(row)
+                    ? 'line-through text-foreground-secondary'
+                    : ''
+                "
               >
                 <template #badge>
                   <PTag v-if="row.error" variant="red-subtle">
@@ -226,6 +235,14 @@ const groups = computed(() =>
                   >
                     <ITablerFolderOpen />
                   </PButton>
+
+                  <PSwitch
+                    v-if="row.source === 'builtin'"
+                    :model-value="isBuiltinAgentEnabled(row)"
+                    :aria-label="t('settings.agents.builtinToggle', { name: nameOf(row) })"
+                    :title="t('settings.agents.builtinToggle', { name: nameOf(row) })"
+                    @change="setBuiltinResourceEnabled('agentToggles', row.id, $event)"
+                  />
                 </template>
 
                 <template v-if="row.shadowedBy" #note>

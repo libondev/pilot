@@ -149,6 +149,35 @@ describe('queued prompt persistence', () => {
     })
   })
 
+  it('persists agent references across restarts and caps merged agent refs', () => {
+    const worker = { agentId: 'worker', name: 'Worker' }
+    const explore = { agentId: 'explore', name: 'Explore' }
+
+    enqueuePrompt(sessionId, { id: 'a', text: 'do it', images: [], agentRefs: [worker] })
+    enqueuePrompt(sessionId, prompt('b'))
+
+    closeChatDatabase()
+
+    expect(queuedPromptsOf(sessionId)).toEqual([
+      { id: 'a', text: 'do it', imageCount: 0, agentRefCount: 1, mode: 'followUp' },
+      { id: 'b', text: 'b', imageCount: 0, mode: 'followUp' },
+    ])
+    expect(removeQueuedPrompt(sessionId, 'a')).toMatchObject({ agentRefs: [worker] })
+
+    enqueuePrompt(sessionId, { id: 'c', text: 'c', images: [], agentRefs: [worker] })
+    enqueuePrompt(sessionId, { id: 'd', text: 'd', images: [], agentRefs: [explore] })
+
+    const limited = shiftQueuedPrompts(sessionId, 'all', {
+      maxImages: 10,
+      maxImageBytes: 1000,
+      maxSessionRefs: 5,
+      maxAgentRefs: 1,
+    })
+
+    expect(limited.map((entry) => entry.id)).toEqual(['b', 'c'])
+    expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['d'])
+  })
+
   it('keeps consecutive steers in chronological order ahead of follow-ups', () => {
     enqueuePrompt(sessionId, prompt('f1'))
     enqueueSteerPrompt(sessionId, prompt('s1'))
@@ -183,6 +212,7 @@ describe('queued prompt persistence', () => {
       maxImages: 2,
       maxImageBytes: 1000,
       maxSessionRefs: 5,
+      maxAgentRefs: 8,
     })
     expect(imageLimited.map((entry) => entry.id)).toEqual(['a', 'b'])
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c'])
@@ -192,6 +222,7 @@ describe('queued prompt persistence', () => {
       maxImages: 10,
       maxImageBytes: 1000,
       maxSessionRefs: 1,
+      maxAgentRefs: 8,
     })
     expect(refLimited.map((entry) => entry.id)).toEqual(['a', 'b'])
     expect(queuedPromptsOf(sessionId).map((entry) => entry.id)).toEqual(['c'])
@@ -200,6 +231,7 @@ describe('queued prompt persistence', () => {
       maxImages: 10,
       maxImageBytes: 1,
       maxSessionRefs: 5,
+      maxAgentRefs: 8,
     })
     expect(byteLimited.map((entry) => entry.id)).toEqual(['c'])
   })

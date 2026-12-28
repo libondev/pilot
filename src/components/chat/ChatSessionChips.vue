@@ -35,7 +35,7 @@ const open = (part: ChatSessionRefPart) => {
 </script>
 
 <template>
-  <div class="flex flex-wrap gap-1 -ms-0.5 pbs-0.5">
+  <div class="flex flex-wrap gap-1 not-first:pbs-0.5">
     <button
       v-for="part in parts"
       :key="part.id"

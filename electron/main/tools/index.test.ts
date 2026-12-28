@@ -148,6 +148,44 @@ describe('resolveTools', () => {
     expect(await search(next, 'paint')).toBe('No matching tools found.')
   })
 
+  it('keeps an excluded tool out of the frozen list until a later turn adds it through the transcript', () => {
+    const delegateModule: ToolModule = {
+      name: 'delegate',
+      group: 'chat',
+      defaultMode: 'always',
+      create: () =>
+        ({
+          name: 'delegate',
+          label: 'delegate',
+          description: 'Delegate work',
+          parameters: { type: 'object', properties: {} },
+          execute: async () => ({ content: [], details: {} }),
+        }) as never,
+    }
+    modules.push(delegateModule)
+
+    try {
+      const first = resolveTools(host, {
+        exclude: ['delegate'],
+        modes: { read: 'always', mcp_paint: 'off' },
+      })
+
+      expect(first.names).not.toContain('delegate')
+      expect(first.additions).toEqual([])
+
+      const next = resolveTools(host, {
+        frozen: first.names,
+        modes: { read: 'always', mcp_paint: 'off' },
+      })
+
+      expect(next.names).toEqual(first.names)
+      expect(next.additions.map((tool) => tool.name)).toEqual(['delegate'])
+      expect(next.available.has('delegate')).toBe(true)
+    } finally {
+      modules.pop()
+    }
+  })
+
   it('keeps script-only tools out of model declarations and tool_search while staying available', async () => {
     const scriptTool: ToolModule = {
       name: 'script_only',

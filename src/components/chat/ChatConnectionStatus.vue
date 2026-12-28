@@ -240,10 +240,10 @@ const onAction = (value: unknown) => {
   <div v-if="visible" class="flex items-center">
     <PPopover
       ref="menu"
-      trigger="click"
-      position="bottom-start"
-      :disabled="!canOpenMenu"
       :agent="false"
+      trigger="click"
+      position="top-start"
+      :disabled="!canOpenMenu"
       content-class="p-1.5 bg-background-100 shadow-border-menu rounded-xl"
     >
       <PButton
