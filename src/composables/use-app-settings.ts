@@ -3,7 +3,7 @@ import type { ZoomPercent } from '../../shared/settings/zoom.js'
 import type { AppLocale } from '../i18n/locales.js'
 import type { Router } from 'vue-router'
 import { isNil } from 'pxd/utils/is'
-import { computed, readonly, shallowRef } from 'vue'
+import { computed, shallowReadonly, shallowRef } from 'vue'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { errorText } from '../i18n/errors.js'
 import { applyLocale, i18n } from '../i18n/index.js'
@@ -258,5 +258,5 @@ export const trackLastRoute = (router: Router) => {
   window.addEventListener('pagehide', write)
 }
 
-export const appSettings = readonly(state)
-export const appSettingsError = readonly(error)
+export const appSettings = shallowReadonly(state)
+export const appSettingsError = shallowReadonly(error)

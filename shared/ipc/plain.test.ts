@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { plain } from './plain.js'
+import { plain, unwrapForIpc } from './plain.js'
 
 describe('plain', () => {
   it('deep-copies plain trees so later mutation does not leak', () => {
@@ -93,5 +93,42 @@ describe('plain at the IPC boundary', () => {
     expect(copy.set).toBeInstanceOf(Set)
     expect(copy.when).toBeInstanceOf(Date)
     expect(() => structuredClone(copy)).not.toThrow()
+  })
+})
+
+describe('unwrapForIpc', () => {
+  it('returns plain trees by reference without allocating copies', () => {
+    const source = {
+      nested: { list: [1, { two: 2 }] },
+      map: new Map([['a', { n: 1 }]]),
+      set: new Set([{ k: 'v' }]),
+    }
+    const result = unwrapForIpc(source)
+
+    expect(result).toBe(source)
+    expect(result.nested).toBe(source.nested)
+    expect(result.nested.list).toBe(source.nested.list)
+    expect(result.map).toBe(source.map)
+    expect(result.set).toBe(source.set)
+  })
+
+  it('unwraps nested Vue proxies while keeping untouched siblings by reference', async () => {
+    const { reactive } = await import('vue')
+    const sibling = { large: 'x'.repeat(32) }
+    const state = { sibling, proxy: reactive({ list: [1, { two: 2 }] }) }
+
+    const result = unwrapForIpc(state)
+
+    expect(result).not.toBe(state)
+    expect(result.sibling).toBe(sibling)
+    expect(result.proxy).toEqual({ list: [1, { two: 2 }] })
+    expect(() => structuredClone(result)).not.toThrow()
+  })
+
+  it('throws with the path on cyclic graphs', () => {
+    const cyclic: Record<string, unknown> = { name: 'root' }
+    cyclic['self'] = cyclic
+
+    expect(() => unwrapForIpc(cyclic)).toThrow(/cycle at value\.self/)
   })
 })

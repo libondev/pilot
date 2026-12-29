@@ -123,21 +123,22 @@ const { panel } = usePanesContext()
 const preview = (path: string) => panel.open({ kind: 'file', path })
 
 /** Injection rank among the enabled files, or `null` when the row injects nothing. */
-const priorityOf = (entry: PathSourceEntry): number | null => {
+const priorityByPath = computed(() => {
+  const map = new Map<string, number>()
   let rank = 0
 
   for (const item of entries.value) {
     if (item.enabled) {
       rank += 1
-    }
-
-    if (item.path === entry.path) {
-      return item.enabled ? rank : null
+      map.set(item.path, rank)
     }
   }
 
-  return null
-}
+  return map
+})
+
+const priorityOf = (entry: PathSourceEntry): number | null =>
+  entry.enabled ? (priorityByPath.value.get(entry.path) ?? null) : null
 
 const discoveredBase = computed(() => entries.value.filter((entry) => entry.enabled).length)
 

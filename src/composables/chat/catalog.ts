@@ -1,5 +1,5 @@
 import type { ChatModelCatalog, ChatModelRef } from '../../../shared/chat/chat.js'
-import { computed, readonly, shallowRef } from 'vue'
+import { computed, shallowReadonly, shallowRef } from 'vue'
 import { modelValueOf, sameModel } from '../../../shared/chat/chat.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
@@ -14,8 +14,8 @@ const catalog = shallowRef<ChatModelCatalog>({
 })
 const catalogLoading = shallowRef(false)
 
-export const chatCatalog = readonly(catalog)
-export const chatCatalogLoading = readonly(catalogLoading)
+export const chatCatalog = shallowReadonly(catalog)
+export const chatCatalogLoading = shallowReadonly(catalogLoading)
 
 export const availableModels = computed(() =>
   catalog.value.models.filter((model) => model.available),

@@ -23,10 +23,9 @@ const props = withDefaults(
     data: uPlot.AlignedData
     series: ChartSeries[]
     height?: number
-    zero?: boolean
     formatValue?: (value: number) => string
   }>(),
-  { height: 160, zero: true },
+  { height: 160 },
 )
 
 const { locale } = useI18n()
@@ -269,20 +268,8 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
     },
     scales: {
       x: { time: true },
-      y: props.zero
-        ? {
-            range: rangeWithHeadroom,
-          }
-        : {},
-      ...(rightSeries
-        ? {
-            y2: props.zero
-              ? {
-                  range: rangeWithHeadroom,
-                }
-              : {},
-          }
-        : {}),
+      y: { range: rangeWithHeadroom },
+      ...(rightSeries ? { y2: { range: rangeWithHeadroom } } : {}),
     },
     axes,
     series,
@@ -349,9 +336,17 @@ const shown = computed(() => {
 })
 
 // pxd switches the palette through the root .dark class; the canvas keeps the colors it was built with.
+let isDark = document.documentElement.classList.contains('dark')
 useMutationObserver(
   () => document.documentElement,
-  () => build(),
+  () => {
+    const nextDark = document.documentElement.classList.contains('dark')
+
+    if (nextDark !== isDark) {
+      isDark = nextDark
+      build()
+    }
+  },
   { attributeFilter: ['class'] },
 )
 
@@ -401,12 +396,7 @@ watch(
   },
 )
 
-watch(
-  () => props.series,
-  () => build(),
-  { deep: true },
-)
-watch(locale, () => build())
+watch([() => props.series, locale], () => build())
 </script>
 
 <template>

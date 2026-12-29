@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import type { McpServerConfig, McpServerInfo } from '../../../shared/mcp/mcp-schema.js'
-import type { DeepReadonly } from 'vue'
-import { computed, defineAsyncComponent, onMounted, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onMounted, shallowRef } from 'vue'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useLazyModal } from '../../composables/settings/use-lazy-modal.js'
 import { useMcpServers } from '../../composables/use-mcp-servers.js'
@@ -12,7 +11,7 @@ import SettingsSection from './SettingsSection.vue'
 
 const McpServerEditorModal = defineAsyncComponent(() => import('./McpServerEditorModal.vue'))
 
-type ServerView = DeepReadonly<McpServerInfo>
+type ServerView = McpServerInfo
 
 const { t } = useI18n()
 const {
@@ -31,7 +30,7 @@ const editing = shallowRef<ServerView | null>(null)
 
 // The section's own failures: the connection errors belong to the server row that produced them
 const { run: runAction } = useActionError()
-const busy = ref<Record<string, boolean>>({})
+const busy = shallowRef<Record<string, boolean>>({})
 
 const isDisabled = (server: ServerView) => server.config.disabled === true
 
@@ -87,26 +86,20 @@ const openEdit = (server: ServerView) => {
 }
 
 const run = async (server: ServerView, task: () => Promise<void>) => {
-  busy.value[server.id] = true
+  busy.value = { ...busy.value, [server.id]: true }
 
   try {
     await runAction(task)
   } finally {
-    busy.value[server.id] = false
+    busy.value = { ...busy.value, [server.id]: false }
   }
 }
 
-// Rebuilt field by field: the row holds a readonly copy, and the payload that crosses IPC is plain
-const configOf = (server: ServerView, disabled: boolean): McpServerConfig => ({
-  type: server.config.type,
-  ...(server.config.command ? { command: server.config.command } : {}),
-  ...(server.config.args ? { args: [...server.config.args] } : {}),
-  ...(server.config.env ? { env: { ...server.config.env } } : {}),
-  ...(server.config.cwd ? { cwd: server.config.cwd } : {}),
-  ...(server.config.url ? { url: server.config.url } : {}),
-  ...(server.config.headers ? { headers: { ...server.config.headers } } : {}),
-  ...(disabled ? { disabled: true } : {}),
-})
+const configOf = (server: ServerView, disabled: boolean): McpServerConfig => {
+  const { disabled: _disabled, ...rest } = server.config
+
+  return disabled ? { ...rest, disabled: true } : rest
+}
 
 const toggle = (server: ServerView, value: unknown) => {
   if (typeof value !== 'boolean') {

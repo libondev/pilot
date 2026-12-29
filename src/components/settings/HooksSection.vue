@@ -7,7 +7,6 @@ import type {
   HookView,
 } from '../../../shared/hooks/types.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import type { DeepReadonly } from 'vue'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
@@ -45,7 +44,6 @@ const editorDraft = shallowRef<{ event: HookEvent; group: HookMatcherGroup }>({
   group: { id: '', source: 'user', hooks: [] },
 })
 
-type HookRow = DeepReadonly<HookView>
 type EditorDraft = { event: HookEvent; group: HookMatcherGroup }
 
 let hydrating = false
@@ -54,7 +52,7 @@ let lastSaved = ''
 /** The draft moved while a save was in flight; it has to run once more when that one lands. */
 let pendingSave = false
 
-const configFromViews = (views: readonly HookRow[]): HookConfig => {
+const configFromViews = (views: readonly HookView[]): HookConfig => {
   const config: HookConfig = { version: 1, hooks: {} }
 
   for (const view of views) {
@@ -103,7 +101,7 @@ const persist = async () => {
   busy.value = true
 
   try {
-    await saveUserHooks(JSON.parse(json) as HookConfig)
+    await saveUserHooks(draft.value)
     lastSaved = json
     await refreshHooks()
 
@@ -272,7 +270,7 @@ const toggleEnabled = async (value: unknown) => {
   }
 }
 
-const describeHandler = (handler: CommonHookHandler | DeepReadonly<CommonHookHandler>) => {
+const describeHandler = (handler: CommonHookHandler) => {
   if (handler.type === 'command') {
     return [handler.command, ...(handler.args ?? [])].join(' ')
   }
@@ -294,7 +292,7 @@ const testCwd = computed(
   () => chatContainers.value.flatMap((container) => containerRootsOf(container.id))[0]?.path ?? '',
 )
 
-const test = async (view: HookView | HookRow) => {
+const test = async (view: HookView) => {
   busy.value = true
 
   try {
@@ -456,13 +454,7 @@ onMounted(() => {
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
         <div class="mb-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
-          <PButton
-            icon-only
-            size="xs"
-            variant="ghost"
-            :disabled="!hooks.records.length"
-            @click="clearHookRecords"
-          >
+          <PButton icon-only size="xs" variant="ghost" @click="clearHookRecords">
             <ITablerTrash />
           </PButton>
         </div>

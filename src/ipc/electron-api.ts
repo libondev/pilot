@@ -1,4 +1,4 @@
-import { plain } from '../../shared/ipc/plain.js'
+import { unwrapForIpc } from '../../shared/ipc/plain.js'
 
 /**
  * Unwraps every call's arguments on the renderer side of `contextBridge`: with context isolation
@@ -9,7 +9,7 @@ export const wrapElectronApi = <T>(target: T): T => {
   if (typeof target === 'function') {
     const fn = target as (...args: unknown[]) => unknown
 
-    return ((...args: unknown[]) => fn(...args.map((arg) => plain(arg)))) as T
+    return ((...args: unknown[]) => fn(...args.map((arg) => unwrapForIpc(arg)))) as T
   }
 
   if (target !== null && typeof target === 'object') {

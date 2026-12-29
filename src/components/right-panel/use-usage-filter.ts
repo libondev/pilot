@@ -10,10 +10,25 @@ const dayKeyOf = (date: Date) => {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-export const dayOf = (value: string) => {
-  const date = new Date(value)
+const dayCache = new Map<string, string>()
 
-  return Number.isNaN(date.getTime()) ? value.slice(0, 10) : dayKeyOf(date)
+export const dayOf = (value: string) => {
+  const cached = dayCache.get(value)
+
+  if (cached !== undefined) {
+    return cached
+  }
+
+  const date = new Date(value)
+  const day = Number.isNaN(date.getTime()) ? value.slice(0, 10) : dayKeyOf(date)
+
+  if (dayCache.size >= 4096) {
+    dayCache.clear()
+  }
+
+  dayCache.set(value, day)
+
+  return day
 }
 
 const nextDay = (day: string) => {
@@ -116,10 +131,12 @@ export const dailyUsage = (entries: readonly ChatUsageEntry[]): Map<string, Usag
 
 /** Every local day in the window, zero-filled, so a chart keeps its time axis without usage. */
 export const dailySeries = (
-  entries: readonly ChatUsageEntry[],
+  source: readonly ChatUsageEntry[] | ReadonlyMap<string, UsageTotals>,
   bounds: { start: string; end: string },
 ): DailyUsage[] => {
-  const days = dailyUsage(entries)
+  const days = Array.isArray(source)
+    ? dailyUsage(source)
+    : (source as ReadonlyMap<string, UsageTotals>)
   const series: DailyUsage[] = []
 
   for (let date = bounds.start; date <= bounds.end; date = nextDay(date)) {
@@ -172,14 +189,14 @@ export const groupUsage = (
     .sort((left, right) => right.cost - left.cost)
 }
 
-export type UsageConversationSubagent = UsageTotals & {
+type UsageConversationSubagent = UsageTotals & {
   session: ChatUsageOverviewSession
   tokens: number
   /** 1 for a direct child, 2 for a nested grandchild, and so on. */
   depth: number
 }
 
-export type UsageConversation = UsageTotals & {
+type UsageConversation = UsageTotals & {
   session: ChatUsageOverviewSession
   tokens: number
   subagents: UsageConversationSubagent[]
