@@ -27,10 +27,20 @@ type process struct {
 	pgid int
 	done chan struct{}
 
-	mu       sync.Mutex
-	exited   bool
-	exitCode *int
-	signal   *string
+	mu     sync.Mutex
+	exited bool
+}
+
+type procOutputEvent struct {
+	ProcID string `json:"procId"`
+	Stream string `json:"stream"`
+	Data   string `json:"data"`
+}
+
+type procExitEvent struct {
+	ProcID   string  `json:"procId"`
+	ExitCode *int    `json:"exitCode"`
+	Signal   *string `json:"signal"`
 }
 
 type procStartParams struct {
@@ -78,25 +88,56 @@ func (s *server) nextProcID() string {
 	return s.nextSeq("p", &s.procSeq)
 }
 
-func mergedEnv(overrides map[string]string) []string {
-	merged := map[string]string{}
+var (
+	baseEnvOnce sync.Once
+	baseEnvMap  map[string]string
+	baseEnvList []string
+)
+
+func loadBaseEnv() {
+	baseEnvMap = map[string]string{}
 
 	for _, entry := range os.Environ() {
 		if key, value, ok := strings.Cut(entry, "="); ok {
-			merged[key] = value
+			baseEnvMap[key] = value
 		}
+	}
+
+	if _, ok := baseEnvMap["TERM"]; !ok {
+		baseEnvMap["TERM"] = "dumb"
+	}
+
+	if _, ok := baseEnvMap["LANG"]; !ok {
+		baseEnvMap["LANG"] = "C.UTF-8"
+	}
+
+	keys := make([]string, 0, len(baseEnvMap))
+	for key := range baseEnvMap {
+		keys = append(keys, key)
+	}
+
+	sort.Strings(keys)
+
+	baseEnvList = make([]string, 0, len(keys))
+	for _, key := range keys {
+		baseEnvList = append(baseEnvList, key+"="+baseEnvMap[key])
+	}
+}
+
+func mergedEnv(overrides map[string]string) []string {
+	baseEnvOnce.Do(loadBaseEnv)
+
+	if len(overrides) == 0 {
+		return baseEnvList
+	}
+
+	merged := make(map[string]string, len(baseEnvMap)+len(overrides))
+	for key, value := range baseEnvMap {
+		merged[key] = value
 	}
 
 	for key, value := range overrides {
 		merged[key] = value
-	}
-
-	if _, ok := merged["TERM"]; !ok {
-		merged["TERM"] = "dumb"
-	}
-
-	if _, ok := merged["LANG"]; !ok {
-		merged["LANG"] = "C.UTF-8"
 	}
 
 	keys := make([]string, 0, len(merged))
@@ -249,14 +290,12 @@ func (s *server) pumpProcess(proc *process, stdout, stderr *os.File) {
 
 	proc.mu.Lock()
 	proc.exited = true
-	proc.exitCode = code
-	proc.signal = sig
 	proc.mu.Unlock()
 
-	s.sendEvent("proc.exit", map[string]any{
-		"procId":   proc.id,
-		"exitCode": code,
-		"signal":   sig,
+	s.sendEvent("proc.exit", procExitEvent{
+		ProcID:   proc.id,
+		ExitCode: code,
+		Signal:   sig,
 	})
 
 	close(proc.done)
@@ -273,10 +312,10 @@ func (s *server) copyStream(procID, stream string, file *os.File) {
 		n, err := file.Read(buf)
 
 		if n > 0 {
-			s.sendEvent("proc.output", map[string]any{
-				"procId": procID,
-				"stream": stream,
-				"data":   base64.StdEncoding.EncodeToString(buf[:n]),
+			s.sendEvent("proc.output", procOutputEvent{
+				ProcID: procID,
+				Stream: stream,
+				Data:   base64.StdEncoding.EncodeToString(buf[:n]),
 			})
 		}
 
@@ -297,7 +336,7 @@ func (s *server) handleProcKill(raw json.RawMessage) (any, error, func()) {
 	s.mu.Unlock()
 
 	if proc == nil {
-		return map[string]any{}, nil, nil
+		return emptyResult, nil, nil
 	}
 
 	signal := syscall.SIGTERM
@@ -326,7 +365,7 @@ func (s *server) handleProcKill(raw json.RawMessage) (any, error, func()) {
 		}()
 	}
 
-	return map[string]any{}, nil, nil
+	return emptyResult, nil, nil
 }
 
 func (s *server) signalProcess(proc *process, signal syscall.Signal) {

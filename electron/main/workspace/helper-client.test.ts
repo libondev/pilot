@@ -74,7 +74,6 @@ describe('HelperClient', () => {
       os: 'linux',
       arch: 'amd64',
       home: '/home/tester',
-      uid: 1000,
     })
     expect(await client.request('ping')).toEqual({ pong: true })
     expect(await client.request('echo', { nested: [1, '二'] })).toEqual({ nested: [1, '二'] })

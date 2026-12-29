@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -44,6 +44,26 @@ const run = (command, args, options = {}) => {
 
   return { ok: result.status === 0, missing: false, output: output.trim() }
 }
+
+const runAsync = (command, args, options = {}) =>
+  new Promise((resolvePromise) => {
+    const child = spawn(command, args, { windowsHide: true, ...options })
+    let stdout = ''
+    let stderr = ''
+
+    child.stdout?.on('data', (chunk) => {
+      stdout += chunk
+    })
+    child.stderr?.on('data', (chunk) => {
+      stderr += chunk
+    })
+    child.on('error', (error) => {
+      resolvePromise({ ok: false, missing: error.code === 'ENOENT', output: error.message })
+    })
+    child.on('close', (status) => {
+      resolvePromise({ ok: status === 0, missing: false, output: `${stdout}${stderr}`.trim() })
+    })
+  })
 
 const hasHostGo = () => run('go', ['version']).ok
 
@@ -144,16 +164,7 @@ const readManifest = () => {
   }
 }
 
-const validationError = () => {
-  let versions
-
-  try {
-    versions = protocolVersions()
-  } catch (error) {
-    return error.message
-  }
-
-  const sourceHash = sourceHashOf()
+const validationError = (versions, sourceHash) => {
   const manifest = readManifest()
 
   if (!manifest) {
@@ -203,8 +214,8 @@ const buildError = (reason) =>
   `or copy a matching resources/remote-helper/ folder built from the same helper sources.\n` +
   `The resources/remote-helper/ folder is gitignored and is not part of the repository.`
 
-const hostGoBuild = (target) => {
-  const result = run(
+const hostGoBuild = async (target) => {
+  const result = await runAsync(
     'go',
     ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(outputDir, target.file), '.'],
     {
@@ -245,7 +256,7 @@ const detectWslDistro = () => {
   return names[0]
 }
 
-const wslGoBuild = (distro, target) => {
+const wslGoBuild = async (distro, target) => {
   const source = windowsPathToWsl(target.source)
   const output = windowsPathToWsl(join(outputDir, target.file))
   const script =
@@ -253,7 +264,7 @@ const wslGoBuild = (distro, target) => {
     `CGO_ENABLED=0 GOOS=${target.goos} GOARCH=${target.goarch} ` +
     `go build -trimpath -ldflags ${shQuote('-s -w')} -o ${shQuote(output)} .`
 
-  const result = run('wsl.exe', ['-d', distro, '-e', 'bash', '-lc', script])
+  const result = await runAsync('wsl.exe', ['-d', distro, '-e', 'bash', '-lc', script])
 
   if (!result.ok) {
     throw new Error(`WSL go build failed for ${target.file}:\n${result.output}`)
@@ -278,12 +289,12 @@ const writeManifest = (versions, sourceHash) => {
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
 }
 
-const main = () => {
+const main = async () => {
   const versions = protocolVersions()
   const sourceHash = sourceHashOf()
 
   if (checkOnly) {
-    const reason = validationError()
+    const reason = validationError(versions, sourceHash)
 
     if (reason) {
       console.error(buildError(reason))
@@ -297,7 +308,7 @@ const main = () => {
   mkdirSync(outputDir, { recursive: true })
 
   if (!force) {
-    const reason = validationError()
+    const reason = validationError(versions, sourceHash)
 
     if (!reason) {
       console.log(`remote helper artifacts are up to date (helper ${versions.helperVersion})`)
@@ -315,16 +326,18 @@ const main = () => {
 
   const distro = useHostGo ? null : detectWslDistro()
 
-  for (const target of helperTargets) {
-    if (useHostGo) {
-      hostGoBuild(target)
-    } else {
-      wslGoBuild(distro, target)
-    }
+  await Promise.all(
+    helperTargets.map(async (target) => {
+      if (useHostGo) {
+        await hostGoBuild(target)
+      } else {
+        await wslGoBuild(distro, target)
+      }
 
-    const bytes = statSync(join(outputDir, target.file)).size
-    console.log(`built ${target.file} (${Math.round(bytes / 1024)} KiB)`)
-  }
+      const bytes = statSync(join(outputDir, target.file)).size
+      console.log(`built ${target.file} (${Math.round(bytes / 1024)} KiB)`)
+    }),
+  )
 
   writeManifest(versions, sourceHash)
 
@@ -334,7 +347,7 @@ const main = () => {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error))
   process.exit(1)
