@@ -1,6 +1,5 @@
 <script lang="ts" setup>
 import type { ChatContainer } from '../../../shared/chat/chat.js'
-import type { Connection } from '../../../shared/workspace/connections.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
 import { useMessage } from 'pxd/composables/use-message'
@@ -55,7 +54,6 @@ import {
 } from '../../composables/layout/use-sidebar-tree.js'
 import { useConnectionActions } from '../../composables/use-connection-actions.js'
 import {
-  connectionDisplayName,
   isRemoteContainer,
   useConnectionDisplay,
 } from '../../composables/use-connection-display.js'
@@ -85,18 +83,13 @@ const newChatPath = useNewChatPath()
 const { panel } = usePanesContext()
 const openUsage = () => panel.open({ kind: 'usage' })
 const showMessage = useMessage
-const { disconnectOrConfirm, startCodespace } = useConnectionActions()
-const connectionDialogOpen = shallowRef(false)
-const connectionDialogAction = shallowRef<'stop-codespace' | 'disconnect'>('stop-codespace')
-const connectionDialogId = shallowRef('')
-const connectionDialogName = shallowRef('')
-
-const openConnectionDialog = (action: 'stop-codespace' | 'disconnect', connection: Connection) => {
-  connectionDialogAction.value = action
-  connectionDialogId.value = connection.id
-  connectionDialogName.value = connectionDisplayName(connection)
-  connectionDialogOpen.value = true
-}
+const {
+  dialogOpen: connectionDialogOpen,
+  dialogProps: connectionDialogProps,
+  openDialog: openConnectionDialog,
+  startCodespace,
+  confirmDisconnect,
+} = useConnectionActions()
 
 const { showArchived, tree, expandedKeys, expandContainers, holdOrder, releaseOrder } =
   useSidebarTree()
@@ -649,7 +642,7 @@ const runMenuAction = (value: unknown) => {
       return
     }
 
-    void disconnectOrConfirm(connection, () => openConnectionDialog('disconnect', connection))
+    void confirmDisconnect(connection)
     return
   }
 
@@ -928,9 +921,7 @@ const confirmMenu = () => {
     <ConnectionActionDialog
       v-if="connectionDialogOpen"
       v-model="connectionDialogOpen"
-      :action="connectionDialogAction"
-      :connection-id="connectionDialogId"
-      :name="connectionDialogName"
+      v-bind="connectionDialogProps"
     />
 
     <div

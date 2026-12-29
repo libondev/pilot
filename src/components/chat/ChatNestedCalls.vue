@@ -62,7 +62,11 @@ const inputOf = computed(() => {
   return { text: props.part.input, language: '' }
 })
 
-const outputOf = computed(() => prettyJson(props.part.output ?? ''))
+const outputOf = computed(() =>
+  props.part.name === delegateName
+    ? { text: props.part.output ?? '', language: '' }
+    : prettyJson(props.part.output ?? ''),
+)
 
 const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)
 
@@ -101,7 +105,7 @@ const detailOf = (call: ChatNestedCall) => {
     </template>
 
     <template #output>
-      <div class="flex flex-col gap-1.5 p-3 border rounded-lg bg-background-100">
+      <div class="flex flex-col gap-1 p-3 border rounded-lg bg-background-100 empty:hidden">
         <div
           v-if="part.calls?.length"
           role="list"

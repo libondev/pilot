@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Connection } from '../../../shared/workspace/connections.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
 import { useMessage } from 'pxd/composables/use-message'
@@ -28,14 +27,11 @@ const { t } = useI18n()
 const showMessage = useMessage
 const chat = useChatSessionContext()
 const { connectionStatusText } = useConnectionDisplay()
-const { disconnectOrConfirm, startCodespace } = useConnectionActions()
+const { dialogOpen, dialogProps, openDialog, startCodespace, confirmDisconnect } =
+  useConnectionActions()
 
 const menu = shallowRef<InstanceType<typeof PPopover>>()
 const acting = shallowRef(false)
-const dialogOpen = shallowRef(false)
-const dialogAction = shallowRef<'stop-codespace' | 'disconnect'>('stop-codespace')
-const dialogConnectionId = shallowRef('')
-const dialogName = shallowRef('')
 
 const currentContainerId = computed(() => resolveContainerId(chat.chat.value?.session.containerId))
 
@@ -185,13 +181,6 @@ const actionOptions = computed<ListOptionEntry[]>(() => {
 
 const canOpenMenu = computed(() => actionOptions.value.length > 0 && !acting.value)
 
-const openDialog = (action: 'stop-codespace' | 'disconnect', target: Connection) => {
-  dialogAction.value = action
-  dialogConnectionId.value = target.id
-  dialogName.value = connectionDisplayName(target)
-  dialogOpen.value = true
-}
-
 const runAction = async (work: () => Promise<void>) => {
   acting.value = true
 
@@ -219,7 +208,7 @@ const onAction = (value: unknown) => {
   }
 
   if (value === 'disconnect') {
-    void runAction(() => disconnectOrConfirm(target, () => openDialog('disconnect', target)))
+    void runAction(() => confirmDisconnect(target))
     return
   }
 
@@ -266,11 +255,6 @@ const onAction = (value: unknown) => {
       </template>
     </PPopover>
 
-    <ConnectionActionDialog
-      v-model="dialogOpen"
-      :action="dialogAction"
-      :connection-id="dialogConnectionId"
-      :name="dialogName"
-    />
+    <ConnectionActionDialog v-model="dialogOpen" v-bind="dialogProps" />
   </div>
 </template>

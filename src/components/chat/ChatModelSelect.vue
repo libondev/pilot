@@ -38,8 +38,6 @@ const sliderLevels = computed<ChatEffortLevel[]>(() =>
 
 const draggedEffort = shallowRef<ChatEffortLevel | null>(null)
 
-const particlesEffort = ['ultra', 'max']
-
 const effortColors: Record<ChatEffortLevel, string> = {
   default: 'var(--color-gray-800)',
   off: 'var(--color-gray-800)',
@@ -105,10 +103,6 @@ watch(
     :placeholder="$t('chat.model')"
     @update:model-value="change"
   >
-    <template #prefix>
-      <ITablerCodeAi />
-    </template>
-
     <template #suffix>
       <span
         v-if="sliderLevels.length"
@@ -130,7 +124,7 @@ watch(
           class="capitalize"
           :colors="effortView.colors"
           :options="effortView.options"
-          :particles="particlesEffort.includes(draggedEffort ?? effectiveEffort)"
+          :particles="(draggedEffort ?? effectiveEffort) === 'max'"
           :model-value="draggedEffort ?? effectiveEffort"
           @update:model-value="setDraggedEffort"
           @change="changeEffort"
