@@ -1,6 +1,6 @@
 import ignore from 'ignore'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, sep } from 'node:path'
 import { toPosixPath } from '../../shared/core/path-text.js'
 import { stripBom } from '../../shared/core/text-format.js'
 
@@ -12,7 +12,7 @@ import { stripBom } from '../../shared/core/text-format.js'
  * relative to that file's folder. Deeper files come later — the order git resolves them in.
  */
 
-type IgnoreRules = {
+export type IgnoreRules = {
   base: string
   matcher: ReturnType<typeof ignore>
 }
@@ -21,7 +21,7 @@ type IgnoreRules = {
 type IgnoreLookup = (absolute: string, dir: boolean) => boolean
 
 /** A parsed `.gitignore`; null for a file that holds nothing but comments and blank lines. */
-const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
+export const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
   // A Windows editor may save with a BOM, which `ignore` would read as part of the first pattern
   const text = stripBom(content)
   const hasRule = text.split(/\r?\n/).some((line) => line.trim() && !line.startsWith('#'))
@@ -30,18 +30,29 @@ const parseIgnoreFile = (content: string, base: string): IgnoreRules | null => {
 }
 
 /** Whether the chain excludes a path; `build/` matches only a folder, `build` matches either. */
-const isIgnored = (rules: readonly IgnoreRules[], absolute: string, dir: boolean): boolean => {
+export const isIgnored = (
+  rules: readonly IgnoreRules[],
+  absolute: string,
+  dir: boolean,
+  mode: 'native' | 'posix' = 'native',
+): boolean => {
   let ignored = false
 
   for (const rule of rules) {
-    const rel = relative(rule.base, absolute)
+    const rel =
+      mode === 'posix' ? posix.relative(rule.base, absolute) : relative(rule.base, absolute)
+    const outside =
+      mode === 'posix'
+        ? !rel || posix.isAbsolute(rel) || rel === '..' || rel.startsWith('../')
+        : !rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)
 
     // Another volume, or outside the folder these rules were read from
-    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) {
+    if (outside) {
       continue
     }
 
-    const verdict = rule.matcher.test(dir ? `${toPosixPath(rel)}/` : toPosixPath(rel))
+    const normalized = mode === 'posix' ? rel : toPosixPath(rel)
+    const verdict = rule.matcher.test(dir ? `${normalized}/` : normalized)
 
     if (verdict.ignored) {
       ignored = true

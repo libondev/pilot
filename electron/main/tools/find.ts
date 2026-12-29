@@ -2,13 +2,11 @@ import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import { statSync } from 'node:fs'
 import { basename, matchesGlob, posix as pathPosix, relative } from 'node:path'
 import * as z from 'zod'
-import { mapWithConcurrency } from '../../../shared/core/concurrency.js'
 import { pathDepthOf, toPosixPath } from '../../../shared/core/path-text.js'
 import { isLocalConnectionId, type ConnectionId } from '../../../shared/workspace/connections.js'
-import { SKIP_DIRS, gitLsFilesArgs, listWithGit, parseGitLsFiles, walkFiles } from '../file-walk.js'
+import { listRemoteWithGit, listWithGit, walkFiles, walkRemoteFiles } from '../file-walk.js'
 import { RemoteError } from '../workspace/protocol.js'
 import { workspaceBackend, workspacePathOptions } from '../workspace/registry.js'
-import { createRemoteIgnoreLookup } from '../workspace/remote-ignore.js'
 import { defineTool, textResult } from './define.js'
 import { isInside, isInsideConnection } from './paths.js'
 
@@ -149,92 +147,26 @@ const remoteFind = async (options: {
   const prefix = rawPrefix === '.' ? '' : rawPrefix
   let found: string[] = []
   let scanned = 0
-  let listed: string[] | null = null
-
-  try {
-    const result = await backend.exec.capture(connectionId, {
-      cwd: base,
-      mode: 'argv',
-      program: 'git',
-      args: gitLsFilesArgs(base, prefix || '.'),
-      maxBuffer: 256 * 1024 * 1024,
-      timeoutMs: 10_000,
-    })
-
-    if (result.exitCode === 0) {
-      listed = parseGitLsFiles(result.stdout)
-    }
-  } catch (error) {
-    if (error instanceof RemoteError && error.code !== 'timeout' && error.code !== 'not_found') {
-      throw error
-    }
-
-    listed = null
-  }
+  const listed = await listRemoteWithGit(connectionId, base, prefix || '.')
 
   if (listed) {
     found = fromGit(listed, prefix, search, limit)
   } else {
-    const ignored = createRemoteIgnoreLookup(connectionId, base)
-    let layer = [{ path: target, rel: '' }]
+    await walkRemoteFiles({
+      connectionId,
+      root: target,
+      ignoreBase: base,
+      includeSymlinks: true,
+      onEntry: ({ rel }) => {
+        scanned += 1
 
-    while (layer.length > 0 && found.length < limit && scanned < maxScanned) {
-      const listings = await mapWithConcurrency(layer, 8, async (current) => {
-        try {
-          return await backend.fs.list({ connectionId, path: current.path })
-        } catch (error) {
-          if (
-            error instanceof RemoteError &&
-            (error.code === 'not_found' || error.code === 'permission')
-          ) {
-            return null
-          }
-
-          throw error
-        }
-      })
-      const nextLayer: typeof layer = []
-
-      outer: for (const [index, current] of layer.entries()) {
-        const entries = listings[index]
-
-        if (!entries) {
-          continue
+        if (matchesGlob(rel, search)) {
+          found.push(rel)
         }
 
-        for (const entry of entries) {
-          const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name
-
-          if (await ignored(`${current.path}/${entry.name}`, entry.type === 'dir')) {
-            continue
-          }
-
-          if (entry.type === 'dir') {
-            if (!SKIP_DIRS.has(entry.name)) {
-              nextLayer.push({ path: `${current.path}/${entry.name}`, rel })
-            }
-
-            continue
-          }
-
-          if (entry.type !== 'file' && entry.type !== 'symlink') {
-            continue
-          }
-
-          scanned += 1
-
-          if (matchesGlob(rel, search)) {
-            found.push(rel)
-          }
-
-          if (found.length >= limit || scanned >= maxScanned) {
-            break outer
-          }
-        }
-      }
-
-      layer = nextLayer
-    }
+        return found.length < limit && scanned < maxScanned
+      },
+    })
   }
 
   sortPaths(found)

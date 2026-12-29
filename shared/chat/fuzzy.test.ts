@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { bestFuzzyScore, fuzzyMatch } from './fuzzy.js'
+import { bestFuzzyScore, createFuzzyIndex, fuzzyMatch } from './fuzzy.js'
 
 describe('fuzzyMatch', () => {
   it('prefers the contiguous run over scattered characters in a path', () => {
@@ -37,5 +37,22 @@ describe('bestFuzzyScore', () => {
 
   it('is zero when no field matches', () => {
     expect(bestFuzzyScore('zz', ['credentials', 'store'])).toBe(0)
+  })
+})
+
+describe('createFuzzyIndex', () => {
+  it('matches items with the same scores as fuzzyMatch and handles empty queries', () => {
+    const items = [
+      { id: 1, path: 'resources/builtin/system-prompt/identity.md' },
+      { id: 2, path: 'shared/credentials/credentials.ts' },
+    ]
+    const search = createFuzzyIndex(items, (item) => item.path)
+
+    expect(search('   ')).toEqual([])
+    expect(search('zz')).toEqual([])
+    expect(search('identi')).toEqual([
+      { item: items[0], score: fuzzyMatch(items[0]!.path, 'identi')!.score },
+      { item: items[1], score: fuzzyMatch(items[1]!.path, 'identi')!.score },
+    ])
   })
 })
