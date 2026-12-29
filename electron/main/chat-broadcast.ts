@@ -20,7 +20,7 @@ import {
 import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
-import { listLatestSharedBoard, listSharedNotes } from '../../shared/chat/shared-store.js'
+import { listSharedNotes } from '../../shared/chat/shared-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
 import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
@@ -124,14 +124,20 @@ export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSumm
   }))
 }
 
-export const emitSubagents = (parentSessionId: string) => {
+export const emitSubagents = (
+  parentSessionId: string,
+  options?: { broadcastSessions?: boolean },
+) => {
   try {
     broadcastChatEvent({
       type: 'subagents',
       parentSessionId,
       subagents: listSubagentSummaries(parentSessionId),
     })
-    broadcastSessions()
+
+    if (options?.broadcastSessions !== false) {
+      broadcastSessions()
+    }
   } catch (error) {
     logError('chat', 'failed to list subagents', error)
   }
@@ -150,15 +156,7 @@ export const emitSharedNotes = (sessionId: string) => {
 }
 
 export const emitSharedBoard = (sessionId: string) => {
-  try {
-    broadcastChatEvent({
-      type: 'shared-board',
-      sessionId,
-      entries: listLatestSharedBoard(sessionId, 500),
-    })
-  } catch (error) {
-    logError('chat', 'failed to list shared board', error)
-  }
+  broadcastChatEvent({ type: 'shared-board', sessionId })
 }
 
 export const broadcastSessions = () => {
@@ -248,8 +246,7 @@ const stateWith = (
 export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
   stateWith(session, session.messages, history)
 
-/** The durable half changed; the transcript is not part of this event. */
-export const emitSession = (session: ChatSession | ChatSessionMeta) => {
+const sendSessionEvent = (session: ChatSession | ChatSessionMeta) => {
   flushRunDeltas(session.id)
 
   broadcastChatEvent({
@@ -258,13 +255,9 @@ export const emitSession = (session: ChatSession | ChatSessionMeta) => {
     revision: bumpRevision(session.id),
     session: metaOf(session),
   })
-
-  if (session.parentSessionId) {
-    emitSubagents(session.parentSessionId)
-  }
 }
 
-export const emitRun = (sessionId: string) => {
+const sendRunEvent = (sessionId: string) => {
   flushRunDeltas(sessionId)
 
   broadcastChatEvent({
@@ -273,6 +266,19 @@ export const emitRun = (sessionId: string) => {
     revision: bumpRevision(sessionId),
     run: runStateOf(sessionId),
   })
+}
+
+/** The durable half changed; the transcript is not part of this event. */
+export const emitSession = (session: ChatSession | ChatSessionMeta) => {
+  sendSessionEvent(session)
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
+}
+
+export const emitRun = (sessionId: string) => {
+  sendRunEvent(sessionId)
 
   const parentId = readChatSessionMeta(sessionId)?.parentSessionId
 
@@ -308,8 +314,12 @@ export const emitMessagesReset = (session: ChatSession) => {
 }
 
 export const emitState = (session: ChatSession) => {
-  emitSession(session)
-  emitRun(session.id)
+  sendSessionEvent(session)
+  sendRunEvent(session.id)
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
 }
 
 /** Reads the session back and re-emits it, for work that wrote rows outside the turn runner. */
@@ -318,6 +328,9 @@ export const refreshSession = (id: string) => {
 
   if (meta) {
     emitSession(meta)
-    broadcastSessions()
+
+    if (!meta.parentSessionId) {
+      broadcastSessions()
+    }
   }
 }

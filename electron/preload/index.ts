@@ -31,7 +31,6 @@ import type {
   ChatUsageOverview,
   ChatUsageRow,
   ChatModelCatalog,
-  SharedBoardEntry,
   SharedNote,
   WorkspaceRoot,
 } from '../../shared/chat/chat.js'
@@ -382,8 +381,6 @@ const api: ElectronApi = {
       invoke<SharedNote>(ipcChannels.chat.renameSharedNote, sessionId, oldName, nextName),
     deleteSharedNote: (sessionId: string, name: string) =>
       invoke<boolean>(ipcChannels.chat.deleteSharedNote, sessionId, name),
-    sharedBoard: (sessionId: string, fromSeq?: number) =>
-      invoke<SharedBoardEntry[]>(ipcChannels.chat.sharedBoard, sessionId, fromSeq),
     usageOverview: () => invoke<ChatUsageOverview>(ipcChannels.chat.usageOverview),
     containers: () => invoke<ChatContainer[]>(ipcChannels.chat.containers),
     addContainer: (kind: 'folder' | 'workspace') =>

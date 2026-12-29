@@ -8,6 +8,7 @@ import {
   maxChatImages,
   maxChatImagesTotalBytes,
 } from '../../shared/chat/chat.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readToolConcurrency } from '../../shared/tools/tool-limits.js'
 import { currentSettings } from './settings-store.js'
@@ -45,17 +46,7 @@ export const runLimited = async <T>(
   limit: number,
   run: (item: T) => Promise<void>,
 ) => {
-  let next = 0
-
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next++]
-
-      await run(item)
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
+  await mapWithConcurrency(items, limit, (item) => run(item))
 }
 
 /**

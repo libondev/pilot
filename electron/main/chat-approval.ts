@@ -12,7 +12,6 @@ import {
   rewritePauseResult,
   saveStoredPause,
   storedPauseByRequest,
-  storedPausesOfSession,
   type StoredPause,
 } from '../../shared/chat/pauses.js'
 import { isRecord } from '../../shared/core/guards.js'
@@ -354,10 +353,6 @@ export const approvalFromPauses = (
 
   return undefined
 }
-
-/** An approval whose run died: shown again on its tool card until it is answered. */
-export const restoredApprovalOf = (sessionId: string): ChatApprovalPause | undefined =>
-  approvalFromPauses(storedPausesOfSession(sessionId, 'approval'))
 
 /**
  * Applies an answer to an approval whose run died. An approval of a call a rule can name is kept as

@@ -675,6 +675,7 @@ setDataDirForTest(home)
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
 const { chatDatabase, closeChatDatabase } = await import('../../shared/chat/chat-db.js')
 const { saveStoredPause } = await import('../../shared/chat/pauses.js')
+const { listLatestSharedBoard } = await import('../../shared/chat/shared-store.js')
 const { readSettingsOr, updateSettings } = await import('../../shared/settings/settings.js')
 const { parseApprovalRules } = await import('../../shared/settings/approvals.js')
 const { settingsKeys } = await import('../../shared/settings/settings-keys.js')
@@ -1002,12 +1003,35 @@ describe('chat run flow', () => {
       systemPrompt: string
       messages: { role: string; content?: unknown }[]
     }
+    const turnSeq = (await stateOf(id))?.session.messages.find(
+      (message) => message.content === 'third',
+    )?.seq
 
     expect(changed.systemPrompt).toBe('system prompt')
     expect(changed.messages.at(-1)).toMatchObject({
       role: 'system',
       content: '<context-update>changed AGENTS.md</context-update>',
     })
+    expect(
+      chatDatabase()
+        .prepare('select updates, update_seq from prompt_state where session_id = ?')
+        .get(id),
+    ).toEqual({
+      updates: '<context-update>changed AGENTS.md</context-update>',
+      update_seq: turnSeq,
+    })
+
+    h.scripts.push(textStream('fourth answer'))
+    await invoke('chat:send', id, 'fourth', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'fourth answer'
+    })
+
+    expect(
+      chatDatabase().prepare('select update_seq from prompt_state where session_id = ?').get(id),
+    ).toEqual({ update_seq: turnSeq })
   })
 
   it('announces newly declared tools through the transcript without changing the frozen list', async () => {
@@ -3216,11 +3240,7 @@ describe('chat run flow', () => {
     const afterRename = (await invoke('chat:sharedNotes', id)) as { name: string }[]
     expect(afterRename.map((note) => note.name)).toEqual(['report.md'])
 
-    const board = (await invoke('chat:sharedBoard', id)) as {
-      kind: string
-      authorAgentId: string | null
-      body: string
-    }[]
+    const board = listLatestSharedBoard(id, 500)
     expect(board.some((entry) => entry.kind === 'dispatch')).toBe(true)
     expect(
       board.some(
@@ -3250,8 +3270,6 @@ describe('chat run flow', () => {
           entry.body.includes('Implemented health route.'),
       ),
     ).toBe(true)
-
-    await expect(invoke('chat:sharedBoard', id, Number.NaN)).rejects.toThrow()
     expect(await invoke('chat:sharedNotes', nonSquadId)).toEqual([])
 
     await invoke('chat:delete', id)
@@ -3328,11 +3346,7 @@ describe('chat run flow', () => {
     expect(children[0]?.agentId).toBe('worker')
 
     await waitFor(async () => {
-      const board = (await invoke('chat:sharedBoard', id)) as {
-        kind: string
-        authorAgentId: string | null
-        targetAgentId?: string
-      }[]
+      const board = listLatestSharedBoard(id, 500)
 
       return (
         board.some((entry) => entry.kind === 'dispatch' && entry.targetAgentId === 'worker') &&
@@ -3429,10 +3443,7 @@ describe('chat run flow', () => {
 
     expect(childState?.session.squadId).toBeNull()
 
-    const board = (await invoke('chat:sharedBoard', id)) as {
-      authorAgentId: string | null
-      targetAgentId?: string
-    }[]
+    const board = listLatestSharedBoard(id, 500)
 
     expect(board.some((entry) => entry.authorAgentId === 'writer')).toBe(true)
     expect(board.some((entry) => entry.targetAgentId === 'writer')).toBe(true)

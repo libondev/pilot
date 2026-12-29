@@ -27,9 +27,10 @@ import type {
 } from '../../shared/providers/model-provider-schema.js'
 import { cleanupSessionResources } from '@earendil-works/pi-ai/session-resources'
 import { ipcMain } from 'electron'
+import { LRUCache } from 'lru-cache'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { access } from 'node:fs/promises'
+import { statSync } from 'node:fs'
+import { access, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, posix } from 'node:path'
 import { isAgentId } from '../../shared/agents/profile.js'
 import { reclaimSpace } from '../../shared/chat/chat-db.js'
@@ -88,12 +89,10 @@ import {
   readDraftImages,
   writeDraftImages,
 } from '../../shared/chat/draft-images.js'
-import { readPromptUpdates } from '../../shared/chat/prompt-updates.js'
+import { readPromptUpdate } from '../../shared/chat/prompt-updates.js'
 import {
   deleteSharedNote,
   renameSharedNote,
-  listLatestSharedBoard,
-  listSharedBoard,
   listSharedNotes,
   writeSharedNote,
 } from '../../shared/chat/shared-store.js'
@@ -106,7 +105,6 @@ import { redactSecrets } from '../../shared/core/redact.js'
 import { CredentialError } from '../../shared/credentials/credential-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { modelHasRole, modelLimitsOf } from '../../shared/providers/model-provider-schema.js'
-import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { createModelRuntime, findProviderModel } from '../../shared/providers/model-runtime.js'
 import { isSquadId } from '../../shared/squads/squad.js'
 import { generateImageParamsOf } from '../../shared/tools/generate-image-params.js'
@@ -144,11 +142,8 @@ import { createChatQueueActions } from './chat-queue-actions.js'
 import {
   clearRunSettledListeners,
   compactChatSession,
+  configureChatRunHooks,
   regenerateChatTitle,
-  setQueueDrain,
-  setSharedBoardPoster,
-  setChildSettledHandler,
-  setSubagentHostFactory,
 } from './chat-run.js'
 import {
   abortBackgroundCompaction,
@@ -167,6 +162,7 @@ import { pickPaths, pickSavePath } from './dialogs.js'
 import { copyChatImage, saveChatImage } from './downloads.js'
 import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
+import { clearHookReminders } from './hooks/reminders.js'
 import { clearSessionHooks } from './hooks/session-hooks.js'
 import { drawPicture, readReferenceImages } from './image-draw.js'
 import { readMessageThumb } from './image-thumbs.js'
@@ -210,11 +206,14 @@ const promptInfoOf = (id: string): ChatPromptInfo | null => {
     return null
   }
 
+  const update = readPromptUpdate(id)
+
   return {
     systemPrompt: parts.systemPrompt,
     tools: parts.toolNames ?? [],
     skills: promptSkills(parts.systemPrompt),
-    updates: readPromptUpdates(id),
+    updates: update?.text ?? null,
+    updateSeq: update?.seq ?? null,
   }
 }
 
@@ -243,7 +242,7 @@ const keyError = (error: unknown, provider: ModelProvider) => {
 }
 
 const assertModel = async (ref: ChatModelRef) => {
-  const providers = readModelProviders()
+  const providers = cachedModelProviders()
   const found = findProviderModel(providers, ref)
 
   if (!found) {
@@ -480,7 +479,7 @@ const fitPromptImages = async (
   let limits = DEFAULT_IMAGE_LIMITS
 
   if (modelRef) {
-    const found = findProviderModel(readModelProviders(), modelRef)
+    const found = findProviderModel(cachedModelProviders(), modelRef)
 
     if (found) {
       limits = resolveImageLimits(found.model as Parameters<typeof resolveImageLimits>[0])
@@ -547,7 +546,6 @@ const sharedBoardRouter = createSharedBoardRouter({
     const host = subagentManager.forParent({
       session: rootSession,
       providers,
-      models,
       model,
       agent: leaderAgent,
       roots,
@@ -574,7 +572,6 @@ const resetWakeupsIfUserRoot = (sessionId: string) => {
 
 const { start, regenerate, continueReply, editResend } = createChatSessionActions({
   readPrompt,
-  fitPromptImages,
   readSession,
   readViewState: (id) => {
     const view = readChatSessionView(id)
@@ -1168,7 +1165,7 @@ const rollback = async (
 
     const next = load(id)
     emitMessagesReset(next)
-    emitSubagents(id)
+    emitSubagents(id, { broadcastSessions: false })
     emitSharedBoard(id)
     emitState(next)
     broadcastSessions()
@@ -1372,7 +1369,7 @@ const exportChat = async (id: string): Promise<string | null> => {
   }
 
   try {
-    writeFileSync(target, JSON.stringify(archive, null, 2), 'utf8')
+    await writeFile(target, JSON.stringify(archive, null, 2), 'utf8')
   } catch (error) {
     throw failedFrom(error)
   }
@@ -1392,14 +1389,14 @@ const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
   }
 
   // A conversation is text and a bounded set of pictures, so an enormous file is a mistake
-  if (statSync(file).size > 64 * 1024 * 1024) {
+  if ((await stat(file)).size > 64 * 1024 * 1024) {
     throw new AppError('chat.importTooLarge')
   }
 
   let parsed: unknown
 
   try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'))
+    parsed = JSON.parse(await readFile(file, 'utf8'))
   } catch {
     throw new AppError('chat.importInvalid')
   }
@@ -1425,9 +1422,12 @@ const importChat = async (fallbackTitle: unknown): Promise<string | null> => {
   return newId
 }
 
-const localRootCache = new Map<string, { available: boolean; checkedAt: number }>()
-const localRootPending = new Set<string>()
 const localRootTtlMs = 10_000
+const localRootCache = new LRUCache<string, { available: boolean }>({
+  max: 256,
+  ttl: localRootTtlMs,
+})
+const localRootPending = new Set<string>()
 
 const markLocalRootsChanged = () => {
   localRootCache.clear()
@@ -1435,10 +1435,9 @@ const markLocalRootsChanged = () => {
 
 export const registerChatSessions = () => {
   setLocalAvailabilityResolver((root) => {
-    const now = Date.now()
     const cached = localRootCache.get(root.path)
 
-    if (cached && now - cached.checkedAt < localRootTtlMs) {
+    if (cached) {
       return cached.available
     }
 
@@ -1451,7 +1450,7 @@ export const registerChatSessions = () => {
         )
         .then((available) => {
           const previous = localRootCache.get(root.path)?.available ?? true
-          localRootCache.set(root.path, { available, checkedAt: Date.now() })
+          localRootCache.set(root.path, { available })
 
           if (available !== previous) {
             broadcastContainers()
@@ -1462,25 +1461,27 @@ export const registerChatSessions = () => {
         })
     }
 
-    return cached ? cached.available : true
+    return true
   })
 
   subscribeConnectionStates(() => {
     broadcastContainers()
   })
 
-  setQueueDrain((id, outcome) => void handleRunSettled(id, outcome))
-  setSubagentHostFactory((input) => subagentManager.forParent(input))
-  setSharedBoardPoster(async (input) => {
-    const outcome = await sharedBoardRouter.post(input)
+  configureChatRunHooks({
+    onDrainQueue: (id, outcome) => void handleRunSettled(id, outcome),
+    createSubagentHost: (input) => subagentManager.forParent(input),
+    postSharedBoard: async (input) => {
+      const outcome = await sharedBoardRouter.post(input)
 
-    if (input.authorSessionId && outcome.woken.includes('leader')) {
-      subagentManager.markReportedByBoard(input.rootSessionId, input.authorSessionId)
-    }
+      if (input.authorSessionId && outcome.woken.includes('leader')) {
+        subagentManager.markReportedByBoard(input.rootSessionId, input.authorSessionId)
+      }
 
-    return outcome
+      return outcome
+    },
+    onChildSettled: (session, outcome) => subagentManager.recordSettled(session, outcome),
   })
-  setChildSettledHandler((session, outcome) => subagentManager.recordSettled(session, outcome))
   setCascadeAbort((id) => {
     subagentManager.clearPending(id)
 
@@ -1589,21 +1590,8 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
   })
-  ipcMain.handle(ipcChannels.chat.sharedBoard, (_event, value: unknown, fromSeq: unknown) => {
-    const rootId = resolveSharedRootId(value)
-
-    if (fromSeq === undefined) {
-      return listLatestSharedBoard(rootId, 500)
-    }
-
-    if (typeof fromSeq !== 'number' || !Number.isInteger(fromSeq) || fromSeq < 1) {
-      throw invalidRequest('fromSeq')
-    }
-
-    return listSharedBoard(rootId, fromSeq, 500)
-  })
   ipcMain.handle(ipcChannels.chat.usageOverview, () =>
-    usageOverview(listChatUsageRows(), readModelProviders()),
+    usageOverview(listChatUsageRows(), cachedModelProviders()),
   )
   ipcMain.handle(ipcChannels.chat.containers, () => listChatContainers())
 
@@ -1970,7 +1958,7 @@ export const registerChatSessions = () => {
         agentRefs,
       )
 
-      emitSubagents(sessionId)
+      emitSubagents(sessionId, { broadcastSessions: false })
       emitSharedBoard(sessionId)
 
       return result
@@ -2211,6 +2199,7 @@ export const registerChatSessions = () => {
       dropRuntime(sessionId)
       clearRunSettledListeners(sessionId)
       clearSessionHooks(sessionId)
+      clearHookReminders(sessionId)
       forgetInstructionAnnouncements(sessionId)
       closeTabsOfSession(sessionId)
       void stopSessionBackground(sessionId)
@@ -2234,6 +2223,7 @@ export const registerChatSessions = () => {
     // Its messages and pictures are gone from the table; the pages go back to the file system
     reclaimSpace()
     clearSessionHooks(id)
+    clearHookReminders(id)
     forgetInstructionAnnouncements(id)
     closeTabsOfSession(id)
     void stopSessionBackground(id)

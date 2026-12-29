@@ -1,6 +1,5 @@
 import type {
   ChatEffortLevel,
-  ChatImage,
   ChatModelRef,
   ChatSession,
   ChatSessionState,
@@ -27,10 +26,6 @@ type ChatSessionActionsDeps = {
     sessionRefs?: unknown,
     agentRefs?: unknown,
   ) => PromptInput
-  fitPromptImages?: (
-    images: readonly ChatImage[],
-    modelRef?: ChatModelRef,
-  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
   readSession: (id: string) => ChatSession | undefined
   readViewState: (id: string) => ChatSessionState
   load: (id: string) => ChatSession

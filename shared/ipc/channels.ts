@@ -179,7 +179,6 @@ export const ipcChannels = {
     saveSharedNote: 'chat:saveSharedNote',
     renameSharedNote: 'chat:renameSharedNote',
     deleteSharedNote: 'chat:deleteSharedNote',
-    sharedBoard: 'chat:sharedBoard',
     containers: 'chat:containers',
     addContainer: 'chat:addContainer',
     addContainerPath: 'chat:addContainerPath',

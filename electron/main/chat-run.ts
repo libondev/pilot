@@ -53,7 +53,7 @@ import {
 } from '../../shared/chat/chat.js'
 import {
   readPromptState,
-  readPromptUpdates,
+  readPromptUpdate,
   savePromptState,
 } from '../../shared/chat/prompt-updates.js'
 import {
@@ -103,7 +103,6 @@ import {
   emitSharedBoard,
   emitSharedNotes,
   emitState,
-  emitSubagents,
   flushRunDeltas,
   isBeingViewed,
   listSubagentSummaries,
@@ -262,40 +261,18 @@ const hookCtx = (
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
 
-/** Set by chat-sessions; the queue and how a prompt starts belong to it. */
-let drainQueueAfterRun: ((id: string, outcome: 'done' | 'error' | 'aborted') => void) | undefined
-
-export const setQueueDrain = (
-  drain: (id: string, outcome: 'done' | 'error' | 'aborted') => void,
-) => {
-  drainQueueAfterRun = drain
+/** Set by chat-sessions; queue draining, subagents and shared board routing belong to it. */
+type ChatRunHooks = {
+  onDrainQueue: (id: string, outcome: 'done' | 'error' | 'aborted') => void
+  createSubagentHost: (input: SubagentHostFactoryInput) => SubagentHost
+  postSharedBoard: (input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>
+  onChildSettled: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void
 }
 
-let subagentHostFactory: ((input: SubagentHostFactoryInput) => SubagentHost) | undefined
+let runHooks: ChatRunHooks | undefined
 
-export const setSubagentHostFactory = (
-  factory: (input: SubagentHostFactoryInput) => SubagentHost,
-) => {
-  subagentHostFactory = factory
-}
-
-let sharedBoardPoster:
-  | ((input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>)
-  | undefined
-let childSettledHandler:
-  | ((session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void)
-  | undefined
-
-export const setSharedBoardPoster = (
-  poster: (input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>,
-) => {
-  sharedBoardPoster = poster
-}
-
-export const setChildSettledHandler = (
-  handler: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void,
-) => {
-  childSettledHandler = handler
+export const configureChatRunHooks = (hooks: ChatRunHooks) => {
+  runHooks = hooks
 }
 
 type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
@@ -404,22 +381,20 @@ const settle = (
 
   emitState(session)
 
-  if (session.parentSessionId) {
-    emitSubagents(session.parentSessionId)
-  } else {
+  if (!session.parentSessionId) {
     broadcastSessions()
   }
 
-  if (session.parentSessionId && childSettledHandler) {
+  if (session.parentSessionId && runHooks) {
     try {
-      childSettledHandler(session, outcome)
+      runHooks.onChildSettled(session, outcome)
     } catch (error) {
       logError('chat', 'child settled handler failed', error)
     }
   }
 
   notifyRunSettled(session.id, outcome)
-  drainQueueAfterRun?.(session.id, outcome)
+  runHooks?.onDrainQueue(session.id, outcome)
 }
 
 /** Resolves when the run is stopped, so a wait that does not watch the signal can still end. */
@@ -533,9 +508,11 @@ const promptModelOf = (model: Model<Api>, provider: ModelProvider): PromptModel 
 type BuiltPrompt = {
   prompt: string
   update: string | null
+  /** The last message seq the conversation held when the update was rendered. */
+  updateSeq: number | null
 }
 
-type PromptMemo = { inputs: PromptInputDigests; update: string | null }
+type PromptMemo = { inputs: PromptInputDigests; update: string | null; updateSeq: number | null }
 
 const promptMemo = new Map<string, PromptMemo>()
 const promptMemoCap = 64
@@ -551,7 +528,12 @@ const sameInputs = (left: PromptInputDigests, right: PromptInputDigests) =>
   left.delegation === right.delegation &&
   left.subagentContext === right.subagentContext
 
-const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: string | null) => {
+const rememberPrompt = (
+  sessionId: string,
+  inputs: PromptInputDigests,
+  update: string | null,
+  updateSeq: number | null,
+) => {
   if (promptMemo.size >= promptMemoCap) {
     const oldest = promptMemo.keys().next().value
 
@@ -560,7 +542,7 @@ const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: s
     }
   }
 
-  promptMemo.set(sessionId, { inputs, update })
+  promptMemo.set(sessionId, { inputs, update, updateSeq })
 }
 
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
@@ -614,6 +596,9 @@ const composePrompt = async (input: {
   }
 }
 
+const lastSeqOf = (messages: readonly ChatMessage[]) =>
+  messages.reduce((max, message) => Math.max(max, message.seq), 0)
+
 /**
  * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
  * byte. Providers cache a request prefix, so rebuilding per turn — because an instruction file was
@@ -641,7 +626,9 @@ const promptFor = async (
     // The agent was deleted after this conversation started: a rebuild would silently drop the
     // instructions the chat was started with.
     if (session.agentId && agent === null) {
-      return { prompt: frozen, update: readPromptState(session.id)?.updates ?? null }
+      const state = readPromptState(session.id)
+
+      return { prompt: frozen, update: state?.updates ?? null, updateSeq: state?.updateSeq ?? null }
     }
 
     const state = isPromptCurrent(readSessionPromptStamp(session.id), blocks)
@@ -667,44 +654,55 @@ const promptFor = async (
         const current = promptInputDigests(sections)
         const memo = promptMemo.get(session.id)
 
-        // Same inputs as the last turn of this process: its answer stands, nothing rendered
-        if (memo && sameInputs(memo.inputs, current)) {
-          return { prompt: frozen, update: memo.update }
+        // Same inputs as the last turn of this process and the stored state still agrees: its answer
+        // stands, nothing rendered
+        if (
+          memo &&
+          sameInputs(memo.inputs, current) &&
+          memo.update === state.updates &&
+          memo.updateSeq === state.updateSeq
+        ) {
+          return { prompt: frozen, update: memo.update, updateSeq: memo.updateSeq }
         }
 
         if (sameInputs(state.inputs, current)) {
           // Back at the frozen prompt's inputs: no section differs, so the stored update is dropped
           if (state.updates !== null) {
             try {
-              savePromptState(session.id, state.inputs, null)
+              savePromptState(session.id, state.inputs, null, null)
             } catch (error) {
               logError('chat', 'failed to store the prompt update', error)
             }
           }
 
-          rememberPrompt(session.id, current, null)
+          rememberPrompt(session.id, current, null, null)
 
-          return { prompt: frozen, update: null }
+          return { prompt: frozen, update: null, updateSeq: null }
         }
 
         const update = buildPromptUpdate({ baseline: state.inputs, current, sections })
+        let updateSeq: number | null = null
+
+        if (update !== null) {
+          updateSeq = update === state.updates ? state.updateSeq : lastSeqOf(session.messages)
+        }
 
         if (update !== state.updates) {
           try {
-            savePromptState(session.id, state.inputs, update)
+            savePromptState(session.id, state.inputs, update, updateSeq)
           } catch (error) {
             logError('chat', 'failed to store the prompt update', error)
           }
         }
 
-        rememberPrompt(session.id, current, update)
+        rememberPrompt(session.id, current, update, updateSeq)
 
-        return { prompt: frozen, update }
+        return { prompt: frozen, update, updateSeq }
       } catch (error) {
         // A tree that cannot be checked costs this turn its update, never the request itself
         logError('chat', 'failed to check the prompt inputs', error)
 
-        return { prompt: frozen, update: state.updates }
+        return { prompt: frozen, update: state.updates, updateSeq: state.updateSeq }
       }
     }
   }
@@ -727,12 +725,12 @@ const promptFor = async (
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
     updateSessionSystemPrompt(session.id, built.prompt, promptStampOf(blocks))
-    savePromptState(session.id, promptInputDigests(built.sections), null)
+    savePromptState(session.id, promptInputDigests(built.sections), null, null)
   } catch (error) {
     logError('chat', 'failed to store the system prompt', error)
   }
 
-  return { prompt: built.prompt, update: null }
+  return { prompt: built.prompt, update: null, updateSeq: null }
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -1041,7 +1039,10 @@ const executeRun = async (
 
   const notifyPause = () => {
     emitRun(session.id)
-    broadcastSessions()
+
+    if (!session.parentSessionId) {
+      broadcastSessions()
+    }
   }
 
   // Read here rather than with the prompt: these are run guards, not part of what the model sees
@@ -1220,10 +1221,9 @@ const executeRun = async (
       callTool: (input) => nested.call(input),
       subagents:
         !isChild && delegatePolicyAllowed
-          ? subagentHostFactory?.({
+          ? runHooks?.createSubagentHost({
               session,
               providers,
-              models,
               model,
               agent,
               roots,
@@ -1273,8 +1273,8 @@ const executeRun = async (
             const threadId = isChild ? session.id : null
             const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
 
-            if (sharedBoardPoster) {
-              return sharedBoardPoster({
+            if (runHooks) {
+              return runHooks.postSharedBoard({
                 rootSessionId,
                 authorSessionId: session.id,
                 authorAgentId: agent?.id ?? null,
@@ -2193,7 +2193,10 @@ export const beginTurn = (
   }
 
   emitState(session)
-  broadcastSessions()
+
+  if (!session.parentSessionId) {
+    broadcastSessions()
+  }
 
   void executeRun(session, runId, run, providers, provider).catch((error) => {
     logError('chat', 'the run crashed outside its own guard', error)
@@ -2277,7 +2280,7 @@ export const compactChatSession = async (
         const pruneBefore = readSessionPruneBefore(session.id)
         // The same bytes the run sends, boundary included: the estimate has to describe them
         const replay = contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore)
-        const updates = readPromptUpdates(session.id)
+        const updates = readPromptUpdate(session.id)
 
         return {
           session,
@@ -2291,7 +2294,7 @@ export const compactChatSession = async (
           signal: controller.signal,
           pruneBefore,
           estimateBefore: estimateContextTokensFromAnchor(
-            updates ? [...replay, promptUpdateMessage(updates)] : replay,
+            updates ? [...replay, promptUpdateMessage(updates.text)] : replay,
             fixed,
           ),
           automatic: false,

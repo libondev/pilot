@@ -28,7 +28,6 @@ import type {
   ChatUsageOverview,
   ChatUsageRow,
   ChatModelCatalog,
-  SharedBoardEntry,
   SharedNote,
   WorkspaceRoot,
 } from '../chat/chat.js'
@@ -378,7 +377,6 @@ export type ElectronApi = {
     saveSharedNote: (sessionId: string, name: string, content: string) => Promise<SharedNote>
     renameSharedNote: (sessionId: string, oldName: string, nextName: string) => Promise<SharedNote>
     deleteSharedNote: (sessionId: string, name: string) => Promise<boolean>
-    sharedBoard: (sessionId: string, fromSeq?: number) => Promise<SharedBoardEntry[]>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
