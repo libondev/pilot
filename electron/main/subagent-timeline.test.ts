@@ -243,6 +243,14 @@ describe('subagent-timeline', () => {
     expect(workAfter?.status).toBe('error')
     expect(workAfter?.endedAt).toBe(error.createdAt)
     expect(workAfter?.open).toBeUndefined()
+    expect(errorActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'error',
+      text: 'Build failed',
+      status: 'error',
+      targetLaneIds: ['leader'],
+    })
     expect(errorActivity?.from).toBe(workAfter?.id)
   })
 
@@ -379,7 +387,300 @@ describe('subagent-timeline', () => {
       status: 'completed',
       from: firstReplyId,
     })
+    expect(firstResultActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'result',
+      text: 'first result',
+      status: 'completed',
+      targetLaneIds: ['leader'],
+    })
     expect(firstResultActivity?.from).toBe(firstReplyId)
     expect(secondResultActivity?.from).toBe(secondReplyId)
+  })
+
+  it('delivers terminal outcomes onto the leader lane and redacts completed file deliveries', async () => {
+    const rootId = randomUUID()
+    const childId = randomUUID()
+    const runId = randomUUID()
+    const db = chatDatabase()
+
+    startSession({
+      id: rootId,
+      containerId: defaultChatContainerId,
+      squadId: 'dev-team',
+      model: { providerId: 'test', modelId: 'm' },
+      effort: 'off',
+      prompt: 'ship feature',
+      runId: randomUUID(),
+      owner,
+      replyId: randomUUID(),
+    })
+    startSession({
+      id: childId,
+      containerId: defaultChatContainerId,
+      parentSessionId: rootId,
+      agentId: 'worker',
+      subagentName: 'Worker',
+      title: 'Implement patch',
+      model: { providerId: 'test', modelId: 'm' },
+      effort: 'off',
+      prompt: 'review change',
+      runId: randomUUID(),
+      owner,
+      replyId: runId,
+    })
+
+    db.prepare(
+      'update messages set created_at = ?, parts = ?, duration_ms = ?, finished = 1 where id = ?',
+    ).run(
+      '2026-01-01T00:00:01.000Z',
+      JSON.stringify([{ id: 'p1', type: 'text', text: 'done' }]),
+      30_000,
+      runId,
+    )
+
+    children = [
+      {
+        id: childId,
+        parentSessionId: rootId,
+        agentId: 'worker',
+        agentName: 'Worker',
+        model: { providerId: 'test', modelId: 'm' },
+        title: 'Implement patch',
+        createdAt: '2026-01-01T00:00:00.500Z',
+        updatedAt: '2026-01-01T00:00:31.000Z',
+        runStatus: 'done',
+        running: false,
+        waiting: null,
+        messageCount: 1,
+      },
+    ]
+
+    const dispatch = postSharedBoard(rootId, {
+      authorSessionId: rootId,
+      authorAgentId: 'architect',
+      authorName: 'Architect',
+      kind: 'dispatch',
+      body: 'Implement the fix',
+      threadId: childId,
+      targetAgentId: 'worker',
+    })
+    const delivered = postSharedBoard(rootId, {
+      authorSessionId: childId,
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'result',
+      body: 'Changed a.ts and b.ts',
+      threadId: childId,
+      replyToSeq: dispatch.seq,
+      outcome: 'completed',
+      files: ['a.ts', 'b.ts'],
+    })
+    const failed = postSharedBoard(rootId, {
+      authorSessionId: childId,
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'error',
+      body: 'Build failed',
+      threadId: childId,
+      replyToSeq: dispatch.seq,
+    })
+    const aborted = postSharedBoard(rootId, {
+      authorSessionId: childId,
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'update',
+      body: '@leader stopped while running',
+      mentions: ['leader'],
+      threadId: childId,
+      replyToSeq: dispatch.seq,
+      outcome: 'aborted',
+    })
+    const untouched = postSharedBoard(rootId, {
+      authorSessionId: childId,
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'result',
+      body: 'Nothing to change',
+      threadId: childId,
+      replyToSeq: dispatch.seq,
+      outcome: 'completed',
+      files: [],
+    })
+    const unsourced = postSharedBoard(rootId, {
+      authorSessionId: childId,
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'result',
+      body: 'Unsourced report',
+      outcome: 'completed',
+      files: ['x.ts'],
+    })
+
+    const timeline = await buildSubagentTimeline(rootId)
+    const deliveredActivity = timeline.activities.find((entry) => entry.id === delivered.id)
+    const untouchedActivity = timeline.activities.find((entry) => entry.id === untouched.id)
+    const failedActivity = timeline.activities.find((entry) => entry.id === failed.id)
+    const abortedActivity = timeline.activities.find((entry) => entry.id === aborted.id)
+    const unsourcedActivity = timeline.activities.find((entry) => entry.id === unsourced.id)
+
+    expect(deliveredActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'result',
+      text: '',
+      files: ['a.ts', 'b.ts'],
+      status: 'completed',
+      targetLaneIds: ['leader'],
+      from: runId,
+    })
+    expect(untouchedActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'result',
+      text: '',
+      files: [],
+      status: 'completed',
+      targetLaneIds: ['leader'],
+      from: runId,
+    })
+    expect(failedActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'error',
+      text: 'Build failed',
+      status: 'error',
+      targetLaneIds: ['leader'],
+      from: runId,
+    })
+    expect(failedActivity?.files).toBeUndefined()
+    expect(abortedActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'aborted',
+      text: '@leader stopped while running',
+      status: 'interrupted',
+      targetLaneIds: ['leader'],
+      from: runId,
+    })
+    expect(abortedActivity?.files).toBeUndefined()
+    expect(unsourcedActivity).toMatchObject({
+      laneId: 'member:worker',
+      kind: 'result',
+      text: 'Unsourced report',
+      status: 'completed',
+      targetLaneIds: ['leader'],
+    })
+    expect(unsourcedActivity?.authorLaneId).toBeUndefined()
+    expect(unsourcedActivity?.files).toBeUndefined()
+    expect(unsourcedActivity?.from).toBeUndefined()
+  })
+
+  it('keeps the full body when a completed result has no child run with content', async () => {
+    const rootId = randomUUID()
+
+    startSession({
+      id: rootId,
+      containerId: defaultChatContainerId,
+      squadId: 'dev-team',
+      model: { providerId: 'test', modelId: 'm' },
+      effort: 'off',
+      prompt: 'ship feature',
+      runId: randomUUID(),
+      owner,
+      replyId: randomUUID(),
+    })
+
+    const dispatch = postSharedBoard(rootId, {
+      authorSessionId: rootId,
+      authorAgentId: 'architect',
+      authorName: 'Architect',
+      kind: 'dispatch',
+      body: 'Implement the fix',
+      targetAgentId: 'worker',
+    })
+    const result = postSharedBoard(rootId, {
+      authorSessionId: randomUUID(),
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'result',
+      body: 'Full worker reply',
+      replyToSeq: dispatch.seq,
+      outcome: 'completed',
+      files: ['a.ts'],
+    })
+
+    const timeline = await buildSubagentTimeline(rootId)
+    const resultActivity = timeline.activities.find((entry) => entry.id === result.id)
+
+    expect(resultActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'result',
+      text: 'Full worker reply',
+      status: 'completed',
+      targetLaneIds: ['leader'],
+      from: `${dispatch.id}:work`,
+    })
+    expect(resultActivity?.files).toBeUndefined()
+  })
+
+  it('ends a dispatch with an aborted update even when its work fell back to a stub span', async () => {
+    const rootId = randomUUID()
+
+    startSession({
+      id: rootId,
+      containerId: defaultChatContainerId,
+      squadId: 'dev-team',
+      model: { providerId: 'test', modelId: 'm' },
+      effort: 'off',
+      prompt: 'ship feature',
+      runId: randomUUID(),
+      owner,
+      replyId: randomUUID(),
+    })
+
+    const dispatch = postSharedBoard(rootId, {
+      authorSessionId: rootId,
+      authorAgentId: 'architect',
+      authorName: 'Architect',
+      kind: 'dispatch',
+      body: 'Implement the fix',
+      targetAgentId: 'worker',
+    })
+    const aborted = postSharedBoard(rootId, {
+      authorSessionId: randomUUID(),
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'update',
+      body: '@leader stopped while running',
+      mentions: ['leader'],
+      replyToSeq: dispatch.seq,
+      outcome: 'aborted',
+    })
+
+    const timeline = await buildSubagentTimeline(rootId)
+    const dispatchActivity = timeline.activities.find((entry) => entry.id === dispatch.id)
+    const workActivity = timeline.activities.find((entry) => entry.id === `${dispatch.id}:work`)
+    const abortedActivity = timeline.activities.find((entry) => entry.id === aborted.id)
+
+    expect(dispatchActivity?.status).toBe('interrupted')
+    expect(workActivity).toMatchObject({
+      laneId: 'member:worker',
+      kind: 'task',
+      status: 'interrupted',
+      endedAt: aborted.createdAt,
+      from: dispatch.id,
+    })
+    expect(abortedActivity).toMatchObject({
+      laneId: 'leader',
+      authorLaneId: 'member:worker',
+      kind: 'aborted',
+      text: '@leader stopped while running',
+      status: 'interrupted',
+      targetLaneIds: ['leader'],
+      from: `${dispatch.id}:work`,
+    })
   })
 })

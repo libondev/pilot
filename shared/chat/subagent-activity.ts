@@ -5,9 +5,10 @@ export type SubagentActivityKind =
   | 'update'
   | 'result'
   | 'error'
+  | 'aborted'
   | 'note'
 
-export type SubagentActivityStatus =
+type SubagentActivityStatus =
   | 'pending'
   | 'running'
   | 'waiting'
@@ -15,7 +16,7 @@ export type SubagentActivityStatus =
   | 'error'
   | 'interrupted'
 
-export type SubagentActivityLaneRole = 'user' | 'orchestrator' | 'agent'
+type SubagentActivityLaneRole = 'user' | 'orchestrator' | 'agent'
 
 export type SubagentActivityLane = {
   id: string
@@ -27,8 +28,12 @@ export type SubagentActivity = {
   id: string
   laneId: string
   kind: SubagentActivityKind
+  /** The author's lane when the activity is delivered onto another lane; absent means it is `laneId`. */
+  authorLaneId?: string
   /** Plain text shown when the activity is selected. */
   text: string
+  /** Files a completed delivery reported changing; only present on a redacted delivery. */
+  files?: readonly string[]
   startedAt: string
   /** Absent for a point event sized to the next activity, or for an open span while `open` is set. */
   endedAt?: string

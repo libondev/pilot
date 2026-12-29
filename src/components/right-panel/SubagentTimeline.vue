@@ -97,6 +97,7 @@ const kindStyle: Record<SubagentActivityKind, { color?: SubagentsColor; badge: T
   update: { badge: 'teal-subtle' },
   result: { badge: 'green-subtle' },
   error: { color: 'red', badge: 'red-subtle' },
+  aborted: { badge: 'gray-subtle' },
   note: { badge: 'gray-subtle' },
 }
 
@@ -202,15 +203,43 @@ const laneLabels = computed(
   () => new Map(timeline.value.lanes.map((lane) => [lane.id, lane.label] as const)),
 )
 
-const authorLabel = computed(() =>
-  selectedActivity.value
-    ? (laneLabels.value.get(selectedActivity.value.laneId) ?? selectedActivity.value.laneId)
-    : '',
-)
+const authorLabel = computed(() => {
+  const activity = selectedActivity.value
+
+  if (!activity) {
+    return ''
+  }
+
+  const laneId = activity.authorLaneId ?? activity.laneId
+
+  return laneLabels.value.get(laneId) ?? laneId
+})
 
 const targetLabels = computed(() =>
   (selectedActivity.value?.targetLaneIds ?? []).map((id) => laneLabels.value.get(id) ?? id),
 )
+
+const incrementalResult = computed(() => {
+  const activity = selectedActivity.value
+
+  return activity?.kind === 'result' && activity.files !== undefined && activity.text === ''
+    ? activity
+    : null
+})
+
+const hasSourceReply = computed(() => {
+  const from = selectedActivity.value?.from
+
+  return from !== undefined && timeline.value.activities.some((activity) => activity.id === from)
+})
+
+const selectSourceReply = () => {
+  const from = selectedActivity.value?.from
+
+  if (from !== undefined) {
+    selectedId.value = from
+  }
+}
 
 const badgeVariant = (activity: SubagentActivity): TagVariant =>
   activity.status === 'error' ? 'red-subtle' : kindStyle[activity.kind].badge
@@ -260,7 +289,29 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
           <ITablerX class="size-3" />
         </button>
       </div>
-      <ChatMarkdown :value="selectedActivity.text" compact />
+      <div v-if="incrementalResult" class="flex flex-col gap-1.5 text-xs">
+        <span class="font-medium text-foreground">{{
+          t('rightPanel.timeline.resultCompleted')
+        }}</span>
+        <template v-if="incrementalResult.files?.length">
+          <span class="text-foreground-secondary">{{ t('rightPanel.timeline.resultFiles') }}</span>
+          <ul class="flex flex-col gap-0.5 font-mono break-all">
+            <li v-for="file in incrementalResult.files" :key="file">{{ file }}</li>
+          </ul>
+        </template>
+        <span v-else class="text-foreground-secondary">
+          {{ t('rightPanel.timeline.resultNoFiles') }}
+        </span>
+        <button
+          v-if="hasSourceReply"
+          type="button"
+          class="w-fit cursor-pointer rounded-sm text-start text-foreground-secondary underline decoration-dotted outline-none self-focus-ring hover:text-foreground"
+          @click="selectSourceReply"
+        >
+          {{ t('rightPanel.timeline.viewTaskReply') }}
+        </button>
+      </div>
+      <ChatMarkdown v-else :value="selectedActivity.text" compact />
     </div>
   </div>
 </template>

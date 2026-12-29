@@ -1,21 +1,27 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { ChatEffortLevel, ChatSession, ChatSubagentSummary } from '../../shared/chat/chat.js'
+import type {
+  ChatEffortLevel,
+  ChatSession,
+  ChatSubagentSummary,
+  SharedBoardOutcome,
+} from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
 import type { ChatQueueActions } from './chat-queue-actions.js'
 import type { ResolvedSquadContext } from './squad-runtime.js'
 import type { SubagentHost, SubagentReadResult, SubagentSpawnResult } from './tools/types.js'
-import type { Api, Model, Models } from '@earendil-works/pi-ai'
+import type { Api, Model } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
 import { startSession } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { clampEffortLevel } from '../../shared/chat/chat.js'
 import { dispatchSeqOfThread, postSharedBoard } from '../../shared/chat/shared-store.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { escapeXmlAttr } from '../../shared/core/xml.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { delegateName, subagentName } from '../../shared/tools/delegate.js'
-import { emitSharedBoard, emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
+import { emitSharedBoard, listSubagentSummaries } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import { beginTurn, onRunSettled } from './chat-run.js'
 import { abortRun, isBusy } from './chat-runtime.js'
@@ -28,7 +34,6 @@ import { agentToolSnapshot } from './tools/index.js'
 export type SubagentHostFactoryInput = {
   session: ChatSession
   providers: readonly ModelProvider[]
-  models: Models
   model: Model<Api>
   agent: Agent | null
   roots: readonly NamedRoot[]
@@ -47,14 +52,6 @@ type SubagentManagerDeps = {
 const defaultWaitTimeoutMs = 300_000
 const waitTickMs = 1_000
 
-const escapeXmlAttr = (value: string): string =>
-  value
-    .replace(/[\r\n]+/g, ' ')
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-
 const escapeClosingResultTag = (value: string): string =>
   value.replace(
     /<\/(subagent-results|subagent-result|system-reminder)(\b[^>]*)>/gi,
@@ -65,9 +62,9 @@ const buildBackgroundReportPrompt = (results: readonly SubagentSpawnResult[]) =>
   const names = [...new Set(results.map((item) => item.agentName))]
   const display = `[${names.join(', ')}] Background ${results.length === 1 ? 'task' : 'tasks'} finished`
   const blocks = results.map((item) => {
-    const name = escapeXmlAttr(item.agentName)
-    const id = escapeXmlAttr(item.id)
-    const status = escapeXmlAttr(item.status)
+    const name = escapeXmlAttr(item.agentName, { collapseNewlines: true })
+    const id = escapeXmlAttr(item.id, { collapseNewlines: true })
+    const status = escapeXmlAttr(item.status, { collapseNewlines: true })
     const body = escapeClosingResultTag(item.text.trim())
 
     return `  <subagent-result id="${id}" agent="${name}" status="${status}">\n${body}\n  </subagent-result>`
@@ -131,6 +128,18 @@ const extractResult = (
     steps,
     files: changed,
   }
+}
+
+const boardOutcomeOf = (status: SubagentSpawnResult['status']): SharedBoardOutcome => {
+  if (status === 'error') {
+    return 'error'
+  }
+
+  if (status === 'aborted') {
+    return 'aborted'
+  }
+
+  return 'completed'
 }
 
 const buildChildToolSnapshot = (agent: Agent): AgentToolSnapshot => {
@@ -466,7 +475,6 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             }
           }
 
-          emitSubagents(parent.id)
           beginTurn(deps.load(childId), runId, run, [...input.providers], found.provider, 'reset')
         })
 
@@ -582,6 +590,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         body: result.text.trim(),
         threadId: child.id,
         ...(replyToSeq === null ? {} : { replyToSeq }),
+        files: result.files,
+        outcome: boardOutcomeOf(result.status),
       })
       emitSharedBoard(parentId)
     } catch (error) {
@@ -618,7 +628,6 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
   return {
     forParent,
-    list: (parentSessionId: string) => listSubagentSummaries(parentSessionId),
     recordSettled,
     markReportedByBoard: (parentId: string, childId: string) =>
       untrackBackground(parentId, childId),

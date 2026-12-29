@@ -2,6 +2,7 @@ import type { ChatMessageRun } from '../../shared/chat/chat-store.js'
 import type { ChatSubagentSummary, SharedBoardEntry } from '../../shared/chat/chat.js'
 import type {
   SubagentActivity,
+  SubagentActivityKind,
   SubagentActivityLane,
   SubagentTimeline,
 } from '../../shared/chat/subagent-activity.js'
@@ -219,12 +220,38 @@ const buildSharedTimeline = async (
     }
   }
 
+  const terminalKindOf = (entry: SharedBoardEntry): SubagentActivityKind | undefined => {
+    if (entry.kind === 'result' || entry.kind === 'error') {
+      return entry.kind
+    }
+
+    if (entry.kind === 'update' && entry.outcome === 'aborted') {
+      return 'aborted'
+    }
+
+    return undefined
+  }
+
+  const terminalStatusOf = (entry: SharedBoardEntry): SubagentActivity['status'] => {
+    const kind = terminalKindOf(entry)
+
+    if (kind === 'result') {
+      return 'completed'
+    }
+
+    if (kind === 'error') {
+      return 'error'
+    }
+
+    return kind === 'aborted' ? 'interrupted' : undefined
+  }
+
   const targetsOf = (entry: SharedBoardEntry): string[] => {
     if (entry.kind === 'dispatch') {
       return entry.targetAgentId ? [entry.targetAgentId] : []
     }
 
-    if (entry.kind === 'result' || entry.kind === 'error') {
+    if (terminalKindOf(entry) !== undefined) {
       return [leaderMentionTarget]
     }
 
@@ -257,11 +284,11 @@ const buildSharedTimeline = async (
 
   const entryBySeq = new Map(entries.map((entry) => [entry.seq, entry] as const))
   const terminalReplyBySeq = new Map<number, SharedBoardEntry>()
-  /** The first result or error a dispatch got: when the leader received the member's answer. */
+  /** The first terminal reply a dispatch got: when the leader received the member's answer. */
   const dispatchEndedAtBySeq = new Map<number, string>()
 
   for (const entry of entries) {
-    if (entry.replyToSeq !== undefined && (entry.kind === 'result' || entry.kind === 'error')) {
+    if (entry.replyToSeq !== undefined && terminalKindOf(entry) !== undefined) {
       terminalReplyBySeq.set(entry.replyToSeq, entry)
 
       if (!dispatchEndedAtBySeq.has(entry.replyToSeq)) {
@@ -271,12 +298,10 @@ const buildSharedTimeline = async (
   }
 
   const statusOf = (entry: SharedBoardEntry): SubagentActivity['status'] => {
-    if (entry.kind === 'result') {
-      return 'completed'
-    }
+    const terminalStatus = terminalStatusOf(entry)
 
-    if (entry.kind === 'error') {
-      return 'error'
+    if (terminalStatus) {
+      return terminalStatus
     }
 
     if (entry.kind !== 'dispatch') {
@@ -286,7 +311,7 @@ const buildSharedTimeline = async (
     const reply = terminalReplyBySeq.get(entry.seq)
 
     if (reply) {
-      return reply.kind === 'error' ? 'error' : 'completed'
+      return terminalStatusOf(reply)
     }
 
     const matched = entry.threadId
@@ -342,7 +367,10 @@ const buildSharedTimeline = async (
     }
   }
 
-  const spanIdForEntry = (entry: SharedBoardEntry, source: SharedBoardEntry) => {
+  const sourceSpanForEntry = (
+    entry: SharedBoardEntry,
+    source: SharedBoardEntry,
+  ): { id: string; hasRunContent: boolean } => {
     const dispatched = childRunsByDispatch.get(source.seq)
 
     if (dispatched) {
@@ -352,25 +380,33 @@ const buildSharedTimeline = async (
         dispatched.runs[0]
 
       if (matched) {
-        return matched.id
+        return { id: matched.id, hasRunContent: Boolean(matched.content.trim()) }
       }
     }
 
-    return fallbackWorkByDispatch.get(source.seq) ?? source.id
+    return { id: fallbackWorkByDispatch.get(source.seq) ?? source.id, hasRunContent: false }
   }
 
   const activities: SubagentActivity[] = entries.flatMap((entry) => {
     const source = entry.replyToSeq === undefined ? undefined : entryBySeq.get(entry.replyToSeq)
     const status = statusOf(entry)
-    const sourceId = source ? spanIdForEntry(entry, source) : undefined
+    const sourceSpan = source ? sourceSpanForEntry(entry, source) : undefined
+    const sourceId = sourceSpan?.id
     const targetLaneIds = [...new Set(targetsOf(entry).map((target) => targetLaneOf(target).id))]
+    const author = authorLaneIdOf(entry)
+    const terminalKind = terminalKindOf(entry)
+    const delivered = terminalKind !== undefined && sourceSpan !== undefined
+    const incremental =
+      entry.kind === 'result' && entry.outcome === 'completed' && sourceSpan?.hasRunContent === true
     const event: SubagentActivity = {
       id: entry.id,
-      laneId: authorLaneIdOf(entry).id,
-      kind: entry.kind,
-      text: entry.body,
+      laneId: delivered ? 'leader' : author.id,
+      kind: terminalKind ?? entry.kind,
+      text: incremental ? '' : entry.body,
       startedAt: entry.createdAt,
       seq: entry.seq,
+      ...(delivered ? { authorLaneId: author.id } : {}),
+      ...(incremental ? { files: entry.files ?? [] } : {}),
       ...(status ? { status } : {}),
       ...(sourceId ? { from: sourceId } : {}),
       ...(targetLaneIds.length ? { targetLaneIds } : { broadcast: true }),
