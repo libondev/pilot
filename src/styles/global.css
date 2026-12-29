@@ -51,6 +51,10 @@ pre,
   zoom: var(--app-zoom, 1);
 }
 
+.pxd-form-item--head {
+  min-height: 1rem;
+}
+
 .pxd-disclosure--trigger {
   min-height: 1.25rem;
   font-variant-numeric: tabular-nums;
@@ -71,4 +75,9 @@ pre,
   height: calc(100% + 0.75rem);
   z-index: -1;
   background-color: var(--color-background-100);
+}
+
+.pxd-bubble-group--items > .pxd-bubble-group--item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }

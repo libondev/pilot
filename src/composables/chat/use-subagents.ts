@@ -1,5 +1,5 @@
 import type { ChatEvent, ChatSubagentSummary } from '../../../shared/chat/chat.js'
-import { computed, onUnmounted, shallowRef, watch } from 'vue'
+import { onUnmounted, shallowRef, watch } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 /** Child subagent sessions of one conversation, kept current by the main process. */
@@ -8,9 +8,6 @@ export const useSubagents = (
   initial?: () => readonly ChatSubagentSummary[] | undefined,
 ) => {
   const items = shallowRef<ChatSubagentSummary[]>([])
-  const activeCount = computed(
-    () => items.value.filter((item) => item.running || item.waiting).length,
-  )
 
   const load = async (id: string) => {
     try {
@@ -48,5 +45,5 @@ export const useSubagents = (
   })
   onUnmounted(() => stopListening?.())
 
-  return { items, activeCount }
+  return { items }
 }

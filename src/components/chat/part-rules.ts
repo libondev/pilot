@@ -3,6 +3,7 @@ import type {
   ChatPart,
   ChatPicture,
   ChatPromptPart,
+  ChatQueuedPrompt,
   ChatSource,
   ChatToolPart,
 } from '../../../shared/chat/chat.js'
@@ -218,6 +219,35 @@ export const groupParts = (parts: readonly ChatPart[], options: GroupOptions): P
 }
 
 export const partsOf = (entries: readonly PartEntry[]) => entries.map((entry) => entry.part)
+
+/** Display label for a queued or steered prompt bubble. */
+export const queuedPromptLabel = (
+  prompt: Pick<
+    ChatQueuedPrompt,
+    'display' | 'text' | 'imageCount' | 'sessionRefCount' | 'agentRefCount'
+  >,
+  t: (key: string, named: Record<string, number>, plural?: number) => string,
+): string => {
+  if (prompt.display) {
+    return prompt.display
+  }
+
+  if (prompt.text) {
+    return prompt.text
+  }
+
+  if (prompt.imageCount) {
+    return t('chat.imageCount', { count: prompt.imageCount })
+  }
+
+  if (prompt.sessionRefCount) {
+    return t('chat.sessionRef.count', { count: prompt.sessionRefCount }, prompt.sessionRefCount)
+  }
+
+  return prompt.agentRefCount
+    ? t('chat.agentRef.count', { count: prompt.agentRefCount }, prompt.agentRefCount)
+    : ''
+}
 
 export type ReplySegment =
   | { kind: 'reply'; key: string; parts: ChatPart[]; last: boolean }

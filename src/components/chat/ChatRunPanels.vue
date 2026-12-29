@@ -10,6 +10,7 @@ import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerX from '~icons/tabler/x'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
+import { queuedPromptLabel } from './part-rules.js'
 
 type RunPanelId = 'background' | 'questionnaire' | 'todos' | 'queue'
 
@@ -21,21 +22,8 @@ const queueItemLabel = (item: {
   text: string
   imageCount: number
   sessionRefCount?: number
-}) => {
-  if (item.display) {
-    return item.display
-  }
-
-  if (item.text) {
-    return item.text
-  }
-
-  if (item.imageCount) {
-    return t('chat.imageCount', { count: item.imageCount })
-  }
-
-  return t('chat.sessionRef.count', { count: item.sessionRefCount ?? 0 }, item.sessionRefCount ?? 0)
-}
+  agentRefCount?: number
+}) => queuedPromptLabel(item, t)
 
 const chat = useChatSessionContext()
 const { t } = useI18n()

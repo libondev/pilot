@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
-import type { ChatAgentRef, ChatModelRef, ChatSessionRef } from '../../../shared/chat/chat.js'
+import type {
+  ChatAgentRef,
+  ChatModelRef,
+  ChatSessionRef,
+  ChatSubagentSummary,
+} from '../../../shared/chat/chat.js'
 import type { MentionFile } from '../../../shared/chat/file-mention.js'
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
@@ -15,7 +20,7 @@ import PImagePreview from 'pxd/components/image-preview'
 import PMention from 'pxd/components/mention'
 import { isNil } from 'pxd/utils/is'
 import { mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, defineAsyncComponent, nextTick, onUnmounted, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, shallowRef, watch } from 'vue'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerBook from '~icons/tabler/book'
 import ITablerBotId from '~icons/tabler/bot-id'
@@ -47,16 +52,14 @@ import { appActions } from '../../actions/index.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
-import { isActionEnabled } from '../../composables/chat/builtin-toggles.js'
-import { isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
+import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
 import {
-  countAgentRefs,
-  countSessionRefs,
   extractAgentRefs,
   extractSessionRefs,
+  inspectMentionHtml,
   searchMentionAgents,
   searchMentionSessions,
 } from '../../composables/chat/session-mentions.js'
@@ -66,7 +69,6 @@ import {
   containerRootsOf,
   sessions,
 } from '../../composables/chat/state.js'
-import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
 import {
   isBuiltinAgentEnabled,
@@ -106,7 +108,10 @@ const emit = defineEmits<{
 
 const { t, te } = useI18n()
 
-const props = defineProps<{ variant?: 'subagent' }>()
+const props = defineProps<{
+  variant?: 'subagent'
+  subagents?: readonly ChatSubagentSummary[]
+}>()
 
 /** A subagent's composer talks to one child run: no model, approval, workspace or app actions of its own. */
 const embedded = computed(() => props.variant === 'subagent')
@@ -128,9 +133,9 @@ const {
 } = chat
 
 const currentModel = computed(() => activeChat.value?.session.model)
-const { items: subagents, activeCount: subagentActiveCount } = useSubagents(
-  () => (chatDraft.value ? undefined : activeChat.value?.session.id),
-  () => (chatDraft.value ? undefined : activeChat.value?.subagents),
+const subagents = computed(() => props.subagents ?? [])
+const subagentActiveCount = computed(
+  () => subagents.value.filter((item) => item.running || item.waiting).length,
 )
 
 // The conversation's own tabs run unseen in the background until the panel shows them
@@ -486,8 +491,8 @@ const mentionAgentsReady = computed(() => {
   return session.containerId === defaultChatContainerId || chatContainers.value.length > 0
 })
 
-const { rows: agentRows } = useAgents(mentionWorkspaces, mentionAgentsReady)
-const { rows: squadRows } = useSquads(mentionWorkspaces, mentionAgentsReady)
+const { rows: agentRows, loading: agentsLoading } = useAgents(mentionWorkspaces, mentionAgentsReady)
+const { rows: squadRows, loading: squadsLoading } = useSquads(mentionWorkspaces, mentionAgentsReady)
 
 const currentSquad = computed(() => {
   const squadId = activeChat.value?.session.squadId
@@ -1156,11 +1161,13 @@ const segmentsOf = (text: string) => {
   return segments
 }
 
-const sessionRefOver = computed(
-  () => countSessionRefs(composerHtml.value, activeChat.value?.session.id) > maxChatSessionRefs,
+const mentionSummary = computed(() =>
+  inspectMentionHtml(composerHtml.value, activeChat.value?.session.id),
 )
 
-const agentRefOver = computed(() => countAgentRefs(composerHtml.value) > maxChatAgentRefs)
+const sessionRefOver = computed(() => mentionSummary.value.sessionRefCount > maxChatSessionRefs)
+
+const agentRefOver = computed(() => mentionSummary.value.agentRefCount > maxChatAgentRefs)
 
 /** @agent chips alone are not a message: something must be asked of them. */
 const textWithoutAgentRefs = (text: string, refs: readonly ChatAgentRef[]) => {
@@ -1174,13 +1181,14 @@ const textWithoutAgentRefs = (text: string, refs: readonly ChatAgentRef[]) => {
 }
 
 const hasContent = computed(() => {
-  const agentRefs = extractAgentRefs(composerHtml.value)
-
-  if (textWithoutAgentRefs(chatComposer.value, agentRefs) || chatAttachments.value.length) {
+  if (
+    textWithoutAgentRefs(chatComposer.value, mentionSummary.value.agentRefs) ||
+    chatAttachments.value.length
+  ) {
     return true
   }
 
-  return countSessionRefs(composerHtml.value, activeChat.value?.session.id) > 0
+  return mentionSummary.value.sessionRefCount > 0
 })
 
 const sendBtnDisabled = computed(() => {
@@ -1325,12 +1333,34 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div v-if="chatDraft" class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
-    <ChatWorkspaceSelect />
+  <div class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
+    <template v-if="chatDraft">
+      <ChatWorkspaceSelect />
+      <ChatConnectionStatus />
+      <ChatAgentSelect
+        :agent-rows="agentRows"
+        :squad-rows="squadRows"
+        :agents-loading="agentsLoading"
+        :squads-loading="squadsLoading"
+      />
+    </template>
 
-    <ChatConnectionStatus />
+    <div
+      v-if="composerEditing"
+      class="flex items-center gap-1 rounded-lg border bg-background-100 mx-1 first:mbs-1 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
+    >
+      <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
 
-    <ChatAgentSelect />
+      <PButton
+        icon-only
+        size="xxs"
+        variant="ghost"
+        :title="t('chat.editCancel')"
+        @click="emit('cancelEdit')"
+      >
+        <ITablerX />
+      </PButton>
+    </div>
   </div>
 
   <div
@@ -1406,23 +1436,6 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
     >
       {{ t('chat.imageModelHint') }}
     </p>
-
-    <div
-      v-if="composerEditing"
-      class="flex items-center gap-1 rounded-lg border bg-background-100 mx-1 first:mbs-1 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
-    >
-      <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
-
-      <PButton
-        icon-only
-        size="xxs"
-        variant="ghost"
-        :title="t('chat.editCancel')"
-        @click="emit('cancelEdit')"
-      >
-        <ITablerX />
-      </PButton>
-    </div>
 
     <PBorderBeam :animated="chatStreaming" variant="bottom" class="not-first:border-t">
       <PMention
@@ -1526,18 +1539,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
                 ? t('rightPanel.squad.open')
                 : t('chat.subagents.openList')
             "
+            :class="{ 'text-blue-900': subagentActiveCount > 0 }"
             @click="openSubagents"
           >
-            <ITablerUsersGroup
-              v-if="activeChat?.session.squadId"
-              class="size-em shrink-0"
-              :class="subagentActiveCount > 0 ? 'text-blue-900' : undefined"
-            />
-            <ITablerRobot
-              v-else
-              class="size-em shrink-0"
-              :class="subagentActiveCount > 0 ? 'text-blue-900' : undefined"
-            />
+            <ITablerUsersGroup v-if="activeChat?.session.squadId" class="size-em shrink-0" />
+            <ITablerRobot v-else class="size-em shrink-0" />
           </PButton>
         </div>
 

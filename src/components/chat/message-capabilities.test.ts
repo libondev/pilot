@@ -1,5 +1,4 @@
 import type { ChatMessage } from '../../../shared/chat/chat.js'
-import type { ChatListItem } from './message-capabilities.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { ref } from 'vue'
 import { createMessageCapabilities } from './message-capabilities.js'
@@ -21,7 +20,7 @@ const reply = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
   ...extra,
 })
 
-const capabilitiesOf = (items: ChatListItem[]) =>
+const capabilitiesOf = (items: ChatMessage[]) =>
   createMessageCapabilities({
     items: ref(items),
     streaming: ref(false),

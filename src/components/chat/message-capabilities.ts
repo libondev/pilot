@@ -3,14 +3,8 @@ import type { Ref } from 'vue'
 import { computed } from 'vue'
 import { isIncompleteReply } from '../../../shared/chat/chat.js'
 
-type StreamingItem = { id: string; kind: 'streaming' }
-
-export type ChatListItem = ChatMessage | StreamingItem
-
-export const isStreaming = (item: ChatListItem): item is StreamingItem => 'kind' in item
-
 type CapabilityContext = {
-  items: Readonly<Ref<readonly ChatListItem[]>>
+  items: Readonly<Ref<readonly ChatMessage[]>>
   streaming: Readonly<Ref<boolean>>
   writable: Readonly<Ref<boolean>>
   editing: Readonly<Ref<boolean>>
@@ -62,7 +56,7 @@ export const createMessageCapabilities = ({
 
     const last = items.value.at(-1)
 
-    return last && !isStreaming(last) && last.role === 'assistant' ? last.id : undefined
+    return last && last.role === 'assistant' ? last.id : undefined
   })
 
   const isLastReply = (item: ChatMessage) => lastReplyId.value === item.id

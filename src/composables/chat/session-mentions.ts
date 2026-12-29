@@ -14,33 +14,66 @@ import {
   maxChatSessionRefs,
 } from '../../../shared/chat/chat.js'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
+import { escapeXmlAttr, escapeXmlText } from '../../../shared/core/xml.js'
 
 const maxSessionSuggestions = 5
 const maxAgentSuggestions = 6
 
-const escapeAttr = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-
-const escapeText = (value: string) =>
-  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-
 const sessionChipHtml = (ref: ChatSessionRef) =>
-  `<mention key="${escapeAttr(ref.sessionId)}" data-kind="session">${escapeText(ref.title)}</mention>`
+  `<mention key="${escapeXmlAttr(ref.sessionId)}" data-kind="session">${escapeXmlText(ref.title)}</mention>`
 
 const sessionMentionHtml = (refs: readonly ChatSessionRef[]) => refs.map(sessionChipHtml).join(' ')
 
 const agentChipHtml = (ref: ChatAgentRef) =>
-  `<mention key="${escapeAttr(ref.agentId)}" data-kind="agent">${escapeText(ref.name)}</mention>`
+  `<mention key="${escapeXmlAttr(ref.agentId)}" data-kind="agent">${escapeXmlText(ref.name)}</mention>`
 
 const agentMentionHtml = (refs: readonly ChatAgentRef[]) => refs.map(agentChipHtml).join(' ')
 
 /** File chips carry their absolute path as both key and label. */
 export const fileMentionHtml = (paths: readonly string[]) =>
-  paths.map((path) => `<mention key="${escapeAttr(path)}">${escapeText(path)}</mention>`).join(' ')
+  paths
+    .map((path) => `<mention key="${escapeXmlAttr(path)}">${escapeXmlText(path)}</mention>`)
+    .join(' ')
+
+/** Parses composer mention HTML once to derive session/agent counts and capped agent references. */
+export const inspectMentionHtml = (
+  html: string,
+  currentSessionId?: string,
+): { sessionRefCount: number; agentRefCount: number; agentRefs: ChatAgentRef[] } => {
+  if (!html || !html.includes('<mention')) {
+    return { sessionRefCount: 0, agentRefCount: 0, agentRefs: [] }
+  }
+
+  const sessionIds = new Set<string>()
+  const agentIds = new Set<string>()
+  const agentRefs: ChatAgentRef[] = []
+
+  for (const token of parseMentionHtml(html)) {
+    if (token.type !== 'mention') {
+      continue
+    }
+
+    const kind = token.data?.kind
+
+    if (kind === 'session') {
+      if (chatSessionIdPattern.test(token.key) && token.key !== currentSessionId) {
+        sessionIds.add(token.key)
+      }
+    } else if (kind === 'agent' && isAgentId(token.key) && !agentIds.has(token.key)) {
+      agentIds.add(token.key)
+
+      if (agentRefs.length < maxChatAgentRefs) {
+        agentRefs.push({ agentId: token.key, name: token.label })
+      }
+    }
+  }
+
+  return {
+    sessionRefCount: sessionIds.size,
+    agentRefCount: agentIds.size,
+    agentRefs,
+  }
+}
 
 /** Counts unique valid non-self session chips in composer mention HTML without capping. */
 export const countSessionRefs = (html: string, currentSessionId?: string): number => {
@@ -232,7 +265,7 @@ export const restorePromptHtml = (
   return body ? `${prefix} ${body}` : prefix
 }
 
-export type AgentMentionSuggestion = {
+type AgentMentionSuggestion = {
   id: string
   label: string
   description: string

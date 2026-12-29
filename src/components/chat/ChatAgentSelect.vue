@@ -1,21 +1,23 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
-import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { SquadRow } from '../../../shared/squads/squad.js'
 import { computed } from 'vue'
 import ITablerBotId from '~icons/tabler/bot-id'
 import ITablerUsersGroup from '~icons/tabler/users-group'
-import { defaultChatContainerId } from '../../../shared/chat/chat.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
-import { useAgents } from '../../composables/agents/use-agents.js'
-import { chatContainers, containerOf, containerRootsOf } from '../../composables/chat/state.js'
 import {
   isBuiltinAgentEnabled,
   isBuiltinSquadEnabled,
 } from '../../composables/settings/builtin-resource-toggles.js'
 import { useSquadCopy } from '../../composables/squads/use-squad-copy.js'
-import { useSquads } from '../../composables/squads/use-squads.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
+
+const props = defineProps<{
+  agentRows: readonly AgentRow[]
+  squadRows: readonly SquadRow[]
+  agentsLoading?: boolean
+  squadsLoading?: boolean
+}>()
 
 const { t } = useI18n()
 const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
@@ -28,44 +30,11 @@ const disabled = computed(() => !chat.draft.value || chat.streaming.value)
 const agentId = computed(() => activeChat.value?.session.agentId ?? null)
 const squadId = computed(() => activeChat.value?.session.squadId ?? null)
 
-const container = computed(() => containerOf(activeChat.value?.session.containerId))
-const roots = computed(() => containerRootsOf(activeChat.value?.session.containerId))
-
-const workspaces = computed<SettingsWorkspace[]>(() => {
-  const current = container.value
-
-  return current && roots.value.length
-    ? [
-        {
-          id: current.id,
-          name: current.name,
-          roots: roots.value.map((root) => root.path),
-          locations: roots.value.map((root) => ({
-            connectionId: root.connectionId,
-            path: root.path,
-          })),
-        },
-      ]
-    : []
-})
-
-const ready = computed(() => {
-  const session = activeChat.value?.session
-
-  if (!session) {
-    return false
-  }
-
-  return session.containerId === defaultChatContainerId || chatContainers.value.length > 0
-})
-const { rows: agentRows, loading: agentsLoading } = useAgents(workspaces, ready)
-const { rows: squadRows, loading: squadsLoading } = useSquads(workspaces, ready)
-
 const selectableAgents = computed(() =>
-  agentRows.value.filter((row) => !row.error && !row.shadowedBy && isBuiltinAgentEnabled(row)),
+  props.agentRows.filter((row) => !row.error && !row.shadowedBy && isBuiltinAgentEnabled(row)),
 )
 const selectableSquads = computed(() =>
-  squadRows.value.filter((row) => !row.error && !row.shadowedBy && isBuiltinSquadEnabled(row)),
+  props.squadRows.filter((row) => !row.error && !row.shadowedBy && isBuiltinSquadEnabled(row)),
 )
 
 const summaryOf = (prompt: string) => prompt.trim().split('\n')[0] ?? ''
@@ -122,13 +91,13 @@ const selectedValue = computed(() => {
 
 const knownAgent = computed(
   () =>
-    agentRows.value.find(
+    props.agentRows.find(
       (row) => row.id === agentId.value && !row.error && isBuiltinAgentEnabled(row),
     ) ?? null,
 )
 const knownSquad = computed(
   () =>
-    squadRows.value.find(
+    props.squadRows.find(
       (row) => row.id === squadId.value && !row.error && isBuiltinSquadEnabled(row),
     ) ?? null,
 )
@@ -157,14 +126,14 @@ const options = computed(() => {
       value: `squad:${squadId.value}`,
       label: knownSquad.value
         ? squadNameOf(knownSquad.value)
-        : t(squadsLoading.value ? 'chat.agent.loading' : 'chat.squad.deleted'),
+        : t(props.squadsLoading ? 'chat.agent.loading' : 'chat.squad.deleted'),
     })
   } else if (agentId.value && !selectableAgents.value.some((row) => row.id === agentId.value)) {
     list.push({
       value: `agent:${agentId.value}`,
       label: knownAgent.value
         ? nameOf(knownAgent.value)
-        : t(agentsLoading.value ? 'chat.agent.loading' : 'chat.agent.deleted'),
+        : t(props.agentsLoading ? 'chat.agent.loading' : 'chat.agent.deleted'),
     })
   }
 

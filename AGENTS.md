@@ -34,6 +34,10 @@ A remote (WSL, SSH, Codespaces) workspace's tools execute on that connection, so
 - A skill is a folder: its scripts execute only where `bash` runs (the workspace connection). Reading a host skill's `SKILL.md` and its referenced files from a remote workspace works through the read-only route above; running scripts from it needs an explicit deploy of the folder into the connection's filesystem. Never add a silent host fallback to `bash` or scripts.
 - Any new tool taking a `path`, or a new host-side path source (commands, agents, hooks, MCP), must keep this invariant and be covered by the real WSL integration test that reads a host skill reference from a remote workspace.
 
+## Chat transcript (`PBubbleGroup`)
+
+The transcript `PBubbleGroup` in `src/components/chat/ChatView.vue` deliberately does not enable `virtual`. Its rows keep changing height while the user scrolls: markdown, prompt folds and pictures settle after a page lands, replies stream in, and variant switches or compaction summaries resize rows in place. Virtualized rendering positions rows from index plus estimated/measured heights, so swapping and re-measuring visible rows makes the scroll position jump. The view also relies on the `#header` and `#footer` slots (load earlier, live tail), which exist only in non-virtual data mode. Do not turn on `virtual` or propose it as a performance fix for the transcript; measure a reported bottleneck before assuming missing virtualization is the cause.
+
 ## Bundling
 
 Pilot loads its assets from local disk inside Electron: prefer fewer chunk requests and less startup parse over gzip bytes, total build size or returning-visitor cache invalidation.
