@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import { isRecord } from '../core/guards.js'
 import { chatDatabase } from './chat-db.js'
 
@@ -14,14 +15,21 @@ export type PromptInputDigests = {
   subagentContext: string
 }
 
-export type PromptState = {
+type PromptState = {
   /** What the frozen system prompt was built from. */
   inputs: PromptInputDigests
   /** The context update the next request appends; null while the inputs match the baseline. */
   updates: string | null
+  /** The last message seq the conversation held when `updates` was rendered. */
+  updateSeq: number | null
 }
 
-type PromptStateRow = { inputs: string; updates: string | null }
+export type PromptUpdate = {
+  text: string
+  seq: number | null
+}
+
+type PromptStateRow = { inputs: string; updates: string | null; update_seq: number | null }
 
 const digestsOf = (raw: string): PromptInputDigests | undefined => {
   try {
@@ -75,7 +83,7 @@ const digestsOf = (raw: string): PromptInputDigests | undefined => {
 
 export const readPromptState = (sessionId: string): PromptState | undefined => {
   const row = chatDatabase()
-    .prepare('select inputs, updates from prompt_state where session_id = ?')
+    .prepare('select inputs, updates, update_seq from prompt_state where session_id = ?')
     .get(sessionId) as PromptStateRow | undefined
 
   if (!row) {
@@ -84,25 +92,35 @@ export const readPromptState = (sessionId: string): PromptState | undefined => {
 
   const inputs = digestsOf(row.inputs)
 
-  return inputs ? { inputs, updates: row.updates } : undefined
+  return inputs ? { inputs, updates: row.updates, updateSeq: row.update_seq } : undefined
 }
 
-export const readPromptUpdates = (sessionId: string): string | null =>
-  (
-    chatDatabase()
-      .prepare('select updates from prompt_state where session_id = ?')
-      .get(sessionId) as { updates: string | null } | undefined
-  )?.updates ?? null
+export const readPromptUpdate = (sessionId: string): PromptUpdate | null => {
+  const row = chatDatabase()
+    .prepare('select updates, update_seq from prompt_state where session_id = ?')
+    .get(sessionId) as { updates: string | null; update_seq: number | null } | undefined
+
+  return row?.updates ? { text: row.updates, seq: row.update_seq } : null
+}
 
 export const savePromptState = (
   sessionId: string,
   inputs: PromptInputDigests,
   updates: string | null,
+  updateSeq: number | null,
 ) => {
   chatDatabase()
     .prepare(
-      `insert into prompt_state (session_id, inputs, updates) values (?, ?, ?)
-       on conflict(session_id) do update set inputs = excluded.inputs, updates = excluded.updates`,
+      `insert into prompt_state (session_id, inputs, updates, update_seq) values (?, ?, ?, ?)
+       on conflict(session_id) do update set inputs = excluded.inputs, updates = excluded.updates,
+         update_seq = excluded.update_seq`,
     )
-    .run(sessionId, JSON.stringify(inputs), updates)
+    .run(sessionId, JSON.stringify(inputs), updates, updateSeq)
+}
+
+/** Drops the update whose turn a cut removed: the next run renders and places it anew. */
+export const dropPromptUpdatePast = (db: DatabaseSync, sessionId: string, maxSeq: number) => {
+  db.prepare(
+    'update prompt_state set updates = null, update_seq = null where session_id = ? and update_seq > ?',
+  ).run(sessionId, maxSeq)
 }

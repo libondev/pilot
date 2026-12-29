@@ -48,6 +48,8 @@ type CompositionInput = {
   systemPromptTokens?: number
   /** The context update appended while the prompt inputs differ from what was frozen. */
   promptUpdate?: string | null
+  /** The last message seq the conversation held when that update was rendered. */
+  promptUpdateSeq?: number | null
   compaction?: ChatContextCompaction
 }
 
@@ -137,7 +139,14 @@ export const sessionComposition = (input: CompositionInput): SessionComposition 
   const updateTokens = input.promptUpdate ? estimateTextTokens(input.promptUpdate) : 0
 
   if (updateTokens > 0) {
-    columns.push(systemColumn('system-update', 'update', updateTokens))
+    const update = systemColumn('system-update', 'update', updateTokens)
+    const seq = input.promptUpdateSeq ?? null
+    // The update rides the tail of every request after the turn that rendered it: the column sits
+    // after the last message the conversation held at that point.
+    const next = seq === null ? undefined : messages.find((message) => message.seq > seq)
+    const position = next ? columns.findIndex((entry) => entry.id === next.id) : -1
+
+    columns.splice(position === -1 ? columns.length : position, 0, update)
   }
 
   const totals = emptyValues()

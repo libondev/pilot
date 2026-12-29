@@ -156,7 +156,28 @@ describe('sessionComposition', () => {
     })
   })
 
-  it('appends the prompt update as the last column', () => {
+  it('places the prompt update after the last message its seq reached', () => {
+    const update = 'u'.repeat(35)
+    const composition = sessionComposition({
+      messages: [
+        message('m1', 1, 'user', [text('p1', 35)]),
+        message('m2', 2, 'assistant', [text('r1', 35)]),
+        message('m3', 3, 'user', [text('p2', 35)]),
+      ],
+      promptUpdate: update,
+      promptUpdateSeq: 2,
+    })
+
+    expect(composition.columns.map((column) => column.id)).toEqual([
+      'm1',
+      'm2',
+      'system-update',
+      'm3',
+    ])
+    expect(composition.columns[2]).toMatchObject({ system: 'update', total: 10 })
+  })
+
+  it('appends the prompt update as the last column without a seq', () => {
     const update = 'u'.repeat(35)
     const composition = sessionComposition({
       messages: [message('m1', 1, 'user', [text('p1', 35)])],
@@ -184,6 +205,7 @@ describe('contextTokensOf', () => {
       tools: ['read'],
       skills: [],
       updates: null,
+      updateSeq: null,
     }
 
     expect(
@@ -197,6 +219,7 @@ describe('contextTokensOf', () => {
       tools: ['read'],
       skills: [],
       updates: null,
+      updateSeq: null,
     }
 
     expect(contextTokensOf(undefined, prompt)).toBe(100 + 2)

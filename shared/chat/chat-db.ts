@@ -167,8 +167,6 @@ create table if not exists messages (
   unique (session_id, seq)
 ) strict;
 
-create index if not exists messages_by_session on messages (session_id, seq);
-
 -- The answers a regenerate or a version switch replaced.
 create table if not exists reply_variants (
   session_id    text    not null references sessions (id) on delete cascade,
@@ -177,6 +175,10 @@ create table if not exists reply_variants (
   variant_count integer not null,
   archived_at   text    not null,
   snapshot      text    not null,
+  provider_id   text,
+  model_id      text,
+  used_at       text,
+  usage_totals  text,
   primary key (session_id, prompt_id, variant_index)
 ) strict;
 
@@ -235,10 +237,12 @@ create index if not exists tool_intents_by_run on tool_intents (run_id);
 
 -- Fingerprints of the system prompt's editable sections as the frozen prompt was built, plus the
 -- context update the next request appends when they moved since. The frozen prompt stays untouched.
+-- update_seq is the last message seq the conversation held when the stored update was rendered.
 create table if not exists prompt_state (
   session_id text not null primary key references sessions (id) on delete cascade,
   inputs     text not null,
-  updates    text
+  updates    text,
+  update_seq integer
 ) strict;
 
 -- A pause the user has not answered yet. It outlives the run that asked so the answer still reaches
@@ -367,11 +371,11 @@ create table if not exists shared_board (
   thread_id         text,
   target_agent_id   text,
   reply_to_seq      integer,
+  files             text,
+  outcome           text,
   created_at        text    not null,
   unique (session_id, seq)
 ) strict;
-
-create index if not exists shared_board_by_session on shared_board (session_id, seq);
 
 ${checkpointFilesTriggers}
 `
@@ -425,6 +429,14 @@ const ensureQueuedPromptColumns = (db: DatabaseSync) => {
 
   if (!columns.some((column) => column.name === 'internal')) {
     db.exec('alter table queued_prompts add column internal integer not null default 0')
+  }
+}
+
+const ensurePromptStateColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(prompt_state)').all() as { name: string }[]
+
+  if (!columns.some((column) => column.name === 'update_seq')) {
+    db.exec('alter table prompt_state add column update_seq integer')
   }
 }
 
@@ -531,11 +543,15 @@ const ensureMessagePartsLenColumn = (db: DatabaseSync) => {
   }
 
   db.exec(
-    `create trigger if not exists messages_parts_len_after_insert after insert on messages
+    `drop trigger if exists messages_parts_len_after_insert;
+     drop trigger if exists messages_parts_len_after_update;
+     create trigger messages_parts_len_after_insert after insert on messages
+     when new.parts_len is not length(new.parts)
      begin
        update messages set parts_len = length(new.parts) where id = new.id;
      end;
-     create trigger if not exists messages_parts_len_after_update after update of parts on messages
+     create trigger messages_parts_len_after_update after update of parts on messages
+     when new.parts_len is not length(new.parts)
      begin
        update messages set parts_len = length(new.parts) where id = new.id;
      end;`,
@@ -597,7 +613,46 @@ class CachedDatabase extends DatabaseSync {
   }
 }
 
-const CURRENT_SCHEMA_VERSION = 6
+const ensureReplyVariantUsageColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(reply_variants)').all() as { name: string }[]
+  const names = new Set(columns.map((column) => column.name))
+  let added = false
+
+  for (const name of ['provider_id', 'model_id', 'used_at', 'usage_totals'] as const) {
+    if (!names.has(name)) {
+      db.exec(`alter table reply_variants add column ${name} text`)
+      added = true
+    }
+  }
+
+  if (added) {
+    db.exec(`
+      update reply_variants
+         set provider_id = json_extract(snapshot, '$.providerId'),
+             model_id = json_extract(snapshot, '$.modelId'),
+             used_at = json_extract(snapshot, '$.createdAt'),
+             usage_totals = case
+               when json_type(snapshot, '$.usage.totals') = 'object'
+                 then json_extract(snapshot, '$.usage.totals')
+               else null
+             end
+       where json_valid(snapshot)
+    `)
+  }
+}
+
+const ensureSharedBoardColumns = (db: DatabaseSync) => {
+  const columns = db.prepare('pragma table_info(shared_board)').all() as { name: string }[]
+  const names = new Set(columns.map((column) => column.name))
+
+  for (const name of ['files', 'outcome'] as const) {
+    if (!names.has(name)) {
+      db.exec(`alter table shared_board add column ${name} text`)
+    }
+  }
+}
+
+const CURRENT_SCHEMA_VERSION = 10
 
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -620,11 +675,17 @@ const connect = (file: string) => {
     db.exec(schema)
     db.exec('drop table if exists squad_notes; drop table if exists squad_board')
     ensureQueuedPromptColumns(db)
+    ensurePromptStateColumns(db)
     ensureSessionSideUsageColumn(db)
     ensureSessionSubagentColumns(db)
     ensureMessagePartsLenColumn(db)
     ensureMessageMetaColumns(db)
     ensureCheckpointFilesTable(db)
+    ensureReplyVariantUsageColumns(db)
+    ensureSharedBoardColumns(db)
+    db.exec(
+      'drop index if exists messages_by_session; drop index if exists shared_board_by_session',
+    )
     seedDefaultContainer(db)
     db.exec(`pragma user_version = ${CURRENT_SCHEMA_VERSION}`)
   }

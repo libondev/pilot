@@ -468,9 +468,9 @@ export type ChatPart =
       [key: string]: unknown
     }
 
-export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
+type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
-export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
+type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
 export type ChatSessionRefPart = Extract<ChatPart, { type: 'session-ref' }>
 export type ChatAgentRefPart = Extract<ChatPart, { type: 'agent-ref' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
@@ -607,7 +607,7 @@ export type ChatHistoryEntry = Pick<
 }
 
 /** What the TOC needs from a question without loading its message. */
-export type ChatHistoryPrompt = {
+type ChatHistoryPrompt = {
   /** One line of prompt text, cut to a fixed length. */
   text: string
   images: number
@@ -630,7 +630,7 @@ export const chatHistoryPageChars = 50_000
 export const chatHistoryPageRawChars = 2_000_000
 
 /** Below both floors a short trailing prompt still pulls the message above it onto the same page. */
-export const chatHistoryPageMinChars = 4_000
+const chatHistoryPageMinChars = 4_000
 const chatHistoryPageMinRawChars = 64_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
@@ -738,7 +738,7 @@ export const pageOfMessages = (
 const outlinePromptChars = 120
 
 /** What the metadata columns store per row so list/view reads never parse `parts` blobs. */
-export type ChatMessageMeta = {
+type ChatMessageMeta = {
   shownLen: number
   tocPreview: string | null
   imageCount: number
@@ -1093,6 +1093,12 @@ export type SharedNote = {
 const sharedBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
 export type SharedBoardKind = (typeof sharedBoardKinds)[number]
 
+export const sharedBoardOutcomes = ['completed', 'error', 'aborted'] as const
+export type SharedBoardOutcome = (typeof sharedBoardOutcomes)[number]
+
+export const isSharedBoardOutcome = (value: unknown): value is SharedBoardOutcome =>
+  typeof value === 'string' && (sharedBoardOutcomes as readonly string[]).includes(value)
+
 export type SharedBoardEntry = {
   id: string
   sessionId: string
@@ -1109,6 +1115,10 @@ export type SharedBoardEntry = {
   targetAgentId?: string
   /** seq of the entry this one answers, e.g. a result or error pointing at its dispatch. */
   replyToSeq?: number
+  /** Files the member reported changing when it settled. */
+  files?: string[]
+  /** Terminal outcome a settled subagent reported. */
+  outcome?: SharedBoardOutcome
   createdAt: string
 }
 
@@ -1207,7 +1217,7 @@ export type ChatDraft = {
   updatedAt: string
 }
 
-export type ChatLimitReason = 'rounds' | 'calls'
+type ChatLimitReason = 'rounds' | 'calls'
 
 /** `unlimited` carries on and turns the budget off in settings, so no later reply pauses either. */
 export type ChatLimitDecision = 'continue' | 'stop' | 'unlimited'
@@ -1256,9 +1266,9 @@ export const chatQueueDrainModes = ['one', 'all'] as const
 export type ChatQueueDrainMode = (typeof chatQueueDrainModes)[number]
 
 export const chatAfterFailedRunPolicies = ['keep', 'continue', 'withdraw'] as const
-export type ChatAfterFailedRunPolicy = (typeof chatAfterFailedRunPolicies)[number]
+type ChatAfterFailedRunPolicy = (typeof chatAfterFailedRunPolicies)[number]
 
-export type ChatQueuePolicy = {
+type ChatQueuePolicy = {
   afterFailedRun: ChatAfterFailedRunPolicy
   steeringMode: ChatQueueDrainMode
   followUpMode: ChatQueueDrainMode
@@ -1377,11 +1387,13 @@ export type ChatPromptInfo = {
   skills: ChatPromptSkill[]
   /** The system message appended while the prompt inputs differ from what was frozen; null when they match. */
   updates: string | null
+  /** The last message seq the conversation held when that update was rendered; null with it. */
+  updateSeq: number | null
 }
 
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
 
-export type ChatRollbackFile = {
+type ChatRollbackFile = {
   path: string
   action: 'restore' | 'delete'
   /** The file changed after the turn that snapshotted it, so restoring drops that work too. */
@@ -1499,7 +1511,7 @@ export type ChatEvent =
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
   | { type: 'shared-notes'; sessionId: string; notes: SharedNote[] }
-  | { type: 'shared-board'; sessionId: string; entries: SharedBoardEntry[] }
+  | { type: 'shared-board'; sessionId: string }
   | { type: 'containers'; containers: ChatContainer[] }
 
 const isOptionalNumber = (value: unknown) => value === undefined || typeof value === 'number'

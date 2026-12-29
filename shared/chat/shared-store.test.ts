@@ -119,6 +119,61 @@ describe('shared-store', () => {
     expect(listSharedBoard(sessionId)[0]?.mentions).toEqual(['worker', 'leader'])
   })
 
+  it('persists files and outcome on board entries and reads them back', () => {
+    const sessionId = createSession()
+
+    const entry = postSharedBoard(sessionId, {
+      authorName: 'Explore',
+      kind: 'result',
+      body: 'done',
+      files: ['src/a.ts', 'src/b.ts'],
+      outcome: 'completed',
+    })
+
+    expect(entry.files).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(entry.outcome).toBe('completed')
+    expect(listSharedBoard(sessionId)[0]).toMatchObject({
+      files: ['src/a.ts', 'src/b.ts'],
+      outcome: 'completed',
+    })
+    expect(listLatestSharedBoard(sessionId)[0]).toMatchObject({
+      files: ['src/a.ts', 'src/b.ts'],
+      outcome: 'completed',
+    })
+  })
+
+  it('normalizes files and ignores an unknown outcome', () => {
+    const sessionId = createSession()
+
+    const entry = postSharedBoard(sessionId, {
+      kind: 'result',
+      body: 'done',
+      files: ['  src/a.ts  ', '', 'src/a.ts', '   ', 'src/b.ts'],
+      outcome: 'bogus' as never,
+    })
+
+    expect(entry.files).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(entry.outcome).toBeUndefined()
+    expect(listSharedBoard(sessionId)[0]?.files).toEqual(['src/a.ts', 'src/b.ts'])
+    expect(listSharedBoard(sessionId)[0]?.outcome).toBeUndefined()
+  })
+
+  it('stores no files when the normalized list is empty and keeps old entries fieldless', () => {
+    const sessionId = createSession()
+
+    const empty = postSharedBoard(sessionId, {
+      kind: 'result',
+      body: 'done',
+      files: ['   ', ''],
+    })
+    const plain = postSharedBoard(sessionId, { kind: 'note', body: 'hello' })
+
+    expect(empty.files).toBeUndefined()
+    expect(plain.files).toBeUndefined()
+    expect(plain.outcome).toBeUndefined()
+    expect(listSharedBoard(sessionId).every((entry) => entry.files === undefined)).toBe(true)
+  })
+
   it('cascades note and board deletion when parent session is deleted', () => {
     const sessionId = createSession()
 

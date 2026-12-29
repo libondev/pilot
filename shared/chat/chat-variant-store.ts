@@ -104,12 +104,17 @@ export const archiveReply = (
 
   db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      on conflict (session_id, prompt_id, variant_index) do update set
        variant_count = excluded.variant_count,
        archived_at = excluded.archived_at,
-       snapshot = excluded.snapshot`,
+       snapshot = excluded.snapshot,
+       provider_id = excluded.provider_id,
+       model_id = excluded.model_id,
+       used_at = excluded.used_at,
+       usage_totals = excluded.usage_totals`,
   ).run(
     sessionId,
     promptId,
@@ -117,6 +122,10 @@ export const archiveReply = (
     row.variant_count,
     new Date().toISOString(),
     JSON.stringify(snapshotOf(row)),
+    row.provider_id,
+    row.model_id,
+    row.created_at,
+    row.usage_totals,
   )
 }
 
@@ -205,8 +214,9 @@ export const insertArchivedVariant = (
 ) => {
   db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)`,
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.sessionId,
     input.promptId,
@@ -214,6 +224,10 @@ export const insertArchivedVariant = (
     Math.max(1, input.variantCount),
     input.archivedAt,
     JSON.stringify(input.snapshot),
+    input.snapshot.providerId ?? null,
+    input.snapshot.modelId ?? null,
+    input.snapshot.createdAt ?? null,
+    input.snapshot.usage?.totals ? JSON.stringify(input.snapshot.usage.totals) : null,
   )
 }
 
@@ -262,18 +276,27 @@ export const copyPromptVariants = (
   promptIds: ReadonlyMap<string, string>,
 ) => {
   const variants = db
-    .prepare('select * from reply_variants where session_id = ?')
+    .prepare(
+      `select prompt_id, variant_index, variant_count, archived_at, snapshot,
+              provider_id, model_id, used_at, usage_totals
+         from reply_variants where session_id = ?`,
+    )
     .all(sourceId) as {
     prompt_id: string
     variant_index: number
     variant_count: number
     archived_at: string
     snapshot: string
+    provider_id: string | null
+    model_id: string | null
+    used_at: string | null
+    usage_totals: string | null
   }[]
   const insert = db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)`,
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
 
   for (const variant of variants) {
@@ -287,6 +310,10 @@ export const copyPromptVariants = (
         variant.variant_count,
         variant.archived_at,
         variant.snapshot,
+        variant.provider_id,
+        variant.model_id,
+        variant.used_at,
+        variant.usage_totals,
       )
     }
   }

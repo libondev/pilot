@@ -1289,6 +1289,19 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
     targetAgentId: 'worker',
     mentions: ['worker'],
   })
+  postSharedBoard(parentId, {
+    authorName: 'Worker',
+    kind: 'result',
+    body: 'step 1 done',
+    files: ['src/a.ts'],
+    outcome: 'completed',
+  })
+  postSharedBoard(parentId, {
+    authorName: 'Worker',
+    kind: 'update',
+    body: 'stopped early',
+    outcome: 'aborted',
+  })
   startSession({
     id: childId,
     containerId: defaultChatContainerId,
@@ -1320,14 +1333,29 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
   const archive = exportChatSession(parentId)
   expect(archive.session.squadId).toBe('dev-team')
   expect(archive.sharedNotes).toHaveLength(1)
-  expect(archive.sharedBoard).toHaveLength(1)
+  expect(archive.sharedBoard).toHaveLength(3)
+  expect(archive.sharedBoard?.[1]).toMatchObject({ files: ['src/a.ts'], outcome: 'completed' })
+  expect(archive.sharedBoard?.[2]).toMatchObject({
+    kind: 'update',
+    outcome: 'aborted',
+  })
+  expect(archive.sharedBoard?.[2]?.files).toBeUndefined()
 
   const importedId = importChatSession(archive, 'imported')
   expect(readChatSession(importedId)?.squadId).toBe('dev-team')
   expect(listSharedNotes(importedId).map((note) => [note.name, note.content])).toEqual([
     ['plan.md', 'Step 1'],
   ])
-  expect(listSharedBoard(importedId).map((entry) => entry.body)).toEqual(['Implement step 1'])
+  expect(listSharedBoard(importedId).map((entry) => entry.body)).toEqual([
+    'Implement step 1',
+    'step 1 done',
+    'stopped early',
+  ])
+  expect(listSharedBoard(importedId).map((entry) => [entry.files, entry.outcome])).toEqual([
+    [undefined, undefined],
+    [['src/a.ts'], 'completed'],
+    [undefined, 'aborted'],
+  ])
 
   // Duplicate copies shared notes and board entries
   const forkId = randomUUID()
@@ -1335,7 +1363,11 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
   expect(listSharedNotes(forkId).map((note) => [note.name, note.content])).toEqual([
     ['plan.md', 'Step 1'],
   ])
-  expect(listSharedBoard(forkId).map((entry) => entry.body)).toEqual(['Implement step 1'])
+  expect(listSharedBoard(forkId).map((entry) => [entry.files, entry.outcome])).toEqual([
+    [undefined, undefined],
+    [['src/a.ts'], 'completed'],
+    [undefined, 'aborted'],
+  ])
 
   // Rollback removes child sessions and board entries created at/after the prompt
   const promptId = readChatSession(parentId)!.messages[0]!.id
@@ -1346,4 +1378,47 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
   deleteChatSession(parentId, owner)
   deleteChatSession(importedId, owner)
   deleteChatSession(forkId, owner)
+})
+
+it('keeps the prompt update position in a fork and drops it with the turn a cut removed', async () => {
+  const { savePromptState, readPromptUpdate } = await import('./prompt-updates.js')
+  const { rollbackToPrompt } = await import('./chat-store.js')
+  const { id } = usageSession({
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+  })
+  const messages = readChatSession(id)!.messages
+  const seq = Math.max(...messages.map((message) => message.seq))
+  const inputs = {
+    custom: 'c1',
+    agent: 'a1',
+    instructions: 'i1',
+    skills: 's1',
+    toolGuidelines: 't1',
+    deferredTools: 'd1',
+    unavailableTools: 'u1',
+    delegation: 'del1',
+    subagentContext: 'sub1',
+  }
+
+  savePromptState(id, inputs, '<context-update>changed</context-update>', seq)
+
+  const copy = randomUUID()
+
+  duplicateSession({ sourceId: id, newId: copy })
+
+  expect(readPromptUpdate(copy)).toEqual({ text: '<context-update>changed</context-update>', seq })
+
+  const cut = randomUUID()
+
+  duplicateSession({ sourceId: id, newId: cut, untilSeq: seq - 1 })
+
+  expect(readPromptUpdate(cut)).toBeNull()
+
+  rollbackToPrompt({ sessionId: id, messageId: messages[0]!.id })
+
+  expect(readPromptUpdate(id)).toBeNull()
 })

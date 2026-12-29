@@ -1,7 +1,13 @@
-import type { SharedBoardEntry, SharedBoardKind, SharedNote } from './chat.js'
 import { randomUUID } from 'node:crypto'
 import { chatDatabase, transaction } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
+import {
+  isSharedBoardOutcome,
+  type SharedBoardEntry,
+  type SharedBoardKind,
+  type SharedBoardOutcome,
+  type SharedNote,
+} from './chat.js'
 
 const maxNoteNameLength = 120
 const maxNoteContentLength = 200_000
@@ -41,10 +47,12 @@ type SharedBoardRow = {
   thread_id: string | null
   target_agent_id: string | null
   reply_to_seq: number | null
+  files: string | null
+  outcome: string | null
   created_at: string
 }
 
-const parseMentions = (raw: string | null): string[] | undefined => {
+const parseStringList = (raw: string | null): string[] | undefined => {
   if (!raw) {
     return undefined
   }
@@ -66,6 +74,14 @@ const parseMentions = (raw: string | null): string[] | undefined => {
   }
 }
 
+const normalizeFiles = (files: readonly string[] | undefined): string[] | undefined => {
+  const list = (files ?? [])
+    .map((file) => file.trim())
+    .filter((file, index, all) => Boolean(file) && all.indexOf(file) === index)
+
+  return list.length ? list : undefined
+}
+
 const noteOf = (row: SharedNoteRow): SharedNote => ({
   sessionId: row.session_id,
   name: row.name,
@@ -76,7 +92,9 @@ const noteOf = (row: SharedNoteRow): SharedNote => ({
 })
 
 const boardOf = (row: SharedBoardRow): SharedBoardEntry => {
-  const mentions = parseMentions(row.mentions)
+  const mentions = parseStringList(row.mentions)
+  const files = parseStringList(row.files)
+  const outcome = isSharedBoardOutcome(row.outcome) ? row.outcome : undefined
 
   return {
     id: row.id,
@@ -91,6 +109,8 @@ const boardOf = (row: SharedBoardRow): SharedBoardEntry => {
     ...(row.thread_id ? { threadId: row.thread_id } : {}),
     ...(row.target_agent_id ? { targetAgentId: row.target_agent_id } : {}),
     ...(row.reply_to_seq === null ? {} : { replyToSeq: Number(row.reply_to_seq) }),
+    ...(files ? { files } : {}),
+    ...(outcome ? { outcome } : {}),
     createdAt: row.created_at,
   }
 }
@@ -271,7 +291,7 @@ export const listSharedBoard = (
   return (
     chatDatabase()
       .prepare(
-        `select id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, created_at
+        `select id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, files, outcome, created_at
            from shared_board
           where session_id = ? and seq >= ?
           order by seq asc
@@ -293,7 +313,7 @@ export const listLatestSharedBoard = (
   return (
     chatDatabase()
       .prepare(
-        `select id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, created_at
+        `select id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, files, outcome, created_at
            from shared_board
           where session_id = ?
           order by seq desc
@@ -317,6 +337,8 @@ export const postSharedBoard = (
     threadId?: string | null
     targetAgentId?: string | null
     replyToSeq?: number | null
+    files?: readonly string[]
+    outcome?: SharedBoardOutcome
   },
 ): SharedBoardEntry =>
   transaction(() => {
@@ -345,11 +367,13 @@ export const postSharedBoard = (
     const replyRaw = input.replyToSeq
     const replyToSeq =
       typeof replyRaw === 'number' && Number.isInteger(replyRaw) && replyRaw > 0 ? replyRaw : null
+    const files = normalizeFiles(input.files)
+    const outcome = isSharedBoardOutcome(input.outcome) ? input.outcome : undefined
 
     db.prepare(
       `insert into shared_board
-         (id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, created_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, session_id, seq, author_session_id, author_agent_id, author_name, kind, body, mentions, thread_id, target_agent_id, reply_to_seq, files, outcome, created_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       rootId,
@@ -363,6 +387,8 @@ export const postSharedBoard = (
       threadId,
       targetAgentId,
       replyToSeq,
+      files ? JSON.stringify(files) : null,
+      outcome ?? null,
       now,
     )
 
@@ -379,6 +405,8 @@ export const postSharedBoard = (
       ...(threadId ? { threadId } : {}),
       ...(targetAgentId ? { targetAgentId } : {}),
       ...(replyToSeq === null ? {} : { replyToSeq }),
+      ...(files ? { files } : {}),
+      ...(outcome ? { outcome } : {}),
       createdAt: now,
     }
   })
