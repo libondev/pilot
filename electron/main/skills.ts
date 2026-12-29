@@ -101,12 +101,12 @@ export type SkillsSnapshot = { text: string; version: string }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
+// A chosen set is the user's pick for an isolated agent: it overrides `disable-model-invocation`.
 const skillListOf = (rows: readonly ResolvedSkill[], chosen: ReadonlySet<string> | null) =>
   rows.filter(
     (skill) =>
       skill.shadowedBy === undefined &&
-      !skill.disableModelInvocation &&
-      (!chosen || chosen.has(skill.name)),
+      (chosen ? chosen.has(skill.name) : !skill.disableModelInvocation),
   )
 
 const skillVersionOf = (list: readonly { name: string; description: string; path: string }[]) =>
@@ -117,7 +117,8 @@ const skillVersionOf = (list: readonly { name: string; description: string; path
 /**
  * The skills block and a version of the list it renders. Scoped on purpose: that workspace's own
  * `.agents/skills` plus the ones every workspace reads, never another workspace's. Manual-only
- * skills stay out: `/name` calls one directly, without the model choosing it.
+ * skills stay out of the inherited catalog: `/name` calls one directly, and an isolated agent that
+ * names it gets it.
  */
 export const skillsSnapshot = async (
   roots: readonly NamedRoot[],

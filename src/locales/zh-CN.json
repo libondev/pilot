@@ -1199,7 +1199,7 @@
       "deleteConfirm": "移到回收站",
       "deleteDescription": "“{name}”会被移到系统回收站",
       "deleteTitle": "移到回收站？",
-      "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
+      "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用，或被显式选中它的智能体加载",
       "download": {
         "action": "下载技能",
         "title": "下载技能",
@@ -1408,7 +1408,7 @@
         "title": "命令"
       },
       "skills": {
-        "hint": "关掉技能只是不再放进提示词，仍可用 /name 调用；工作区自己的技能只在该工作区提供",
+        "hint": "关掉技能只是不再放进提示词，仍可用 /name 调用，或被显式选中它的智能体加载；工作区自己的技能只在该工作区提供",
         "title": "技能"
       },
       "tools": {

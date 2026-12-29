@@ -40,7 +40,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 - Workspace `<root>/.agents/skills/<name>/SKILL.md`; user `~/.agents/skills/<name>/SKILL.md`; built-ins `resources/builtin/skills/`.
 - `description` is required. `name` defaults to the folder: lowercase a-z, 0-9 and hyphens, at most 64 characters, no leading, trailing or double hyphens, matching the folder.
 - The description is the trigger and the only text in the prompt, truncated to 160 characters. Say when to use the skill, not what it contains.
-- `disable-model-invocation: true` keeps it out of the catalog; `/name` still runs it.
+- `disable-model-invocation: true` keeps it out of the catalog; `/name` still runs it, and an agent whose `skills` names it adds it to its own catalog.
 - The body is read on demand. Keep it focused and move bulk into `references/`, `scripts/` or `examples/` beside it.
 - A skill is also its `/name` command. A skill written now is invocable as `/name` after the next conversation or workspace switch; the model's catalog is part of the prompt, so the current conversation discovers the skill on its next turn.
 

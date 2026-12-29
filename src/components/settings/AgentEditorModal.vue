@@ -937,17 +937,12 @@ const setInstructionScope = (value: unknown) => {
       >
         {{ t('settings.agents.remove') }}
       </PButton>
-      
+
       <PButton class="me-auto" :disabled="saving" @click="open = false">
         {{ editable ? t('settings.agents.cancel') : t('settings.agents.close') }}
       </PButton>
-      
-      <PButton
-        v-if="canResetOverride"
-        variant="ghost"
-        :disabled="saving"
-        @click="resetOverride"
-      >
+
+      <PButton v-if="canResetOverride" variant="ghost" :disabled="saving" @click="resetOverride">
         {{ t('settings.agents.resetOverride') }}
       </PButton>
 

@@ -1199,7 +1199,7 @@
       "deleteConfirm": "Move to trash",
       "deleteDescription": "“{name}” moves to the system trash.",
       "deleteTitle": "Move to trash?",
-      "discoverable": "The model can load it on its own — off leaves it to /name",
+      "discoverable": "The model can load it on its own — off leaves it to /name, or to an agent that picks it",
       "download": {
         "action": "Download skills",
         "title": "Download skills",
@@ -1408,7 +1408,7 @@
         "title": "Commands"
       },
       "skills": {
-        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name. A workspace's own skills are offered only there.",
+        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name, and an isolated agent that picks it still gets it. A workspace's own skills are offered only there.",
         "title": "Skills"
       },
       "tools": {
