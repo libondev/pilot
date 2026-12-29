@@ -1,6 +1,9 @@
 allowBuilds:
   electron-winstaller: false
 
+electronBuilderBinariesMirror: https://npmmirror.com/mirrors/electron-builder-binaries/
+electronMirror: https://npmmirror.com/mirrors/electron/
+
 catalog:
   '@codemirror/autocomplete': ^6.20.4
   '@codemirror/commands': ^6.11.2
