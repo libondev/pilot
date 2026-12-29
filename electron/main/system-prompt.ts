@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 20
+const systemPromptVersion = 21
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -151,7 +151,7 @@ const priorityHint = () =>
     'instruction-priority',
     [
       'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win;',
-      "then the user's message, workspace files, <agent-instructions>, <squad-instructions>, global preferences and <behaviour>, in that order.",
+      "then the user's message, workspace instruction files (<instructions-block>), <agent-instructions>, <squad-instructions>, user instructions (<user-instructions> and user-scope files in <instructions-block>) and <behaviour>, in that order.",
       'Later files in a block win, and a skill file ranks with its task.',
     ].join(' '),
   )
@@ -192,7 +192,7 @@ const fileLinkHint = () =>
   tag(
     'file-links',
     [
-      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [use-mention.ts](src/composables/_internal/use-mention.ts:436).',
+      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [app.ts](src/app.ts:42).',
       'Use the full path from a workspace folder, or an absolute path with forward slashes; in a multi-folder workspace start with the folder label when it is not the primary folder.',
       'Use the path exactly as your tools report it — never shorten it to a package-relative or bare filename.',
       'Add :line or :line:column to open at a location, and wrap the path in <...> when it contains spaces.',

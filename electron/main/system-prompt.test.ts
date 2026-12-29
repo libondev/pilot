@@ -46,7 +46,7 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('BEHAVIOUR RULE')
     expect(text).toContain('GLOBAL RULE')
     expect(text).toContain(
-      "product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win; then the user's message, workspace files, <agent-instructions>, <squad-instructions>, global preferences and <behaviour>, in that order.",
+      "product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win; then the user's message, workspace instruction files (<instructions-block>), <agent-instructions>, <squad-instructions>, user instructions (<user-instructions> and user-scope files in <instructions-block>) and <behaviour>, in that order.",
     )
   })
 
@@ -77,9 +77,7 @@ describe('buildSystemPrompt', () => {
 
   it('asks for explicit Markdown file links in both prompt kinds', () => {
     expect(prompt('inherit')).toContain('<file-links>')
-    expect(prompt('inherit')).toContain(
-      '[use-mention.ts](src/composables/_internal/use-mention.ts:436)',
-    )
+    expect(prompt('inherit')).toContain('[app.ts](src/app.ts:42)')
     expect(prompt('isolated')).toContain('<file-links>')
   })
 
