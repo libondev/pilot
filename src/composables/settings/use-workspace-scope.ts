@@ -69,18 +69,22 @@ export const groupByResourceScope = <T extends ScopedRow>(
     .map((group) => ({ ...group, title: headingOf(group.title, group.rows.length) }))
 }
 
-/** Shared target-workspace scope state for Agent and Squad editor modals. */
+/** Shared target-workspace scope state for Agent, Squad, and Skill modals. */
 export const useTargetWorkspaceScope = (
   workspaces: () => readonly SettingsWorkspace[],
   isNew: ComputedRef<boolean> | Ref<boolean>,
+  options?: { scopeLabels?: { global: string; workspace: string } },
 ) => {
   const { t } = useI18n()
   const scope = shallowRef<'global' | 'workspace'>('global')
   const workspaceId = shallowRef('')
 
   const scopeOptions = computed(() => [
-    { value: 'global', label: t('settings.agents.target.global') },
-    { value: 'workspace', label: t('settings.agents.target.workspace') },
+    { value: 'global', label: t(options?.scopeLabels?.global ?? 'settings.agents.target.global') },
+    {
+      value: 'workspace',
+      label: t(options?.scopeLabels?.workspace ?? 'settings.agents.target.workspace'),
+    },
   ])
 
   const workspaceOptions = computed(() =>
@@ -91,12 +95,12 @@ export const useTargetWorkspaceScope = (
     () => workspaces().find((entry) => entry.id === workspaceId.value) ?? null,
   )
 
-  const workspaceMissing = computed(
-    () =>
-      isNew.value &&
-      scope.value === 'workspace' &&
-      (targetWorkspace.value?.roots.length ?? 0) === 0,
-  )
+  const workspaceMissing = computed(() => {
+    const target = targetWorkspace.value
+    const count = target?.locations?.length ?? target?.roots.length ?? 0
+
+    return isNew.value && scope.value === 'workspace' && count === 0
+  })
 
   const initScope = (hasExisting: boolean, presetWorkspaceId?: string | null) => {
     const list = workspaces()

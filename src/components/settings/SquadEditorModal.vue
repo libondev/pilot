@@ -330,11 +330,11 @@ const commit = async () => {
   saving.value = true
 
   try {
-    const squad = plain({
+    const squad = {
       ...current,
       name: current.name.trim() || t('settings.squads.defaultName'),
-    })
-    const target = scope.value === 'workspace' ? plain(targetWorkspace.value) : null
+    }
+    const target = scope.value === 'workspace' ? targetWorkspace.value : null
     const row = props.squad
       ? await api.squads.save(props.squad.path, squad)
       : await api.squads.create(squad, target)

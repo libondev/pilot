@@ -6,12 +6,12 @@ import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { appActions } from '../../actions/index.js'
 import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
+import { setBuiltinResourceEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
-import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
@@ -151,23 +151,6 @@ const { error: loadError, refresh } = useSectionRefresh(
   },
 )
 
-/** Only switched-off items are written, so one added later is available by default. */
-const toggleFlag = (setting: 'commandToggles' | 'actionToggles', name: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  const next = { ...appSettings.value[setting] }
-
-  if (value) {
-    delete next[name]
-  } else {
-    next[name] = false
-  }
-
-  void setSetting(setting, next)
-}
-
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 
@@ -227,7 +210,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isActionEnabled(action.name)"
-              @change="toggleFlag('actionToggles', action.name, $event)"
+              @change="setBuiltinResourceEnabled('actionToggles', action.name, $event)"
             />
           </template>
         </SettingRow>
@@ -250,7 +233,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isBuiltinEnabled(command.name)"
-              @change="toggleFlag('commandToggles', command.name, $event)"
+              @change="setBuiltinResourceEnabled('commandToggles', command.name, $event)"
             />
           </template>
         </SettingRow>

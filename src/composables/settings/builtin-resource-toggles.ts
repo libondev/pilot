@@ -13,7 +13,7 @@ export const isBuiltinSquadEnabled = (row: BuiltinResource) =>
 
 /** Built-in entries are switched off by id; only the disabled entries are stored. */
 export const setBuiltinResourceEnabled = (
-  setting: 'agentToggles' | 'squadToggles',
+  setting: 'agentToggles' | 'squadToggles' | 'commandToggles' | 'actionToggles',
   id: string,
   value: unknown,
 ) => {
