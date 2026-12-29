@@ -61,7 +61,7 @@ type ToolDefinition<TSchema extends z.ZodType> = {
   description: string
   group: ToolGroup
   schema: TSchema
-  guideline?: string
+  guideline?: ToolModule['guideline']
   /** Absent keeps the on-demand default; see `ToolModule.defaultMode`. */
   defaultMode?: ToolMode
   locked?: boolean

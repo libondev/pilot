@@ -397,6 +397,8 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     name === toolSearchName ? !searchNeeded : !activeNames.has(name),
   )
 
+  const reachableNames = new Set(reachable.map((module) => module.name))
+
   return {
     tools,
     additions,
@@ -405,7 +407,16 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     unavailable,
     // Every enabled tool the model can reach contributes its guideline, or a deferred tool's would
     // never appear.
-    guidelines: reachable.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    guidelines: reachable.flatMap((module) => {
+      if (!module.guideline) {
+        return []
+      }
+
+      const text =
+        typeof module.guideline === 'function' ? module.guideline(reachableNames) : module.guideline
+
+      return text ? [text] : []
+    }),
     names: tools.map((tool) => tool.name),
     available,
     disabled: new Set(

@@ -42,7 +42,10 @@ describe('concurrency safety', () => {
 
 describe('workspace tool guidance', () => {
   it('steers bash only to tools that are declared up front', () => {
-    const guideline = moduleOf('bash')?.guideline ?? ''
+    const allNames = new Set([...modules.map((module) => module.name), 'background'])
+    const rawGuideline = moduleOf('bash')?.guideline
+    const guideline =
+      typeof rawGuideline === 'function' ? rawGuideline(allNames) : (rawGuideline ?? '')
     const steered = modules.filter(
       (module) => module.name !== 'bash' && guideline.includes(`\`${module.name}\``),
     )
@@ -54,6 +57,21 @@ describe('workspace tool guidance', () => {
     for (const module of steered) {
       expect(module.locked === true || module.defaultMode === 'always', module.name).toBe(true)
     }
+  })
+
+  it('omits edit, write, and background from bash guidance when those tools are unreachable', () => {
+    const rawGuideline = moduleOf('bash')?.guideline
+    const readOnly =
+      typeof rawGuideline === 'function'
+        ? rawGuideline(new Set(['bash', 'read', 'grep', 'find', 'ls']))
+        : ''
+
+    expect(readOnly).toContain('`grep`')
+    expect(readOnly).toContain('`read`')
+    expect(readOnly).not.toContain('`edit`')
+    expect(readOnly).not.toContain('`write`')
+    expect(readOnly).not.toContain('`background`')
+    expect(readOnly).not.toContain('roll-backable')
   })
 
   it('keeps background unlocked, defaults it on, and loads it with bash', () => {

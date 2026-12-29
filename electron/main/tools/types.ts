@@ -220,7 +220,7 @@ export type ToolModule = {
   /** Absent means `lazy`. */
   defaultMode?: ToolMode
   locked?: boolean
-  guideline?: string
+  guideline?: string | ((reachable: ReadonlySet<string>) => string)
   /** One-directional companions loaded automatically alongside this tool. */
   loadsWith?: readonly string[]
   /**
