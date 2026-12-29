@@ -31,6 +31,7 @@ export const setSessionHooks = (sessionId: string, entries: readonly Entry[]) =>
 export const clearSessionHooks = (sessionId: string) => {
   sessions.delete(sessionId)
   consumed.delete(sessionId)
+  started.delete(sessionId)
 }
 
 export const clearAllSessionHooks = () => {

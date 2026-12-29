@@ -37,6 +37,7 @@ import { windowsShellConfig } from '../tools/bash-windows.js'
 import { toolLimits } from '../tools/index.js'
 import { killProcessTree } from '../workspace/process-tree.js'
 import { workspaceBackend } from '../workspace/registry.js'
+import { shellQuote } from '../workspace/transports/helper-install.js'
 import { hookModel, hookPromptTarget } from './model.js'
 
 type RunContext = {
@@ -310,8 +311,6 @@ const finishCommand = (params: {
   })
 }
 
-const remoteQuoted = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
-
 const runRemoteCommand = async (
   input: HookInput,
   handler: Extract<HookResult['handler'], { type: 'command' }>,
@@ -337,7 +336,7 @@ const runRemoteCommand = async (
   const { vars, expandedCommand, expandedArgs } = expandCommand(input, handler, ctx)
   const command =
     handler.args !== undefined
-      ? [expandedCommand, ...expandedArgs].map(remoteQuoted).join(' ')
+      ? [expandedCommand, ...expandedArgs].map(shellQuote).join(' ')
       : expandedCommand
   const env: Record<string, string> = { ...ctx.env, ...vars }
   let handle: ProcessHandle
