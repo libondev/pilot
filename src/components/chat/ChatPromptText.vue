@@ -70,7 +70,7 @@ onMounted(() => scheduleMeasure(measure))
 <template>
   <div
     v-if="text"
-    class="chat-prompt-text flex bg-inherit min-w-0 flex-col"
+    class="chat-prompt-text flex bg-inherit min-w-0 flex-col overflow-clip"
     @chat-find-reveal="expand"
   >
     <div
@@ -81,7 +81,7 @@ onMounted(() => scheduleMeasure(measure))
         'chat-prompt-text--faded': !expanded && overflowing,
       }"
     >
-      <ChatMarkdown :value="text" searchable />
+      <ChatMarkdown :value="text" searchable compact />
     </div>
 
     <button

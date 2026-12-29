@@ -1,3 +1,4 @@
+import type { ChatMessage } from '../../../../shared/chat/chat.js'
 import {
   autoCloseMarkdown,
   createMarkdownParser,
@@ -113,6 +114,59 @@ export const createStreamingMarkdownParser = (): ComarkParseFn =>
     ...markdownParserOptions,
     autoClose: streamingAutoClose,
   })
+
+export const primeStaticMarkdownCache = (source: string, doc: MarkdownDocument): void => {
+  const key = source.trim()
+
+  if (!key || staticCache.has(key)) {
+    return
+  }
+
+  remember(key, doc)
+}
+
+export const warmSessionMarkdown = (messages: readonly ChatMessage[], tailCount = 4): void => {
+  const maxTexts = 6
+  let warmed = 0
+  const start = Math.max(0, messages.length - tailCount)
+
+  for (let i = messages.length - 1; i >= start && warmed < maxTexts; i--) {
+    const message = messages[i]!
+
+    if (message.role !== 'assistant') {
+      continue
+    }
+
+    if (message.parts?.length) {
+      for (let j = message.parts.length - 1; j >= 0 && warmed < maxTexts; j--) {
+        const part = message.parts[j]!
+
+        if (part.type !== 'text') {
+          continue
+        }
+
+        const text = (part.displayText ?? part.text).trim()
+
+        if (!text || staticCache.has(text)) {
+          continue
+        }
+
+        void parseStaticMarkdown(text)
+        warmed += 1
+      }
+      continue
+    }
+
+    const text = message.content.trim()
+
+    if (!text || staticCache.has(text)) {
+      continue
+    }
+
+    void parseStaticMarkdown(text)
+    warmed += 1
+  }
+}
 
 export const clearStaticMarkdownCache = (): void => {
   staticCache.clear()

@@ -36,33 +36,113 @@ const approvalOf = computed(() => {
 })
 
 // What the reply is made of and how it is grouped are rules of their own, in part-rules.ts; each
-// block also carries its pictures, drawn beside it rather than inside the fold.
-const blocks = computed(() =>
-  groupParts(shown.value, {
+// block also carries its pictures, drawn beside it rather than inside the fold. Completed blocks
+// keep their object and array references across streaming deltas so earlier steps do not re-render.
+const sameEntries = (a: readonly PartEntry[], b: readonly PartEntry[]) =>
+  a.length === b.length &&
+  a.every((entry, index) => entry.part === b[index]!.part && entry.ordinal === b[index]!.ordinal)
+
+type ResolvedBlock =
+  | {
+      kind: 'gallery'
+      key: string
+      entries: PartEntry[]
+      media: never[]
+      gallery: ReturnType<typeof galleryProps>
+    }
+  | {
+      kind: 'steps'
+      key: string
+      entries: PartEntry[]
+      live: boolean
+      parts: ChatPart[]
+      media: ReturnType<typeof mediaOf>
+    }
+  | {
+      kind: 'part'
+      key: string
+      entry: PartEntry
+      parts: ChatPart[]
+      media: ReturnType<typeof mediaOf>
+    }
+
+let previousBlocks = new Map<string, ResolvedBlock>()
+
+const blocks = computed<ResolvedBlock[]>(() => {
+  const raw = groupParts(shown.value, {
     liveId: liveId.value,
     approval: approvalOf.value,
     streaming: props.streaming,
-  }).map((block) => {
+  })
+  const nextCache = new Map<string, ResolvedBlock>()
+  const resolved = raw.map((block): ResolvedBlock => {
+    const prev = previousBlocks.get(block.key)
+
     if (block.kind === 'gallery') {
-      return { ...block, media: [] }
+      if (prev?.kind === 'gallery' && sameEntries(prev.entries, block.entries)) {
+        nextCache.set(block.key, prev)
+        return prev
+      }
+
+      const next: ResolvedBlock = { ...block, media: [], gallery: galleryProps(block.entries) }
+      nextCache.set(block.key, next)
+      return next
     }
 
-    return {
-      ...block,
-      media: mediaOf(block.kind === 'steps' ? partsOf(block.entries) : [block.entry.part]),
+    if (block.kind === 'steps') {
+      if (
+        prev?.kind === 'steps' &&
+        prev.live === block.live &&
+        sameEntries(prev.entries, block.entries)
+      ) {
+        nextCache.set(block.key, prev)
+        return prev
+      }
+
+      const parts = partsOf(block.entries)
+      const next: ResolvedBlock = { ...block, parts, media: mediaOf(parts) }
+      nextCache.set(block.key, next)
+      return next
     }
-  }),
-)
+
+    if (
+      prev?.kind === 'part' &&
+      prev.entry.part === block.entry.part &&
+      prev.entry.ordinal === block.entry.ordinal
+    ) {
+      nextCache.set(block.key, prev)
+      return prev
+    }
+
+    const parts = [block.entry.part]
+    const next: ResolvedBlock = { ...block, parts, media: mediaOf(parts) }
+    nextCache.set(block.key, next)
+    return next
+  })
+
+  previousBlocks = nextCache
+
+  return resolved
+})
 
 // Sources belong to the answer, not the call that found them: one list closes the reply.
-const sources = computed(() => sourcesOfParts(shown.value))
+let lastSourceTools: readonly ChatPart[] = []
+let lastSources: ReturnType<typeof sourcesOfParts> = []
 
-// Everything a row needs, so the two branches below cannot drift apart
-const rowProps = (entry: PartEntry) => ({
-  part: entry.part,
-  messageId: props.messageId,
-  streaming: props.streaming,
-  live: entry.part.id === liveId.value,
+const sources = computed(() => {
+  const tools = shown.value.filter((part) => part.type === 'tool')
+
+  if (
+    tools.length === lastSourceTools.length &&
+    tools.every((part, index) => part === lastSourceTools[index])
+  ) {
+    return lastSources
+  }
+
+  lastSourceTools = tools
+  lastSources = sourcesOfParts(shown.value)
+
+  return lastSources
 })
 
 // The reply's pictures keep the numbering the whole message gave them, not their place in this set
@@ -88,20 +168,32 @@ const galleryProps = (entries: readonly PartEntry[]) => {
     <template v-for="block in blocks" :key="block.key">
       <ChatStepBatch
         v-if="block.kind === 'steps'"
-        :parts="partsOf(block.entries)"
+        :parts="block.parts"
         :streaming="streaming"
         :live="block.live"
         :media="block.media"
         :message-id="messageId"
       >
-        <ChatPartRow v-for="entry in block.entries" :key="entry.part.id" v-bind="rowProps(entry)" />
+        <ChatPartRow
+          v-for="entry in block.entries"
+          :key="entry.part.id"
+          :part="entry.part"
+          :message-id="messageId"
+          :streaming="streaming"
+          :live="entry.part.id === liveId"
+        />
       </ChatStepBatch>
 
       <template v-else>
-        <ChatImageGallery v-if="block.kind === 'gallery'" v-bind="galleryProps(block.entries)" />
+        <ChatImageGallery v-if="block.kind === 'gallery'" v-bind="block.gallery" />
 
         <template v-else>
-          <ChatPartRow v-bind="rowProps(block.entry)" />
+          <ChatPartRow
+            :part="block.entry.part"
+            :message-id="messageId"
+            :streaming="streaming"
+            :live="block.entry.part.id === liveId"
+          />
 
           <ChatToolMedia v-if="block.media.length" :message-id="messageId" :media="block.media" />
         </template>

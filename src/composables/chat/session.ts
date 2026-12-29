@@ -23,7 +23,7 @@ import type { ConnectionId } from '../../../shared/workspace/connections.js'
 import type { ChatSessionEvent } from './chat-reduce.js'
 import { isNil } from 'pxd/utils/is'
 import { escapePlainTextAsHtml, mentionHtmlToText } from 'pxd/utils/mention-html'
-import { computed, readonly, shallowRef, watch } from 'vue'
+import { computed, readonly, shallowReadonly, shallowRef, watch } from 'vue'
 import {
   agentRefsOf,
   clampEffortLevel,
@@ -37,6 +37,7 @@ import {
   sessionRefsOf,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
+import { warmSessionMarkdown } from '../../components/chat/markdown/parser.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
@@ -63,26 +64,57 @@ const instances = new Set<ReturnType<typeof createChatSession>>()
  */
 const current = shallowRef<ReturnType<typeof createChatSession> | null>(null)
 
-// Started from the startup route so the read overlaps the page chunk and the app's other reads.
-const prefetched = new Map<string, Promise<ChatSessionState | null>>()
+const prefetchTtlMs = 15_000
+const prefetchCap = 8
+type PrefetchedSession = { promise: Promise<ChatSessionState | null>; expiresAt: number }
+const prefetched = new Map<string, PrefetchedSession>()
 
 export const prefetchChatSession = (id: string) => {
-  if (!api || prefetched.has(id)) {
+  if (!api || draftContainerOf(id) || current.value?.chat.value?.session.id === id) {
     return
   }
 
-  const request = api.chat.get(id)
+  const now = Date.now()
+  const existing = prefetched.get(id)
 
-  prefetched.set(id, request)
-  request.catch(() => prefetched.delete(id))
+  if (existing && existing.expiresAt > now) {
+    return
+  }
+
+  if (existing) {
+    prefetched.delete(id)
+  }
+
+  if (prefetched.size >= prefetchCap) {
+    const oldest = prefetched.keys().next().value
+
+    if (oldest !== undefined) {
+      prefetched.delete(oldest)
+    }
+  }
+
+  const promise = api.chat.get(id).then((snapshot) => {
+    if (snapshot) {
+      warmSessionMarkdown(snapshot.session.messages)
+    }
+
+    return snapshot
+  })
+
+  prefetched.set(id, { promise, expiresAt: now + prefetchTtlMs })
+  promise.catch(() => {
+    if (prefetched.get(id)?.promise === promise) {
+      prefetched.delete(id)
+    }
+  })
 }
 
-const takePrefetched = (id: string) => {
-  const request = prefetched.get(id)
+const takePrefetched = (id: string): Promise<ChatSessionState | null> | undefined => {
+  const entry = prefetched.get(id)
 
   prefetched.delete(id)
 
-  return request
+  return entry && entry.expiresAt > Date.now() ? entry.promise : undefined
 }
 
 export const useCurrentChatSession = () => current
@@ -702,12 +734,20 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     if (event.type === 'run') {
       state.value = keepPauses(current, next)
 
-      // The only report that cannot be stale, so it clears a mark the main process may have missed
-      if (current.streaming && !event.run.streaming && focusedId.value === current.session.id) {
-        void api?.chat.markRead(current.session.id).catch(() => undefined)
+      if (current.streaming && !event.run.streaming) {
+        warmSessionMarkdown(next.session.messages, 2)
+
+        // The only report that cannot be stale, so it clears a mark the main process may have missed
+        if (focusedId.value === current.session.id) {
+          void api?.chat.markRead(current.session.id).catch(() => undefined)
+        }
       }
 
       return
+    }
+
+    if (event.type === 'messages' && current.streaming) {
+      warmSessionMarkdown(next.session.messages, 2)
     }
 
     state.value = next
@@ -765,7 +805,6 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     // Whatever is in the box belongs to the conversation being left
     flushComposerSave()
     dropEdit()
-    clearAttachments()
 
     const generation = openEpoch.next()
     earlierEpoch.next()
@@ -778,6 +817,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       draft.value = true
       composerText.value = ''
       composerHtml.value = ''
+      composerImages.value = []
     } else {
       loading.value = true
     }
@@ -831,6 +871,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
       composerHtml.value = stored?.html ?? ''
       composerText.value = mentionHtmlToText(composerHtml.value)
+      composerImages.value = []
 
       // Whatever the user attached in the meantime wins over the stored draft
       void images.then((value) => {
@@ -851,6 +892,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
         draft.value = false
         composerText.value = ''
         composerHtml.value = ''
+        composerImages.value = []
         fail(cause)
       }
     } finally {
@@ -1901,7 +1943,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     composerFocus: readonly(composerFocus),
     addMentions,
     replyId,
-    attachments: readonly(composerImages),
+    attachments: shallowReadonly(composerImages),
     addAttachments,
     removeAttachment,
     clearAttachments,

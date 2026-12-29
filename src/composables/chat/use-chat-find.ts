@@ -51,7 +51,7 @@ export const useChatFind = (options: UseChatFindOptions) => {
   let ranges: Range[] = []
   let epoch = 0
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
-  let mutationFrame = 0
+  let mutationTimer: ReturnType<typeof setTimeout> | undefined
   const observedContainer = shallowRef<HTMLElement>()
 
   const cancelTimers = () => {
@@ -60,9 +60,9 @@ export const useChatFind = (options: UseChatFindOptions) => {
       debounceTimer = undefined
     }
 
-    if (mutationFrame) {
-      cancelAnimationFrame(mutationFrame)
-      mutationFrame = 0
+    if (mutationTimer !== undefined) {
+      clearTimeout(mutationTimer)
+      mutationTimer = undefined
     }
   }
 
@@ -277,12 +277,12 @@ export const useChatFind = (options: UseChatFindOptions) => {
   useMutationObserver(
     observedContainer,
     () => {
-      if (mutationFrame) {
+      if (mutationTimer !== undefined) {
         return
       }
 
-      mutationFrame = requestAnimationFrame(() => {
-        mutationFrame = 0
+      mutationTimer = setTimeout(() => {
+        mutationTimer = undefined
 
         if (!open.value || query.value.length === 0) {
           return
@@ -290,7 +290,7 @@ export const useChatFind = (options: UseChatFindOptions) => {
 
         refreshMatches('preserve')
         applyHighlights()
-      })
+      }, 150)
     },
     { childList: true, subtree: true, characterData: true },
   )
