@@ -1,24 +1,16 @@
 import type { AgentRow } from '../../shared/agents/profile.js'
 import type { ChatAgentRef, ChatSubagentSummary } from '../../shared/chat/chat.js'
 import { isValidAgentRef } from '../../shared/chat/chat.js'
+import { escapeXmlAttr, escapeXmlText } from '../../shared/core/xml.js'
 
 const maxListedSubagents = 3
-
-const escapeXmlAttr = (value: string): string =>
-  value
-    .replace(/[\r\n]+/g, ' ')
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-
-const escapeXmlText = (value: string): string =>
-  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 
 const formatAttrs = (attrs: readonly [string, string | undefined][]) =>
   attrs
     .flatMap(([key, value]) =>
-      value === undefined || value === '' ? [] : [`${key}="${escapeXmlAttr(value)}"`],
+      value === undefined || value === ''
+        ? []
+        : [`${key}="${escapeXmlAttr(value, { collapseNewlines: true })}"`],
     )
     .join(' ')
 
@@ -63,7 +55,7 @@ export const buildMentionedAgentsContext = (input: {
   const byId = new Map(input.availableAgents.map((agent) => [agent.id, agent]))
   const intro = input.delegateAllowed
     ? [
-        'The user explicitly mentioned the following agent(s) in this message. Delegate the requested work to them using `delegate` (or reuse an existing child session via `subagent` `follow_up`/`steer` when continuing related work), respecting any order or dependencies described by the user, and synthesize their results for the user.',
+        'The user explicitly mentioned the following agent(s) in this message. Delegate the requested work to them using `delegate` (or reuse an existing child session via `subagent` `follow_up`/`steer` when continuing related work), keeping the user’s language in the delegated prompt, respecting any order or dependencies described by the user, and synthesize their results for the user.',
         ...(input.shared
           ? [
               'Shared workspace tools are available in this conversation: use `shared_note` for structured documents (plans, constraints, findings) that every delegated agent reads, and `shared_board` for the team log. `delegate` posts a `dispatch` entry on `shared_board`; mention `@<agent-id>` on `shared_board` to wake a teammate, and teammates can `@leader` to wake this conversation. Reference note names when delegating instead of repeating long context.',

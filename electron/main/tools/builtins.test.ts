@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
+import { backgroundModule } from './background.js'
 import { builtinModules, withResolvedPath } from './builtins.js'
 import { createPilotEditTool, createPilotReadTool, createPilotWriteTool } from './file-tools.js'
 import { findModule } from './find.js'
@@ -53,6 +54,13 @@ describe('workspace tool guidance', () => {
     for (const module of steered) {
       expect(module.locked === true || module.defaultMode === 'always', module.name).toBe(true)
     }
+  })
+
+  it('keeps background unlocked, defaults it on, and loads it with bash', () => {
+    expect(backgroundModule.locked).toBeFalsy()
+    expect(backgroundModule.defaultMode).toBe('always')
+    expect(backgroundModule.guideline).toBeUndefined()
+    expect(moduleOf('bash')?.loadsWith).toEqual(['background'])
   })
 })
 

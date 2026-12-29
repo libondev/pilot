@@ -46,7 +46,7 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('BEHAVIOUR RULE')
     expect(text).toContain('GLOBAL RULE')
     expect(text).toContain(
-      "product rules (<identity>, <data-boundary>, <tool-guidelines>) win; then the user's message, workspace files, global preferences and <behaviour>, in that order.",
+      "product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win; then the user's message, workspace files, <agent-instructions>, <squad-instructions>, global preferences and <behaviour>, in that order.",
     )
   })
 

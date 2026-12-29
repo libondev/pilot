@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 19
+const systemPromptVersion = 20
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -150,8 +150,8 @@ const priorityHint = () =>
   tag(
     'instruction-priority',
     [
-      'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>) win;',
-      "then the user's message, workspace files, global preferences and <behaviour>, in that order.",
+      'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win;',
+      "then the user's message, workspace files, <agent-instructions>, <squad-instructions>, global preferences and <behaviour>, in that order.",
       'Later files in a block win, and a skill file ranks with its task.',
     ].join(' '),
   )
@@ -383,7 +383,7 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
 
   if (delegation.roster.length) {
     lines.push(
-      'You can delegate self-contained tasks to these agents using the `delegate` tool (and monitor, steer, wait on, or stop them with `subagent`):',
+      'You can delegate self-contained tasks to these agents using the `delegate` tool (and monitor, steer, wait on, or stop them with `subagent`). Write delegated task prompts in the user’s language (or state the expected reply language explicitly):',
       ...delegation.roster.map((member) =>
         member.role
           ? `- \`${member.id}\` (${member.name}): ${member.role}`
@@ -416,7 +416,7 @@ const subagentContextHint = (context: PromptSubagentContext | null | undefined) 
 
   const lines = [
     `You are running as a delegated "${context.agentName}" subagent${context.role ? ` (role: ${context.role})` : ''}.`,
-    'You run in an isolated child session and cannot ask the user questions or spawn further subagents.',
+    'You run in an isolated child session (sharing the workspace files) and cannot ask the user questions or spawn further subagents; do not announce plans before acting, and when blocked report the concrete blocker and stop.',
     'Lead with key findings or what changed, keep exact file paths and line numbers, and omit search noise.',
   ]
 

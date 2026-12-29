@@ -246,15 +246,15 @@
     "builtinAgents": {
       "explore": {
         "name": "Explore",
-        "description": "Fast read-only codebase search and discovery in an isolated context."
+        "description": "Fast read-only codebase search, call-path tracing, and fact discovery."
       },
       "worker": {
         "name": "Worker",
-        "description": "Focused code implementation, verification, and file editing in an isolated context."
+        "description": "Scoped code implementation, file editing, and targeted verification in the workspace."
       },
       "reviewer": {
         "name": "Reviewer",
-        "description": "Reviews current changes with evidence and reports findings by severity without editing files."
+        "description": "Evidence-backed read-only code review across changes or commits, reporting high-confidence findings by severity."
       }
     },
     "builtinSquads": {
@@ -880,6 +880,10 @@
     "timeline": {
       "broadcast": "Team",
       "close": "Close",
+      "resultCompleted": "Completed",
+      "resultFiles": "Files changed",
+      "resultNoFiles": "No files changed",
+      "viewTaskReply": "View task reply",
       "kind": {
         "turn": "Turn",
         "task": "Task",
@@ -887,6 +891,7 @@
         "update": "Update",
         "result": "Result",
         "error": "Error",
+        "aborted": "Aborted",
         "note": "Note"
       }
     },

@@ -246,15 +246,15 @@
     "builtinAgents": {
       "explore": {
         "name": "探索助手",
-        "description": "在独立上下文中快速只读检索与梳理代码"
+        "description": "快速只读检索代码、追踪调用路径与梳理事实"
       },
       "worker": {
         "name": "执行助手",
-        "description": "在独立上下文中完成代码实现、验证与文件编辑"
+        "description": "在当前工作区按范围完成代码实现、文件编辑与定向验证"
       },
       "reviewer": {
         "name": "审查助手",
-        "description": "在独立上下文中基于证据审查当前改动，按严重度输出问题，不修改文件"
+        "description": "基于证据只读审查代码改动或提交，按严重度输出高置信度问题"
       }
     },
     "builtinSquads": {
@@ -880,6 +880,10 @@
     "timeline": {
       "broadcast": "团队",
       "close": "关闭",
+      "resultCompleted": "已完成",
+      "resultFiles": "变更文件",
+      "resultNoFiles": "无文件变更",
+      "viewTaskReply": "查看任务回复",
       "kind": {
         "turn": "轮次",
         "task": "任务",
@@ -887,6 +891,7 @@
         "update": "进展",
         "result": "交卷",
         "error": "异常",
+        "aborted": "中止",
         "note": "备注"
       }
     },

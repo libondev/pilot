@@ -37,6 +37,8 @@ type BuiltinDefinition = {
   create: (cwd: string) => AgentTool<any>
   locked?: boolean
   defaultMode?: ToolMode
+  /** Loaded alongside this tool; see `ToolModule`. */
+  loadsWith?: readonly string[]
   /** One sentence for the system prompt while the tool is enabled, as any other module has. */
   guideline?: string
   /** See `ToolModule.replay`. */
@@ -76,6 +78,7 @@ const definitions: BuiltinDefinition[] = [
   {
     name: 'bash',
     create: createBashTool,
+    loadsWith: ['background'],
     subject: commandSubject,
     guideline:
       'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A long-lived command such as a dev server runs with `background: true`, never with a trailing `&`: reuse its URL and stop it through the `background` tool when no longer needed. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
@@ -258,6 +261,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   group: 'workspace',
   locked: definition.locked === true,
   defaultMode: definition.defaultMode ?? 'always',
+  ...(definition.loadsWith ? { loadsWith: definition.loadsWith } : {}),
   ...(definition.guideline ? { guideline: definition.guideline } : {}),
   ...(definition.replay ? { replay: definition.replay } : {}),
   ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),

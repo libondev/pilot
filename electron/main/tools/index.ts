@@ -305,13 +305,18 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   const hasMcpPattern =
     options.allow?.some((name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off') ??
     false
-  // A fresh top-level conversation always keeps `tool_search`, so tools registered or enabled later
-  // are discoverable without changing the frozen top-level list. An older frozen list decides.
-  const topLevelToolSearch = frozen
-    ? frozen.includes(toolSearchName)
-    : options.only === undefined
-      ? true
-      : pending.size > 0 || hasMcpPattern
+  const hasOpenCatalog = options.allow == null
+  // Open-catalog conversations keep `tool_search` up front for tools registered or enabled later;
+  // an explicit allowlist without lazy tools or MCP patterns omits it until an edit adds one.
+  let topLevelToolSearch: boolean
+
+  if (frozen) {
+    topLevelToolSearch = frozen.includes(toolSearchName)
+  } else if (options.only === undefined && hasOpenCatalog) {
+    topLevelToolSearch = true
+  } else {
+    topLevelToolSearch = pending.size > 0 || hasMcpPattern
+  }
   const searchNeeded =
     topLevelToolSearch || loadedNames.has(toolSearchName) || pending.size > 0 || hasMcpPattern
   const autoToolSearch =

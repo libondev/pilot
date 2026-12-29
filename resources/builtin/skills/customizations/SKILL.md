@@ -47,12 +47,12 @@ Use this reference before creating or repairing a customization. Copy a working 
 ## Agents
 
 - Workspace `<root>/.agents/agents/*.md`; user `~/.agents/agents/*.md`; built-ins `resources/builtin/agents/`.
-- Frontmatter: `id` (`[A-Za-z0-9_-]{1,64}`), `name`, `description` (at most 500 characters), optional `model` (`provider/model`), `tools`, `skills`, `instructions`.
+- Frontmatter: `id` (`[A-Za-z0-9_-]{1,64}`), `name`, `description` (at most 500 characters), optional `model` (`provider/model`), optional `effort` (`off|low|medium|high|xhigh|max|default`), `tools`, `skills`, `instructions`.
 - `tools`: a list, where every tool inherits the global mode, or a map of `tool: inherit|always|lazy|off`. A tool the agent does not name is off.
 - `skills`: `{ scope: inherit|isolated, names: [...] }`; `instructions: { scope: inherit|isolated }`. `isolated` makes this file the only source for that layer.
 - The body is the agent's prompt, at most 20,000 characters, and ranks with standing instructions.
-- The `id` survives a file rename; keep it stable so conversations keep pointing at the same agent.
-- Save or delete a global agent with `pilot_config` actions `agent.save` (`id`, `agent`) and `agent.delete` (`id`); `agent.list` lists global and built-in agents. There is no workspace action: write the file with the file tools.
+- The `id` survives a file rename; keep it stable so conversations keep pointing at the same agent. When copying an example or built-in file, choose a new `id` unless you intend to shadow the built-in agent with that `id`.
+- Save or delete a global agent with `pilot_config` actions `agent.save` (`id`, `agent`) and `agent.delete` (`id`) when `pilot_config` is enabled (never hand-edit app state files); `agent.list` lists global and built-in agents. There is no workspace action: write the file with the file tools.
 
 ## Squads
 
@@ -83,7 +83,7 @@ Use this reference before creating or repairing a customization. Copy a working 
 
 ## Tool names
 
-Read `electron/main/tools/registry.ts` for the live list. The stable built-ins are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `background`, `web_fetch`, `web_search`, `web_browser`, `ask_user`, `todo_list`, `pilot_config`, `pilot_ui`, `codemode`, `delegate`, `subagent`, `shared_note`, `shared_board`, `advisor`, `read_session`, `generate_image` and `decision`. `tool_search` exists when some tools are lazy. An MCP tool is `mcp__<server>__<tool>`.
+Read `electron/main/tools/registry.ts` for the live list. The stable built-ins are `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`, `background`, `web_fetch`, `web_search`, `web_browser`, `ask_user`, `todo_list`, `pilot_config`, `pilot_ui`, `codemode`, `delegate`, `subagent`, `shared_note`, `shared_board`, `advisor`, `read_session`, `generate_image` and `decision`. `tool_search` is added automatically for open tool catalogs or when an agent configures `lazy` tools or `mcp__*` patterns. An MCP tool is `mcp__<server>__<tool>`.
 
 ## Before finishing
 

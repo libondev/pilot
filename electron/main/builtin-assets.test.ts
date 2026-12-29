@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { parseAgentDocument } from './agents-file.js'
+import { parseSquadDocument } from './squads-file.js'
 
 const dir = join(process.cwd(), 'resources', 'builtin', 'agents')
 const agents: Agent[] = readdirSync(dir)
@@ -29,6 +30,7 @@ describe('builtin agents', () => {
     expect(Object.keys(explore.profile.tools).sort()).toEqual(['find', 'grep', 'ls', 'read'])
     expect(explore.profile.skillScope).toBe('isolated')
     expect(Object.keys(worker.profile.tools).sort()).toEqual([
+      'background',
       'bash',
       'edit',
       'find',
@@ -44,6 +46,19 @@ describe('builtin agents', () => {
       'ls',
       'read',
     ])
-    expect(reviewer.profile.skillScope).toBe('isolated')
+    expect(reviewer.profile.skillScope).toBe('inherit')
+  })
+
+  it('ships dev-team with members that resolve to builtin agents', () => {
+    const squadPath = join(process.cwd(), 'resources', 'builtin', 'squads', 'dev-team.md')
+    const { squad } = parseSquadDocument(readFileSync(squadPath, 'utf8'), 'dev-team.md')
+    const ids = new Set(agents.map((entry) => entry.id))
+
+    expect(squad.id).toBe('dev-team')
+    expect(squad.members.map((member) => member.agentId)).toEqual(['explore', 'worker', 'reviewer'])
+
+    for (const member of squad.members) {
+      expect(ids.has(member.agentId)).toBe(true)
+    }
   })
 })
