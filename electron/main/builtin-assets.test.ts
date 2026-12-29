@@ -21,13 +21,19 @@ const agentOf = (id: string): Agent => {
 }
 
 describe('builtin agents', () => {
-  it('ships explore as read-only with low effort, worker with bash edits, and reviewer read-only with bash', () => {
+  it('ships explore as read-only with low effort and bash, worker with bash edits, and reviewer read-only with bash', () => {
     const explore = agentOf('explore')
     const worker = agentOf('worker')
     const reviewer = agentOf('reviewer')
 
     expect(explore.effort).toBe('low')
-    expect(Object.keys(explore.profile.tools).sort()).toEqual(['find', 'grep', 'ls', 'read'])
+    expect(Object.keys(explore.profile.tools).sort()).toEqual([
+      'bash',
+      'find',
+      'grep',
+      'ls',
+      'read',
+    ])
     expect(explore.profile.skillScope).toBe('isolated')
     expect(Object.keys(worker.profile.tools).sort()).toEqual([
       'background',
