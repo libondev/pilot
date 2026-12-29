@@ -4,7 +4,6 @@ import type { ConnectionId, WorkspaceLocation } from '../../shared/workspace/con
 import { shell } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, posix, sep } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
@@ -16,17 +15,18 @@ import {
 } from '../../shared/settings/workspaces.js'
 import { writeTextAtomically } from '../../shared/storage/json-file.js'
 import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
-import { onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import { isInside } from './tools/paths.js'
 import {
+  addGatePath,
+  createGateCache,
   joinLocationPath,
   locationOfPathInContainers,
   normalizeConnectionPath,
   normalizeLocationPath,
-  probeGateSignature,
   readLocationText,
   statLocation,
+  type GatePaths,
 } from './workspace/locations.js'
 import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -74,30 +74,15 @@ export const createMarkdownCatalog = <T extends { id: string }>(
   const dirOf = (root: WorkspaceLocation) =>
     joinLocationPath(root.connectionId ?? localConnectionId, root.path, '.agents', subdir)
 
-  const cache = new Map<
-    string,
-    { gate: string; gatePaths: Map<ConnectionId, Set<string>>; rows: CatalogRow<T>[] }
-  >()
-  const cacheCap = 32
+  const cache = createGateCache<CatalogRow<T>[]>({ cap: 32 })
 
-  onPromptInputsInvalidated(() => cache.clear())
-
-  const textOf = async (connectionId: ConnectionId, path: string): Promise<string> => {
-    if (isLocalConnectionId(connectionId)) {
-      return readFile(path, 'utf8')
-    }
-
-    const content = await readLocationText(
-      { connectionId, path },
-      { maxBytes: maxCatalogFileBytes },
-    )
-
-    if (content === null) {
-      throw new Error(`${path} could not be read.`)
-    }
-
-    return content
-  }
+  const textOf = async (connectionId: ConnectionId, path: string): Promise<string> =>
+    (
+      await workspaceBackend(connectionId).fs.readFile(
+        { connectionId, path },
+        { maxBytes: maxCatalogFileBytes },
+      )
+    ).toString('utf8')
 
   const readRow = async (
     path: string,
@@ -119,24 +104,12 @@ export const createMarkdownCatalog = <T extends { id: string }>(
   }
 
   const markdownFilesAt = async (connectionId: ConnectionId, dir: string): Promise<string[]> => {
-    if (isLocalConnectionId(connectionId)) {
-      try {
-        const entries = await readdir(dir, { withFileTypes: true })
-
-        return entries
-          .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.md'))
-          .map((entry) => join(dir, entry.name))
-      } catch {
-        return []
-      }
-    }
-
     try {
       const entries = await workspaceBackend(connectionId).fs.list({ connectionId, path: dir })
 
       return entries
         .filter((entry) => entry.type === 'file' && entry.name.toLowerCase().endsWith('.md'))
-        .map((entry) => posix.join(dir, entry.name))
+        .map((entry) => joinLocationPath(connectionId, dir, entry.name))
     } catch {
       return []
     }
@@ -171,67 +144,46 @@ export const createMarkdownCatalog = <T extends { id: string }>(
         source.workspace?.id ?? '',
       ]),
     )
-    const cached = cache.get(key)
+    return cache.get(key, async () => {
+      const gatePaths: GatePaths = new Map()
+      const lists = await Promise.all(
+        sources.map(async (source) => {
+          if (source.layer === 'imported') {
+            return [] as CatalogRow<T>[]
+          }
 
-    if (cached && (await probeGateSignature(cached.gatePaths)) === cached.gate) {
-      return cached.rows
-    }
+          const connectionId = source.connectionId ?? localConnectionId
+          addGatePath(gatePaths, connectionId, source.path)
+          const found = await rowsIn(
+            source.path,
+            source.layer,
+            source.workspace ?? null,
+            source.layer !== 'builtin',
+            connectionId,
+          )
 
-    const gatePaths = new Map<ConnectionId, Set<string>>()
-    const addGate = (connectionId: ConnectionId, path: string) => {
-      let paths = gatePaths.get(connectionId)
+          for (const row of found) {
+            addGatePath(gatePaths, connectionId, row.path)
+          }
 
-      if (!paths) {
-        paths = new Set()
-        gatePaths.set(connectionId, paths)
-      }
+          return found
+        }),
+      )
+      const winners = new Map<string, string>()
+      const rows = lists.flat().map((row) => {
+        const winner = winners.get(row.id)
 
-      paths.add(normalizeConnectionPath(connectionId, path))
-    }
-
-    const lists = await Promise.all(
-      sources.map(async (source) => {
-        if (source.layer === 'imported') {
-          return [] as CatalogRow<T>[]
+        if (winner) {
+          return { ...row, shadowedBy: winner }
         }
 
-        const connectionId = source.connectionId ?? localConnectionId
-        addGate(connectionId, source.path)
-        const found = await rowsIn(
-          source.path,
-          source.layer,
-          source.workspace ?? null,
-          source.layer !== 'builtin',
-          connectionId,
-        )
+        winners.set(row.id, row.path)
 
-        for (const row of found) {
-          addGate(connectionId, row.path)
-        }
+        return row
+      })
 
-        return found
-      }),
-    )
-    const winners = new Map<string, string>()
-    const rows = lists.flat().map((row) => {
-      const winner = winners.get(row.id)
-
-      if (winner) {
-        return { ...row, shadowedBy: winner }
-      }
-
-      winners.set(row.id, row.path)
-
-      return row
+      return { value: rows, gatePaths }
     })
-
-    if (cache.size >= cacheCap) {
-      cache.clear()
-    }
-
-    cache.set(key, { gate: await probeGateSignature(gatePaths), gatePaths, rows })
-
-    return rows
   }
 
   const activeForRoots = async (roots: readonly NamedRoot[]): Promise<CatalogRow<T>[]> => {
@@ -316,21 +268,10 @@ export const createMarkdownCatalog = <T extends { id: string }>(
     }
 
     for (const root of settingsWorkspaceLocations(workspace)) {
-      if (isLocalConnectionId(root.connectionId)) {
-        const target = canonicalPath(root.path)
-
-        if (statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
-          return {
-            dir: dirOf({ connectionId: localConnectionId, path: target }),
-            connectionId: localConnectionId,
-            workspace: { id: workspace.id, name: workspace.name },
-          }
-        }
-
-        continue
+      const location = {
+        connectionId: root.connectionId,
+        path: normalizeConnectionPath(root.connectionId, root.path),
       }
-
-      const location = { connectionId: root.connectionId, path: posix.normalize(root.path) }
       const info = await statLocation(location)
 
       if (info?.type === 'dir') {
@@ -403,7 +344,10 @@ export const createMarkdownCatalog = <T extends { id: string }>(
       mkdirSync(dir, { recursive: true })
       writeTextAtomically(path, text)
     } else {
-      await workspaceBackend(connectionId).fs.mkdir(location, { recursive: true })
+      await workspaceBackend(connectionId).fs.mkdir(
+        { connectionId, path: dir },
+        { recursive: true },
+      )
       await workspaceBackend(connectionId).fs.writeFile(location, Buffer.from(text, 'utf8'), {
         createMode: 0o644,
         preserveMode: false,

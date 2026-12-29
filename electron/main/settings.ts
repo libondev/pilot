@@ -45,6 +45,13 @@ export const asSettingValue = (value: unknown, key: string): SettingsValue => {
   throw new Error(`A value for "${key}" cannot be stored in settings.json.`)
 }
 
+// The settings file is flat, so a key that appears or disappears is a change on its own.
+export const changedSettingKeys = (previous: Settings, next: Settings): string[] => {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
+
+  return [...keys].filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key]))
+}
+
 const parsePatch = (value: unknown): SettingsPatch => {
   if (!isRecord(value)) {
     throw new Error('settings:update expects an object of key/value pairs.')
@@ -80,13 +87,20 @@ export const registerSettings = () => {
 
   // A frozen prompt names the folder it was built for, so a different default folder makes every one
   // of them stale. The watcher reports a CLI or hand edit through this same callback.
-  let defaultDir = settings.get().value[settingsKeys.workspace.defaultDir]
-  let agentOverrides = JSON.stringify(settings.get().value[settingsKeys.agents.overrides] ?? null)
+  let previous = settings.get().value
+  let defaultDir = previous[settingsKeys.workspace.defaultDir]
+  let agentOverrides = JSON.stringify(previous[settingsKeys.agents.overrides] ?? null)
 
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
     emitConfigChange(settingsFile())
-    invalidatePromptInputs()
+
+    const changedKeys = changedSettingKeys(previous, state.value)
+
+    previous = state.value
+    if (changedKeys.length > 0) {
+      invalidatePromptInputs(changedKeys)
+    }
 
     const next = state.value[settingsKeys.workspace.defaultDir]
 

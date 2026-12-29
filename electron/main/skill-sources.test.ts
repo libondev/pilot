@@ -1,8 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
+import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { resolvedSkillsAsync, isSkillFolder, skillTrashTarget } from './skill-sources.js'
 
 const skillDoc = (description: string) =>
@@ -128,6 +129,103 @@ describe('resolvedSkillsAsync', async () => {
     expect(rows.map((row) => [row.name, row.added, row.root])).toEqual([
       ['pdf-tools', true, canonicalPath(one)],
       ['review', true, canonicalPath(two)],
+    ])
+  })
+})
+
+describe('catalog cache', async () => {
+  it('follows edits and added or removed skill folders', async () => {
+    const root = tempRoot()
+    const folder = skillDir(root, 'review', 'First.')
+    const first = await resolvedSkillsAsync([[{ path: root }]])
+
+    expect(first.map((row) => [row.name, row.description])).toEqual([['review', 'First.']])
+
+    writeFileSync(join(folder, 'SKILL.md'), skillDoc('Second description.'), 'utf8')
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([
+      { name: 'review', description: 'Second description.' },
+    ])
+
+    skillDir(root, 'later-skill', 'Added later.')
+
+    expect((await resolvedSkillsAsync([[{ path: root }]])).map((row) => row.name).sort()).toEqual([
+      'later-skill',
+      'review',
+    ])
+
+    rmSync(join(root, 'later-skill'), { recursive: true, force: true })
+
+    expect((await resolvedSkillsAsync([[{ path: root }]])).map((row) => row.name)).toEqual([
+      'review',
+    ])
+  })
+
+  it('clears catalogs on full invalidation and keeps working after a scoped one', async () => {
+    const root = tempRoot()
+    const folder = skillDir(root, 'review', 'Before.')
+
+    await resolvedSkillsAsync([[{ path: root }]])
+    invalidatePromptInputs()
+    writeFileSync(join(folder, 'SKILL.md'), skillDoc('After clearing.'), 'utf8')
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([
+      { name: 'review', description: 'After clearing.' },
+    ])
+
+    invalidatePromptInputs(['settings.section'])
+    writeFileSync(join(folder, 'SKILL.md'), skillDoc('After scoped invalidation.'), 'utf8')
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([
+      { name: 'review', description: 'After scoped invalidation.' },
+    ])
+  })
+
+  it('sees a skill added inside a nested group directory', async () => {
+    const root = tempRoot()
+
+    skillDir(root, join('group', 'a'), 'First.')
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([{ name: 'a' }])
+
+    skillDir(root, join('group', 'b'), 'Added to the group.')
+
+    expect((await resolvedSkillsAsync([[{ path: root }]])).map((row) => row.name).sort()).toEqual([
+      'a',
+      'b',
+    ])
+  })
+
+  it('sees SKILL.md created inside a directory that was empty on first read', async () => {
+    const root = tempRoot()
+    const empty = join(root, 'empty')
+
+    mkdirSync(empty, { recursive: true })
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toEqual([])
+
+    writeFileSync(join(empty, 'SKILL.md'), skillDoc('Written into the empty folder.'), 'utf8')
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([
+      { name: 'empty', description: 'Written into the empty folder.' },
+    ])
+  })
+
+  it('sees a skipped SKILL.md once its frontmatter is fixed', async () => {
+    const root = tempRoot()
+    const folder = join(root, 'broken')
+
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'SKILL.md'), '---\nname: broken\n---\n# Body\n', 'utf8')
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toEqual([])
+
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      skillDoc('A description added after the first read.'),
+      'utf8',
+    )
+
+    expect(await resolvedSkillsAsync([[{ path: root }]])).toMatchObject([
+      { name: 'broken', description: 'A description added after the first read.' },
     ])
   })
 })
