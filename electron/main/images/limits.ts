@@ -39,7 +39,7 @@ export type ImageProcessor = {
   ): Promise<PreparedImage | undefined>
 }
 
-export type ModelImageResizeLike = {
+type ModelImageResizeLike = {
   readonly inputLimits?: {
     readonly images?: {
       readonly resize?: {

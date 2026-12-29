@@ -98,10 +98,10 @@ const storedMessageOf = (entry: TranscriptEntry): unknown => {
 export const encodeTranscript = (entries: readonly TranscriptEntry[]): string | null =>
   entries.length ? JSON.stringify(entries.map(storedMessageOf)) : null
 
-export const encodeTranscriptEntry = (entry: TranscriptEntry): string =>
+const encodeTranscriptEntry = (entry: TranscriptEntry): string =>
   JSON.stringify(storedMessageOf(entry))
 
-export type TranscriptWriter = {
+type TranscriptWriter = {
   /** The row's transcript for the entries sent so far, encoding only those new since the last call. */
   sent: (entries: readonly TranscriptEntry[]) => string | null
   /** The same with the in-flight answer appended as the last entry. */

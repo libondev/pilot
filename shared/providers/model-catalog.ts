@@ -43,7 +43,7 @@ export type ModelCatalogLookupRequest = {
 
 type CompactCost = readonly [number, number, number, number]
 /** `[name, context, output, cost, inputModRef, outputModRef, thinkingMask, type]`, trailing nulls trimmed. */
-export type CompactModelTuple = readonly [
+type CompactModelTuple = readonly [
   (string | null)?,
   (number | null)?,
   (number | null)?,

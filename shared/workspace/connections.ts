@@ -8,7 +8,7 @@ export const localConnectionId = 'local'
 
 export type ConnectionId = string
 
-export type LocalConnection = {
+type LocalConnection = {
   id: typeof localConnectionId
   kind: 'local'
   name: string
@@ -44,7 +44,7 @@ export type SshConnection = {
   proxyCommand?: string | null
 }
 
-export type SshAuthInput =
+type SshAuthInput =
   | { kind: 'agent' }
   | { kind: 'key'; keyPath: string; passphrase?: string }
   | { kind: 'password'; password?: string }

@@ -63,13 +63,7 @@ type SharedBoardRouterDeps = {
   emitBoard: (rootSessionId: string) => void
 }
 
-const escapeXmlAttr = (value: string): string =>
-  value
-    .replace(/[\r\n]+/g, ' ')
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
+import { escapeXmlAttr } from '../../shared/core/xml.js'
 
 // Escape closing delimiter tags so board text cannot break out of the wake wrapper.
 const escapeWakeBody = (value: string): string =>
@@ -83,7 +77,7 @@ const buildWakeDisplay = (entry: SharedBoardEntry): string => {
 }
 
 const buildWakePrompt = (entry: SharedBoardEntry, remaining: number): string => {
-  const author = escapeXmlAttr(entry.authorName || 'Teammate')
+  const author = escapeXmlAttr(entry.authorName || 'Teammate', { collapseNewlines: true })
   const rawBody =
     entry.body.length > maxWakeBodyLength
       ? `${entry.body.slice(0, maxWakeBodyLength)}\n... [truncated — read full #${entry.seq} with \`shared_board\` (action="read", from_seq=${entry.seq}, limit=1)]`

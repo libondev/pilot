@@ -20,7 +20,7 @@ import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { logInfo } from './log.js'
 
-export type CompactionRun =
+type CompactionRun =
   | { kind: 'blocked'; blocked: string; additionalContext: string[] }
   | { kind: 'done'; additionalContext: string[]; result: CompactionResult }
 
@@ -71,7 +71,7 @@ type PendingBackground = {
   additionalContext: string[]
 }
 
-export type ContextRoom = {
+type ContextRoom = {
   /** What the next request is estimated to carry. */
   estimate: () => number
   /** Re-measures what the run appended since the provider's last usage anchor. */

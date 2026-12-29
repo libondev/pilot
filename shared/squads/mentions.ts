@@ -3,7 +3,7 @@ export const leaderMentionTarget = 'leader'
 // Excludes email local-parts before `@` and npm-style `@scope/pkg` tokens after it.
 const mentionPattern = /(?<![A-Za-z0-9._%+-])@([A-Za-z0-9_-]+)(?![A-Za-z0-9_-]|\/[A-Za-z0-9._-])/g
 
-export type ParsedBoardMentions = {
+type ParsedBoardMentions = {
   valid: string[]
   ignored: string[]
 }

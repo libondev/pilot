@@ -177,7 +177,7 @@ export const declaredDefaultThinkingLevel = (model: Model<Api>) =>
 export const lowestThinkingLevel = (model: Model<Api>): ThinkingLevel | undefined =>
   modelThinkingMeta(model)?.levels.find((level) => level !== 'off')
 
-export type ThinkingRequest = { model: Model<Api>; reasoning?: ThinkingLevel }
+type ThinkingRequest = { model: Model<Api>; reasoning?: ThinkingLevel }
 
 /** Heavy/decision strategy: explicit effort -> model's declared default -> endpoint preset. */
 export const preferredThinkingRequest = (

@@ -15,7 +15,7 @@ export const clampSquadMaxWakeups = (value: unknown): number => {
   return Math.max(squadMaxWakeupsBounds.min, Math.min(squadMaxWakeupsBounds.max, Math.round(value)))
 }
 
-export type SquadMember = {
+type SquadMember = {
   agentId: string
   role: string
 }

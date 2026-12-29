@@ -108,7 +108,7 @@ export const buildImageUsage = (
   return usage
 }
 
-export type ImageRequestPayload = Record<string, unknown> | FormData
+type ImageRequestPayload = Record<string, unknown> | FormData
 
 export type ImageRequestPlan = {
   url: string
@@ -118,7 +118,7 @@ export type ImageRequestPlan = {
   hasFrame: boolean
 }
 
-export type ParsedImageResponse =
+type ParsedImageResponse =
   | { ok: true; output: ImagesOutputContent[]; usage?: Usage; responseId?: string }
   | { ok: false; errorMessage: string }
 

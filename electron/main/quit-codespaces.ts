@@ -6,7 +6,7 @@ import { portForwardConnectionIds } from './workspace/port-forward.js'
 import { runningCodespaceConnections } from './workspace/registry.js'
 
 /** Connections carrying a live run, a running background process, or an active port forward. */
-export const activeWorkspaceConnections = (): Set<ConnectionId> => {
+const activeWorkspaceConnections = (): Set<ConnectionId> => {
   const containers = new Map(listChatContainers().map((entry) => [entry.id, entry]))
   const active = new Set<ConnectionId>(runningBackgroundConnections())
 

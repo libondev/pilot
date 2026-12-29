@@ -148,7 +148,7 @@ export const maybeTitle = (
     })
 }
 
-export type FollowUpInput = {
+type FollowUpInput = {
   session: ChatSession
   runId: string
   run: ChatRun

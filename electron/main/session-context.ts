@@ -45,12 +45,7 @@ type RawMessageRow = {
 
 type ReadSessionMode = 'summary' | 'messages' | 'search'
 
-const escapeAttr = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
+import { escapeXmlAttr } from '../../shared/core/xml.js'
 
 const escapeLike = (value: string) =>
   value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')
@@ -193,7 +188,7 @@ const dedupeRefs = (
 const formatAttrs = (attrs: readonly [string, string | number | undefined][]) =>
   attrs
     .flatMap(([key, value]) =>
-      value === undefined || value === '' ? [] : [`${key}="${escapeAttr(String(value))}"`],
+      value === undefined || value === '' ? [] : [`${key}="${escapeXmlAttr(String(value))}"`],
     )
     .join(' ')
 

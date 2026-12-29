@@ -63,42 +63,6 @@ export const insertCheckpoint = (input: CheckpointInput) =>
     }
   })
 
-/**
- * Oldest first. A path touched by several turns appears once per turn, which lets the caller keep the
- * earliest `before`.
- */
-export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry[] => {
-  const rows = chatDatabase()
-    .prepare(
-      `select f.connection_id as connectionId, f.path, f.mode,
-              f.before_hash as beforeHash, f.after_hash as afterHash,
-              c.seq, c.created_at as createdAt
-         from checkpoints c
-         join checkpoint_files f on f.checkpoint_id = c.id
-        where c.session_id = ? and c.seq >= ?
-        order by c.seq asc, c.created_at asc`,
-    )
-    .all(sessionId, seq) as {
-    connectionId: ConnectionId
-    path: string
-    mode: number | null
-    beforeHash: string | null
-    afterHash: string | null
-    seq: number
-    createdAt: string
-  }[]
-
-  return rows.map((row) => ({
-    connectionId: row.connectionId,
-    path: row.path,
-    mode: row.mode,
-    beforeHash: row.beforeHash,
-    afterHash: row.afterHash,
-    seq: row.seq,
-    createdAt: row.createdAt,
-  }))
-}
-
 /** Parent checkpoints from `seq` plus any child subagent checkpoints created at/after `promptCreatedAt`. */
 export const checkpointsForRollback = (
   sessionId: string,

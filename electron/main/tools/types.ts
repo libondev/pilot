@@ -96,12 +96,12 @@ export type ToolSubjectFn = (
   outcome?: { structured?: unknown; output?: string },
 ) => Record<string, unknown> | undefined
 
-export type PendingMcpNamespace = {
+type PendingMcpNamespace = {
   serverId: string
   namespace: string
 }
 
-export type SubagentSpawnInput = {
+type SubagentSpawnInput = {
   agentId: string
   prompt: string
   title?: string
@@ -136,7 +136,7 @@ export type SharedBoardWakeFailure = {
   reason: string
 }
 
-export type SharedBoardPostResult = {
+type SharedBoardPostResult = {
   entry: SharedBoardEntry
   woken: string[]
   skippedBudget: string[]
@@ -177,7 +177,7 @@ export type SubagentHost = {
   stop: (childId: string) => boolean
 }
 
-export type CodemodeStoreHost = {
+type CodemodeStoreHost = {
   read: () => Record<string, unknown>
   apply: (writes: { set: Record<string, unknown>; delete: readonly string[] }) => void
 }

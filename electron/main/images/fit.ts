@@ -6,7 +6,7 @@ import { isBase64 } from '../../../shared/core/image-bytes.js'
 import { detectImageFormat } from './detect.js'
 import { preparedNotes } from './limits.js'
 
-export type FittedImage =
+type FittedImage =
   | {
       readonly kind: 'fitted'
       readonly image: { readonly type: 'image'; readonly data: string; readonly mimeType: string }

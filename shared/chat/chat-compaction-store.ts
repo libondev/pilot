@@ -4,7 +4,7 @@ import { chatDatabase } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
 import { parseCompactionSegments } from './chat.js'
 
-export type CompactionColumns = {
+type CompactionColumns = {
   context_summary: string | null
   context_compacted_seq: number | null
   context_compacted_at: string | null

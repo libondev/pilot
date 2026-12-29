@@ -81,24 +81,6 @@ const locationOf = (file: Pick<CheckpointFile, 'connectionId' | 'path'>): Worksp
   path: file.path,
 })
 
-const readIfFile = (path: string, maxBytes?: number): { existed: boolean; content?: Buffer } => {
-  try {
-    const info = statSync(path)
-
-    if (!info.isFile()) {
-      return { existed: false }
-    }
-
-    if (maxBytes !== undefined && info.size > maxBytes) {
-      return { existed: true }
-    }
-
-    return { existed: true, content: readFileSync(path) }
-  } catch {
-    return { existed: false }
-  }
-}
-
 type CapturedFile = {
   existed: boolean
   content?: Buffer
@@ -690,4 +672,12 @@ export const sweepSnapshots = () => {
   collectSnapshots()
 }
 
-const readBlob = (hash: string) => readIfFile(blobPath(hash)).content
+const readBlob = (hash: string): Buffer | undefined => {
+  try {
+    const file = blobPath(hash)
+
+    return statSync(file).isFile() ? readFileSync(file) : undefined
+  } catch {
+    return undefined
+  }
+}

@@ -54,7 +54,7 @@ const prepareWithJob = (
   )
 }
 
-export class PiImages implements ImageProcessor {
+class PiImages implements ImageProcessor {
   readonly #module: WebAssembly.Module | Promise<WebAssembly.Module>
   readonly #lifetime: InstanceLifetime
   #job: Promise<ImageJob> | undefined

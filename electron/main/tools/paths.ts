@@ -19,7 +19,7 @@ export type ResolvedPath = {
   note: string | null
 }
 
-export type ResolverOptions = {
+type ResolverOptions = {
   contextOf?: (connectionId: ConnectionId) => PathContext
   /** Host folders a remote workspace may read locally (registered skill folders). */
   hostRoots?: () => readonly string[]

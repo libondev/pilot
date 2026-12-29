@@ -7,7 +7,7 @@ import { messageMetaOf } from './chat.js'
 import { toolResultText } from './tool-result.js'
 
 /** The pauses the user can answer; a budget pause lives only as long as the run that hit its limit. */
-export type PausedKind = 'question' | 'approval'
+type PausedKind = 'question' | 'approval'
 
 export type StoredPause = {
   requestId: string

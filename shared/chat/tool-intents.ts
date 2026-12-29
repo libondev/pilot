@@ -7,9 +7,9 @@ import { messageMetaOf } from './chat.js'
 import { toolResultText } from './tool-result.js'
 
 /** Whether a crashed call may run again without changing anything: `safe` only reads. */
-export type ToolReplay = 'safe' | 'unsafe'
+type ToolReplay = 'safe' | 'unsafe'
 
-export type ToolIntentRecord = {
+type ToolIntentRecord = {
   runId: string
   messageId: string
   callId: string

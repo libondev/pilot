@@ -194,7 +194,7 @@ export const configuredModelOf = (input: {
   return input.models.getModel(provider.id, ref.modelId) ?? input.fallback
 }
 
-export type SubagentResult = {
+type SubagentResult = {
   /** The conclusion, capped: this is pasted into the parent's context, not filed away. */
   text: string
   steps: number

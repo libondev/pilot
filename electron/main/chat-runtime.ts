@@ -39,7 +39,7 @@ export type Claim =
   | { kind: 'run'; run: ChatRun }
   | { kind: 'compaction'; controller: AbortController }
 
-export type SessionRuntime = {
+type SessionRuntime = {
   claim?: Claim
   /** The last failure the user should see; the next turn clears it. */
   error?: string

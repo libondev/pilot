@@ -10,7 +10,7 @@ import type { UserMessage } from '@earendil-works/pi-ai'
 import { estimateMessageTokens } from '@earendil-works/pi-ai/utils/estimate'
 
 /** The advisor recognises it to keep the summary when it cuts to the newest turns. */
-export const compactionSummaryPrefix =
+const compactionSummaryPrefix =
   'The conversation history before this point was compacted into the following summary:'
 
 /**
