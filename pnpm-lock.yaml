@@ -159,9 +159,6 @@ catalogs:
     vite-plugin-electron:
       specifier: ^1.2.0
       version: 1.2.0
-    vite-plugin-electron-renderer:
-      specifier: ^1.0.0
-      version: 1.0.0
     vite-plus:
       specifier: 1.12.0
       version: 1.12.0
@@ -345,9 +342,6 @@ importers:
       vite-plugin-electron:
         specifier: 'catalog:'
         version: 1.2.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.5)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.5(typescript@6.0.3))(yaml@2.9.1))(vite-plugin-electron-renderer@1.0.0)
-      vite-plugin-electron-renderer:
-        specifier: 'catalog:'
-        version: 1.0.0
       vite-plus:
         specifier: 'catalog:'
         version: 1.12.0(@types/node@26.6.12)(@vitest/ui@5.1.2(vitest@5.1.2))(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.5)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.5(typescript@6.0.3))(yaml@2.9.1)
@@ -7072,7 +7066,8 @@ snapshots:
 
   verkit@0.5.0: {}
 
-  vite-plugin-electron-renderer@1.0.0: {}
+  vite-plugin-electron-renderer@1.0.0:
+    optional: true
 
   vite-plugin-electron@1.2.0(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.5)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.5(typescript@6.0.3))(yaml@2.9.1))(vite-plugin-electron-renderer@1.0.0):
     dependencies:
