@@ -1048,7 +1048,7 @@
         "label": "Skills",
         "pick": "Pick the skills this agent may read",
         "scope": {
-          "all": "All",
+          "all": "All skills the model can load on its own",
           "mine": "Only selected"
         }
       },
