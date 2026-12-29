@@ -406,7 +406,7 @@ export const registerModelProviders = () => {
   ipcMain.handle(ipcChannels.models.list, async (_event, value: unknown) => {
     const request = parseModelListRequest(value)
     const saved = request.providerId
-      ? readModelProviders().find((entry) => entry.id === request.providerId)
+      ? cachedModelProviders().find((entry) => entry.id === request.providerId)
       : undefined
     const account = savedAccount(saved?.credentialId)
     let key: string | undefined
@@ -443,7 +443,7 @@ export const registerModelProviders = () => {
       return []
     }
 
-    const provider = readModelProviders().find((entry) => entry.id === providerId)
+    const provider = cachedModelProviders().find((entry) => entry.id === providerId)
 
     if (!provider) {
       return []

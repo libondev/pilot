@@ -192,7 +192,7 @@ export const createCredentialStore = (deps: CredentialStoreDeps): CredentialStor
     assertAvailable(await deps.availability())
 
     const id = checkId(credentialId)
-    const entry = readSecrets(deps.file()).credentials[id]
+    const entry = readCachedSecrets(deps.file()).credentials[id]
 
     if (!entry) {
       throw new CredentialError('missing', `No credential named "${id}" is stored.`)
