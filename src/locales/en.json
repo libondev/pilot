@@ -883,7 +883,6 @@
       "resultCompleted": "Completed",
       "resultFiles": "Files changed",
       "resultNoFiles": "No files changed",
-      "viewTaskReply": "View task reply",
       "kind": {
         "turn": "Turn",
         "task": "Task",

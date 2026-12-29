@@ -227,20 +227,6 @@ const incrementalResult = computed(() => {
     : null
 })
 
-const hasSourceReply = computed(() => {
-  const from = selectedActivity.value?.from
-
-  return from !== undefined && timeline.value.activities.some((activity) => activity.id === from)
-})
-
-const selectSourceReply = () => {
-  const from = selectedActivity.value?.from
-
-  if (from !== undefined) {
-    selectedId.value = from
-  }
-}
-
 const badgeVariant = (activity: SubagentActivity): TagVariant =>
   activity.status === 'error' ? 'red-subtle' : kindStyle[activity.kind].badge
 </script>
@@ -302,14 +288,6 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
         <span v-else class="text-foreground-secondary">
           {{ t('rightPanel.timeline.resultNoFiles') }}
         </span>
-        <button
-          v-if="hasSourceReply"
-          type="button"
-          class="w-fit cursor-pointer rounded-sm text-start text-foreground-secondary underline decoration-dotted outline-none self-focus-ring hover:text-foreground"
-          @click="selectSourceReply"
-        >
-          {{ t('rightPanel.timeline.viewTaskReply') }}
-        </button>
       </div>
       <ChatMarkdown v-else :value="selectedActivity.text" compact />
     </div>

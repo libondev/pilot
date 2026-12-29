@@ -883,7 +883,6 @@
       "resultCompleted": "已完成",
       "resultFiles": "变更文件",
       "resultNoFiles": "无文件变更",
-      "viewTaskReply": "查看任务回复",
       "kind": {
         "turn": "轮次",
         "task": "任务",
