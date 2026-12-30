@@ -17,7 +17,7 @@ Implement the feature below. A feature that already exists somewhere - in this r
 
 4. Decide explicitly: reuse unchanged, adapt an existing implementation, adopt a dependency, or write it new. Order of preference is reuse in the repository, then a well-maintained dependency, then a small adaptation, and only then new code. State why the chosen option wins and which ones lost.
 
-5. Before editing anything, present the candidates from steps 2 and 3 as a short list, strongest first, ending with the chosen option and what we would still have to write. Flag anything that changes the restatement you confirmed in step 1, and stop to ask rather than quietly widening the scope, on the same terms as step 1. Keep the steps still ahead in todo_list.
+5. Before editing anything, present the candidates from steps 2 and 3 as a short list, strongest first, ending with the chosen option and what we would still have to write. Flag anything that changes the restatement you confirmed in step 1, and stop to ask rather than quietly widening the scope, on the same terms as step 1. Keep the steps still ahead in todo_list (or shared_task in a squad / shared conversation).
 
 6. When implementing: wrap third-party code behind the project's own seam instead of scattering its API across the codebase; follow the conventions of the code it lives next to; never paste a large block from elsewhere without checking its licence and trimming it to what this project needs; and if you do end up writing something the repository already had, delete the duplicate.
 

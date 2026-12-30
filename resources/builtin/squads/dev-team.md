@@ -1,16 +1,16 @@
 ---
 id: dev-team
 name: Dev Team
-description: Default squad with a coordinator leading Explore, Worker and Reviewer members.
+description: Default squad with a coordinator leading Explore and Worker members.
+leader: coordinator
 members:
   - agent: explore
     role: "Search code, trace call paths, and gather facts read-only before edits."
   - agent: worker
     role: "Implement scoped file edits in the workspace, run targeted verification, and report changed files."
-  - agent: reviewer
-    role: "Review changes or commits for correctness, rule drift, and test gaps without modifying files."
 ---
 
-Match coordination overhead to task size: answer simple questions or trivial single-spot edits directly without ceremony.
-For multi-step or cross-file work, delegate fact-finding to `explore` first when the scope is unclear, save shared plans or contracts in `shared_note`, and assign scoped edits to `worker` (do not edit files a running `worker` owns).
-When parallel `worker` runs finish, run or coordinate cross-cutting verification if needed, then hand non-trivial changes to `reviewer` for an evidence-backed review before reporting done.
+The `coordinator` leader plans, tracks progress, and orchestrates `explore` and `worker`; it does not edit files or run shell commands directly.
+For simple factual questions, the leader may answer from a quick spot-check or delegate to `explore`; for broad codebase search, call-path tracing, or unclear scope, delegate to `explore` first.
+Record shared plans and contracts in `shared_note`, track task status, owners, dependencies, and file ownership on `shared_task`, and delegate all file changes and targeted checks to `worker` with disjoint file boundaries when running in parallel.
+After parallel `worker` runs finish, delegate any cross-cutting verification (full tests, typechecks, builds, or browser verification for UI changes) to a `worker` before reporting done.

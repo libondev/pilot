@@ -21,37 +21,63 @@ const agentOf = (id: string): Agent => {
 }
 
 describe('builtin agents', () => {
-  it('ships explore as read-only with low effort and bash, worker with bash edits, and reviewer read-only with bash', () => {
+  it('ships coordinator as read-only planner/delegator, explore as read-only with low effort, bash, and lazy web tools, worker with bash edits, and reviewer read-only with bash', () => {
+    const coordinator = agentOf('coordinator')
     const explore = agentOf('explore')
     const worker = agentOf('worker')
     const reviewer = agentOf('reviewer')
 
+    expect(coordinator.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      ask_user: 'always',
+      web_browser: 'lazy',
+      read_session: 'lazy',
+      advisor: 'inherit',
+      delegate: 'always',
+      subagent: 'always',
+    })
+    expect(coordinator.profile.skillScope).toBe('inherit')
+    expect(coordinator.profile.instructionScope).toBe('inherit')
+
     expect(explore.effort).toBe('low')
-    expect(Object.keys(explore.profile.tools).sort()).toEqual([
-      'bash',
-      'find',
-      'grep',
-      'ls',
-      'read',
-    ])
+    expect(explore.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      bash: 'always',
+      web_search: 'lazy',
+      web_fetch: 'lazy',
+      read_session: 'lazy',
+    })
     expect(explore.profile.skillScope).toBe('isolated')
-    expect(Object.keys(worker.profile.tools).sort()).toEqual([
-      'background',
-      'bash',
-      'edit',
-      'find',
-      'grep',
-      'ls',
-      'read',
-      'write',
-    ])
-    expect(Object.keys(reviewer.profile.tools).sort()).toEqual([
-      'bash',
-      'find',
-      'grep',
-      'ls',
-      'read',
-    ])
+    expect(worker.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      edit: 'always',
+      write: 'always',
+      bash: 'always',
+      background: 'always',
+      web_fetch: 'lazy',
+      web_search: 'lazy',
+      web_browser: 'lazy',
+      generate_image: 'inherit',
+      'mcp__*': 'inherit',
+    })
+    expect(reviewer.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      bash: 'always',
+      read_session: 'lazy',
+      advisor: 'inherit',
+    })
     expect(reviewer.profile.skillScope).toBe('inherit')
   })
 
@@ -61,7 +87,9 @@ describe('builtin agents', () => {
     const ids = new Set(agents.map((entry) => entry.id))
 
     expect(squad.id).toBe('dev-team')
-    expect(squad.members.map((member) => member.agentId)).toEqual(['explore', 'worker', 'reviewer'])
+    expect(squad.leaderId).toBe('coordinator')
+    expect(ids.has(squad.leaderId!)).toBe(true)
+    expect(squad.members.map((member) => member.agentId)).toEqual(['explore', 'worker'])
 
     for (const member of squad.members) {
       expect(ids.has(member.agentId)).toBe(true)

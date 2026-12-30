@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 21
+const systemPromptVersion = 25
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -374,7 +374,9 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
   const lines: string[] = []
 
   if (delegation.shared && delegation.squadName) {
-    lines.push(`This conversation runs as the "${delegation.squadName}" squad.`)
+    lines.push(
+      `This conversation runs as the "${delegation.squadName}" squad. Act as the squad coordinator: plan the work, keep boundaries clear, and delegate tasks that match a member's role instead of doing them yourself.`,
+    )
   }
 
   if (delegation.squadPrompt?.trim()) {
@@ -383,7 +385,7 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
 
   if (delegation.roster.length) {
     lines.push(
-      'You can delegate self-contained tasks to these agents using the `delegate` tool (and monitor, steer, wait on, or stop them with `subagent`). Write delegated task prompts in the user’s language (or state the expected reply language explicitly):',
+      'You can delegate tasks to these agents using `delegate` (omit `subagent_id` to start a fresh child session for a new or parallel task; pass `subagent_id` to continue an existing idle child session for rework, review fixes, or follow-ups on the same task) and monitor, steer, wait on, or stop running sessions with `subagent`. Write delegated task prompts in the user’s language (or state the expected reply language explicitly):',
       ...delegation.roster.map((member) =>
         member.role
           ? `- \`${member.id}\` (${member.name}): ${member.role}`
@@ -398,9 +400,10 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
       : 'Mention `@<agent-id>` on `shared_board` to wake a member directly (member-to-member wakeups are disabled).'
     lines.push(
       [
-        'Use `shared_note` for shared structured documents (plans, contracts, findings) and reference note names when delegating instead of repeating long summaries.',
+        'Use `shared_task` to track structured tasks (status, owner, dependencies, and scoped files), and use `shared_note` for shared structured documents (plans, contracts, findings) — reference note names when delegating instead of repeating long summaries.',
         'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `shared_board`); do not also `@mention` the same agent on `shared_board` immediately after `delegate`.',
-        'Reuse an existing member via `subagent` (`follow_up` / `steer`) or `@<agent-id>` on `shared_board` rather than spawning duplicates, and assign disjoint file boundaries when members edit in parallel.',
+        'For rework, review fixes, or follow-ups on the same task, continue the existing idle child session with `delegate` (`subagent_id`) — or `subagent` (`steer` / `follow_up`) while it is still running — rather than spawning a duplicate; start a fresh session for a new unrelated task or parallel work with disjoint file boundaries.',
+        'When multiple instances of the same agent exist, address a specific instance with `@<agent-id>#<n>` (for example `@worker#1`, `@worker#2`).',
         peerNote,
       ].join(' '),
     )
@@ -425,12 +428,12 @@ const subagentContextHint = (context: PromptSubagentContext | null | undefined) 
       ? `You are part of the "${context.squadName}" squad`
       : 'You are part of a shared workspace conversation'
     lines.push(
-      `${workspace}. Your final reply is automatically summarized onto \`shared_board\` when your turn finishes — do not duplicate your final conclusion on \`shared_board\`. Only call \`shared_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`shared_note\` to read existing notes or save structured artifacts under a named slot.`,
+      `${workspace}. Your final reply is automatically summarized onto \`shared_board\` when your turn finishes — do not duplicate your final conclusion on \`shared_board\`. Only call \`shared_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`shared_task\` to check or update assigned tasks and file ownership, and \`shared_note\` to read existing notes or save structured artifacts under a named slot.`,
     )
 
     if (context.peerCommunication) {
       lines.push(
-        'To hand off work or ask a concrete question directly, `@mention` a teammate on `shared_board` (only when action is needed; never reply with bare acknowledgments):',
+        'To hand off work or ask a concrete question directly, `@mention` a teammate on `shared_board` (only when action is needed; never reply with bare acknowledgments). When multiple instances of the same role exist, address a specific instance with `@<agent-id>#<n>` (for example `@worker#1`, `@worker#2`):',
         '- `@leader` (conversation leader)',
         ...(context.teammates ?? []).map((member) =>
           member.role

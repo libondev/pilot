@@ -277,8 +277,13 @@ describe('prompt updates', () => {
     })
 
     expect(text).toContain('<delegation>')
+    expect(text).toContain('Act as the squad coordinator:')
+    expect(text).toContain('`@<agent-id>#<n>`')
     expect(text).toContain(
       'do not also `@mention` the same agent on `shared_board` immediately after `delegate`',
+    )
+    expect(text).toContain(
+      'continue the existing idle child session with `delegate` (`subagent_id`)',
     )
     expect(text).toContain('disjoint file boundaries')
   })
@@ -305,6 +310,7 @@ describe('prompt updates', () => {
     expect(text).toContain('<subagent-context>')
     expect(text).toContain('automatically summarized onto `shared_board`')
     expect(text).toContain('do not duplicate your final conclusion')
+    expect(text).toContain('`@<agent-id>#<n>`')
     expect(text).toContain('`@leader`')
   })
 

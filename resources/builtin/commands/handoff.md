@@ -5,11 +5,11 @@ description: Write a handoff document a fresh agent can continue from, saved out
 
 Write a handoff document, then stop. Do not edit workspace files, commit, or run state-changing commands; only read-only checks and writing the handoff file are allowed. A fresh agent with none of this conversation will read it and continue the work, so it must carry what the repository alone cannot, scoped to the focus below.
 
-1. Ground the handoff in the current workspace before writing: run read-only checks (such as `git status`, `git branch`, and recent `git log`) when in a git repository, and check any active `todo_list` or running background tasks. Record the branch, HEAD commit, and which uncommitted or untracked files are intentional work in progress that the next agent must keep.
+1. Ground the handoff in the current workspace before writing: run read-only checks (such as `git status`, `git branch`, and recent `git log`) when in a git repository, and check any active `todo_list` (or `shared_task` in a squad / shared conversation) or running background tasks. Record the branch, HEAD commit, and which uncommitted or untracked files are intentional work in progress that the next agent must keep.
 
 2. Capture these sections in order, using headings and labels in the response language (omit any section that does not apply, or state that there is none):
    - Goal: the goal in one sentence.
-   - Workspace state: branch, HEAD commit, intentional uncommitted or untracked changes, and any running background processes or open `todo_list` items.
+   - Workspace state: branch, HEAD commit, intentional uncommitted or untracked changes, and any running background processes or open `todo_list` / `shared_task` items.
    - Done & verified: completed items, each with the commit, file, or check that actually ran and passed. Never claim a check passed unless it ran; mark unverified or still-failing checks explicitly.
    - In progress: what is half-done and the exact file, symbol, or point where it stops.
    - Decisions & dead ends: decisions made and why (including rejected alternatives), plus failed approaches or traps already ruled out so the next agent does not repeat them.
