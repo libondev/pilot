@@ -377,6 +377,23 @@ create table if not exists shared_board (
   unique (session_id, seq)
 ) strict;
 
+-- Structured shared task board scoped to a conversation's root session.
+create table if not exists shared_tasks (
+  session_id  text    not null references sessions (id) on delete cascade,
+  id          integer not null,
+  title       text    not null,
+  description text    not null default '',
+  status      text    not null default 'pending'
+                      check (status in ('pending', 'in_progress', 'blocked', 'done')),
+  owner       text,
+  depends_on  text,
+  files       text,
+  note        text    not null default '',
+  created_at  text    not null,
+  updated_at  text    not null,
+  primary key (session_id, id)
+) strict;
+
 ${checkpointFilesTriggers}
 `
 
@@ -652,7 +669,7 @@ const ensureSharedBoardColumns = (db: DatabaseSync) => {
   }
 }
 
-const CURRENT_SCHEMA_VERSION = 10
+const CURRENT_SCHEMA_VERSION = 11
 
 const connect = (file: string) => {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })

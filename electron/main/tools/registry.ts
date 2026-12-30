@@ -15,6 +15,7 @@ import { pilotUiModule } from './pilot-ui.js'
 import { readSessionModule } from './read-session.js'
 import { sharedBoardModule } from './shared-board.js'
 import { sharedNoteModule } from './shared-note.js'
+import { sharedTaskModule } from './shared-task.js'
 import { subagentModule } from './subagent.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
@@ -40,6 +41,7 @@ const builtinToolModules: readonly ToolModule[] = [
   delegateModule,
   subagentModule,
   sharedNoteModule,
+  sharedTaskModule,
   sharedBoardModule,
   advisorModule,
   readSessionModule,

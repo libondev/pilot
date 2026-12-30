@@ -29,6 +29,7 @@ import type {
   ChatUsageRow,
   ChatModelCatalog,
   SharedNote,
+  SharedTask,
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
@@ -377,6 +378,7 @@ export type ElectronApi = {
     saveSharedNote: (sessionId: string, name: string, content: string) => Promise<SharedNote>
     renameSharedNote: (sessionId: string, oldName: string, nextName: string) => Promise<SharedNote>
     deleteSharedNote: (sessionId: string, name: string) => Promise<boolean>
+    sharedTasks: (sessionId: string) => Promise<SharedTask[]>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>

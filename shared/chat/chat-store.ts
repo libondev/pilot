@@ -53,6 +53,7 @@ import {
   type ReplySnapshot,
 } from './chat-variant-store.js'
 import { wireMessageOf } from './chat-wire.js'
+import { isSharedTaskStatus } from './chat.js'
 import {
   chatHistoryPageChars,
   chatHistoryPageRawChars,
@@ -1252,6 +1253,48 @@ const dropChildActivitySince = (
     parentSessionId,
     sinceCreatedAt,
   )
+
+  const deletedTaskRows = db
+    .prepare('select id from shared_tasks where session_id = ? and created_at >= ?')
+    .all(parentSessionId, sinceCreatedAt) as { id: number }[]
+
+  if (deletedTaskRows.length > 0) {
+    const deletedIds = new Set(deletedTaskRows.map((row) => row.id))
+    db.prepare('delete from shared_tasks where session_id = ? and created_at >= ?').run(
+      parentSessionId,
+      sinceCreatedAt,
+    )
+    const dependentRows = db
+      .prepare(
+        'select id, depends_on from shared_tasks where session_id = ? and depends_on is not null',
+      )
+      .all(parentSessionId) as { id: number; depends_on: string }[]
+    const updateDeps = db.prepare(
+      'update shared_tasks set depends_on = ? where session_id = ? and id = ?',
+    )
+
+    for (const row of dependentRows) {
+      let parsed: unknown
+
+      try {
+        parsed = JSON.parse(row.depends_on)
+      } catch {
+        continue
+      }
+
+      if (!Array.isArray(parsed)) {
+        continue
+      }
+
+      const nextDeps = parsed.filter(
+        (depId): depId is number => typeof depId === 'number' && !deletedIds.has(depId),
+      )
+
+      if (nextDeps.length !== parsed.length) {
+        updateDeps.run(nextDeps.length ? JSON.stringify(nextDeps) : null, parentSessionId, row.id)
+      }
+    }
+  }
 }
 
 export type ChatMessageRun = {
@@ -1991,6 +2034,10 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
       `insert into shared_notes (session_id, name, content, author_agent_id, author_name, updated_at)
        select ?, name, content, author_agent_id, author_name, updated_at from shared_notes where session_id = ?`,
     ).run(input.newId, sourceId)
+    db.prepare(
+      `insert into shared_tasks (session_id, id, title, description, status, owner, depends_on, files, note, created_at, updated_at)
+       select ?, id, title, description, status, owner, depends_on, files, note, created_at, updated_at from shared_tasks where session_id = ?`,
+    ).run(input.newId, sourceId)
 
     const rows = db
       .prepare(
@@ -2178,6 +2225,18 @@ export type ChatArchive = {
     content: string
     authorAgentId: string | null
     authorName: string
+    updatedAt: string
+  }[]
+  sharedTasks?: {
+    id: number
+    title: string
+    description?: string
+    status: string
+    owner?: string
+    dependsOn?: number[]
+    files?: string[]
+    note?: string
+    createdAt: string
     updatedAt: string
   }[]
   sharedBoard?: {
@@ -2407,6 +2466,60 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
     authorName: note.author_name,
     updatedAt: note.updated_at,
   }))
+  const taskRows = db
+    .prepare(
+      `select id, title, description, status, owner, depends_on, files, note, created_at, updated_at
+         from shared_tasks where session_id = ? order by id asc`,
+    )
+    .all(sessionId) as {
+    id: number
+    title: string
+    description: string
+    status: string
+    owner: string | null
+    depends_on: string | null
+    files: string | null
+    note: string
+    created_at: string
+    updated_at: string
+  }[]
+  const sharedTasks = taskRows.map((task) => {
+    let dependsOn: number[] | undefined
+
+    if (task.depends_on) {
+      try {
+        const parsed: unknown = JSON.parse(task.depends_on)
+
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter(
+            (item): item is number =>
+              typeof item === 'number' && Number.isInteger(item) && item > 0,
+          )
+
+          if (valid.length) {
+            dependsOn = valid
+          }
+        }
+      } catch {
+        dependsOn = undefined
+      }
+    }
+
+    const files = parseBoardFiles(task.files)
+
+    return {
+      id: Number(task.id),
+      title: task.title,
+      ...(task.description ? { description: task.description } : {}),
+      status: task.status,
+      ...(task.owner ? { owner: task.owner } : {}),
+      ...(dependsOn ? { dependsOn } : {}),
+      ...(files ? { files } : {}),
+      ...(task.note ? { note: task.note } : {}),
+      createdAt: task.created_at,
+      updatedAt: task.updated_at,
+    }
+  })
   const sharedBoard = boardRows.map((entry) => {
     let mentions: string[] | undefined
 
@@ -2464,6 +2577,7 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
     messages,
     variants,
     ...(sharedNotes.length ? { sharedNotes } : {}),
+    ...(sharedTasks.length ? { sharedTasks } : {}),
     ...(sharedBoard.length ? { sharedBoard } : {}),
   }
 }
@@ -2562,6 +2676,39 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
           note.authorAgentId ?? null,
           note.authorName ?? '',
           note.updatedAt || now,
+        )
+      }
+    }
+
+    if (archive.sharedTasks?.length) {
+      const insertTask = db.prepare(
+        `insert or replace into shared_tasks
+           (session_id, id, title, description, status, owner, depends_on, files, note, created_at, updated_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+
+      for (const task of archive.sharedTasks) {
+        const status = isSharedTaskStatus(task.status) ? task.status : 'pending'
+        const dependsOn = Array.isArray(task.dependsOn)
+          ? task.dependsOn.filter(
+              (item): item is number =>
+                typeof item === 'number' && Number.isInteger(item) && item > 0,
+            )
+          : []
+        const files = normalizeArchiveFiles(task.files)
+
+        insertTask.run(
+          id,
+          task.id,
+          task.title,
+          task.description ?? '',
+          status,
+          task.owner ?? null,
+          dependsOn.length ? JSON.stringify(dependsOn) : null,
+          files ? JSON.stringify(files) : null,
+          task.note ?? '',
+          task.createdAt || now,
+          task.updatedAt || now,
         )
       }
     }

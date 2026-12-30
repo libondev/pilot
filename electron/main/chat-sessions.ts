@@ -92,8 +92,9 @@ import {
 import { readPromptUpdate } from '../../shared/chat/prompt-updates.js'
 import {
   deleteSharedNote,
-  renameSharedNote,
   listSharedNotes,
+  listSharedTasks,
+  renameSharedNote,
   writeSharedNote,
 } from '../../shared/chat/shared-store.js'
 import { canonicalPath, readWorkspaceRoots } from '../../shared/chat/workspace-file.js'
@@ -128,6 +129,7 @@ import {
   emitSession,
   emitSharedBoard,
   emitSharedNotes,
+  emitSharedTasks,
   emitState,
   emitSubagents,
   listSubagentSummaries,
@@ -570,6 +572,28 @@ const resetWakeupsIfUserRoot = (sessionId: string) => {
   }
 }
 
+const withChildTracking = async <T>(sessionId: string, run: () => Promise<T>): Promise<T> => {
+  const parentId = readChatSessionMeta(sessionId)?.parentSessionId ?? null
+
+  if (!parentId) {
+    return run()
+  }
+
+  const wasTracked = subagentManager.isTracked(parentId, sessionId)
+
+  subagentManager.trackChild(parentId, sessionId)
+
+  try {
+    return await run()
+  } catch (error) {
+    if (!wasTracked) {
+      subagentManager.untrackChild(parentId, sessionId)
+    }
+
+    throw error
+  }
+}
+
 const { start, regenerate, continueReply, editResend } = createChatSessionActions({
   readPrompt,
   readSession,
@@ -593,7 +617,7 @@ const { start, regenerate, continueReply, editResend } = createChatSessionAction
 /** An answer to a restored pause takes the interrupted reply on, as if the user had pressed Continue. */
 const resumeAfterRestoredPause = async (sessionId: string) => {
   try {
-    await continueReply(sessionId)
+    await withChildTracking(sessionId, () => continueReply(sessionId))
   } catch (error) {
     logError('chat', 'failed to continue after answering a restored pause', error)
   }
@@ -1167,6 +1191,7 @@ const rollback = async (
     emitMessagesReset(next)
     emitSubagents(id, { broadcastSessions: false })
     emitSharedBoard(id)
+    emitSharedTasks(id)
     emitState(next)
     broadcastSessions()
   }
@@ -1313,6 +1338,15 @@ const isChatArchive = (value: unknown): value is ChatArchive => {
         !archive.sharedNotes.every(
           (note) =>
             isRecord(note) && typeof note.name === 'string' && typeof note.content === 'string',
+        ))) ||
+    (archive.sharedTasks !== undefined &&
+      (!Array.isArray(archive.sharedTasks) ||
+        !archive.sharedTasks.every(
+          (task) =>
+            isRecord(task) &&
+            typeof task.id === 'number' &&
+            typeof task.title === 'string' &&
+            typeof task.status === 'string',
         ))) ||
     (archive.sharedBoard !== undefined &&
       (!Array.isArray(archive.sharedBoard) ||
@@ -1590,6 +1624,9 @@ export const registerChatSessions = () => {
       throw failedFrom(error)
     }
   })
+  ipcMain.handle(ipcChannels.chat.sharedTasks, (_event, value: unknown) =>
+    listSharedTasks(resolveSharedRootId(value)),
+  )
   ipcMain.handle(ipcChannels.chat.usageOverview, () =>
     usageOverview(listChatUsageRows(), cachedModelProviders()),
   )
@@ -1858,7 +1895,9 @@ export const registerChatSessions = () => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return send(sessionId, text, images, display, sessionRefs, agentRefs)
+      return withChildTracking(sessionId, () =>
+        send(sessionId, text, images, display, sessionRefs, agentRefs),
+      )
     },
   )
 
@@ -1876,7 +1915,9 @@ export const registerChatSessions = () => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return enqueue(sessionId, text, images, display, sessionRefs, agentRefs)
+      return withChildTracking(sessionId, () =>
+        enqueue(sessionId, text, images, display, sessionRefs, agentRefs),
+      )
     },
   )
 
@@ -1894,7 +1935,9 @@ export const registerChatSessions = () => {
       const sessionId = asId(value)
       resetWakeupsIfUserRoot(sessionId)
 
-      return steer(sessionId, text, images, display, sessionRefs, agentRefs)
+      return withChildTracking(sessionId, () =>
+        steer(sessionId, text, images, display, sessionRefs, agentRefs),
+      )
     },
   )
 
@@ -1906,15 +1949,25 @@ export const registerChatSessions = () => {
     takeQueued(asId(value), asId(promptId, 'queued prompt id')),
   )
 
-  ipcMain.handle(ipcChannels.chat.sendQueuedNow, (_event, value: unknown, promptId: unknown) =>
-    sendQueuedNow(asId(value), asId(promptId, 'queued prompt id')),
-  )
+  ipcMain.handle(ipcChannels.chat.sendQueuedNow, (_event, value: unknown, promptId: unknown) => {
+    const sessionId = asId(value)
 
-  ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => regenerate(asId(value)))
+    return withChildTracking(sessionId, () =>
+      sendQueuedNow(sessionId, asId(promptId, 'queued prompt id')),
+    )
+  })
 
-  ipcMain.handle(ipcChannels.chat.continueReply, (_event, value: unknown) =>
-    continueReply(asId(value)),
-  )
+  ipcMain.handle(ipcChannels.chat.regenerate, (_event, value: unknown) => {
+    const sessionId = asId(value)
+
+    return withChildTracking(sessionId, () => regenerate(sessionId))
+  })
+
+  ipcMain.handle(ipcChannels.chat.continueReply, (_event, value: unknown) => {
+    const sessionId = asId(value)
+
+    return withChildTracking(sessionId, () => continueReply(sessionId))
+  })
 
   ipcMain.handle(
     ipcChannels.chat.switchVariant,
@@ -1948,18 +2001,21 @@ export const registerChatSessions = () => {
         abortRun(childId, 'now')
       }
 
-      const result = await editResend(
-        sessionId,
-        asId(messageId, 'message id'),
-        text,
-        images,
-        display,
-        sessionRefs,
-        agentRefs,
+      const result = await withChildTracking(sessionId, () =>
+        editResend(
+          sessionId,
+          asId(messageId, 'message id'),
+          text,
+          images,
+          display,
+          sessionRefs,
+          agentRefs,
+        ),
       )
 
       emitSubagents(sessionId, { broadcastSessions: false })
       emitSharedBoard(sessionId)
+      emitSharedTasks(sessionId)
 
       return result
     },

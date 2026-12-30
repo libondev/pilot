@@ -42,6 +42,7 @@ const handleEvent = (event: ChatEvent) => {
   if (
     event.type === 'subagents' ||
     event.type === 'shared-notes' ||
+    event.type === 'shared-tasks' ||
     event.type === 'shared-board'
   ) {
     return

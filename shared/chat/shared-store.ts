@@ -3,10 +3,16 @@ import { chatDatabase, transaction } from './chat-db.js'
 import { assertSessionId } from './chat-ids.js'
 import {
   isSharedBoardOutcome,
+  isSharedTaskStatus,
   type SharedBoardEntry,
   type SharedBoardKind,
   type SharedBoardOutcome,
   type SharedNote,
+  type SharedTask,
+  type SharedTaskCreateInput,
+  type SharedTaskFileConflict,
+  type SharedTaskStatus,
+  type SharedTaskUpdateInput,
 } from './chat.js'
 
 const maxNoteNameLength = 120
@@ -424,3 +430,423 @@ export const dispatchSeqOfThread = (sessionId: string, threadId: string): number
 
   return row ? Number(row.seq) : null
 }
+
+const maxTaskTitleLength = 200
+const maxTaskTextLength = 2_000
+const maxTaskOwnerLength = 120
+
+type SharedTaskRow = {
+  session_id: string
+  id: number
+  title: string
+  description: string
+  status: string
+  owner: string | null
+  depends_on: string | null
+  files: string | null
+  note: string
+  created_at: string
+  updated_at: string
+}
+
+const normalizeTaskPath = (raw: string): string =>
+  raw.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '')
+
+const pathsOverlap = (left: string, right: string): boolean =>
+  left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
+
+const normalizeTaskFiles = (files: readonly string[] | undefined): string[] | undefined => {
+  const seen = new Set<string>()
+  const list: string[] = []
+
+  for (const raw of files ?? []) {
+    const cleaned = normalizeTaskPath(raw)
+
+    if (!cleaned || seen.has(cleaned)) {
+      continue
+    }
+
+    seen.add(cleaned)
+    list.push(cleaned)
+  }
+
+  return list.length ? list : undefined
+}
+
+const normalizeTaskOwner = (raw: string | null | undefined): string | null => {
+  if (typeof raw !== 'string') {
+    return null
+  }
+
+  const trimmed = raw.trim().replace(/^@/, '').slice(0, maxTaskOwnerLength)
+
+  return trimmed || null
+}
+
+const normalizeTaskDeps = (deps: readonly number[] | undefined): number[] | undefined => {
+  const seen = new Set<number>()
+  const list: number[] = []
+
+  for (const entry of deps ?? []) {
+    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry <= 0 || seen.has(entry)) {
+      continue
+    }
+
+    seen.add(entry)
+    list.push(entry)
+  }
+
+  return list.length ? list : undefined
+}
+
+const parseNumberList = (raw: string | null): number[] | undefined => {
+  if (!raw) {
+    return undefined
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(raw)
+
+    if (!Array.isArray(parsed)) {
+      return undefined
+    }
+
+    return normalizeTaskDeps(parsed)
+  } catch {
+    return undefined
+  }
+}
+
+const taskOf = (row: SharedTaskRow): SharedTask => {
+  const status: SharedTaskStatus = isSharedTaskStatus(row.status) ? row.status : 'pending'
+  const dependsOn = parseNumberList(row.depends_on)
+  const files = normalizeTaskFiles(parseStringList(row.files))
+
+  return {
+    id: Number(row.id),
+    sessionId: row.session_id,
+    title: row.title,
+    ...(row.description ? { description: row.description } : {}),
+    status,
+    ...(row.owner ? { owner: row.owner } : {}),
+    ...(dependsOn ? { dependsOn } : {}),
+    ...(files ? { files } : {}),
+    ...(row.note ? { note: row.note } : {}),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
+/** Finds active (non-`done`) tasks whose scoped file paths overlap with the target task. */
+export const findTaskFileConflicts = (
+  tasks: readonly SharedTask[],
+  target: { id?: number; files?: readonly string[]; status?: SharedTaskStatus },
+): SharedTaskFileConflict[] => {
+  if (target.status === 'done') {
+    return []
+  }
+
+  const targetFiles = normalizeTaskFiles(target.files)
+
+  if (!targetFiles) {
+    return []
+  }
+
+  const conflicts: SharedTaskFileConflict[] = []
+
+  for (const other of tasks) {
+    if (other.id === target.id || other.status === 'done' || !other.files?.length) {
+      continue
+    }
+
+    const overlapping = new Set<string>()
+
+    for (const file of targetFiles) {
+      for (const otherFile of other.files) {
+        if (pathsOverlap(file, otherFile)) {
+          overlapping.add(file)
+        }
+      }
+    }
+
+    if (overlapping.size) {
+      conflicts.push({
+        taskId: other.id,
+        title: other.title,
+        ...(other.owner ? { owner: other.owner } : {}),
+        files: [...overlapping],
+      })
+    }
+  }
+
+  return conflicts
+}
+
+const hasDependencyCycle = (
+  tasks: readonly SharedTask[],
+  taskId: number,
+  initialDeps: readonly number[],
+): boolean => {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const visiting = new Set<number>()
+  const stack = [...initialDeps]
+
+  while (stack.length) {
+    const current = stack.pop()!
+
+    if (current === taskId) {
+      return true
+    }
+
+    if (visiting.has(current)) {
+      continue
+    }
+
+    visiting.add(current)
+
+    for (const dep of byId.get(current)?.dependsOn ?? []) {
+      stack.push(dep)
+    }
+  }
+
+  return false
+}
+
+export const listSharedTasks = (sessionId: string): SharedTask[] =>
+  (
+    chatDatabase()
+      .prepare(
+        `select session_id, id, title, description, status, owner, depends_on, files, note, created_at, updated_at
+           from shared_tasks
+          where session_id = ?
+          order by id asc`,
+      )
+      .all(assertSessionId(sessionId)) as SharedTaskRow[]
+  ).map(taskOf)
+
+const unfinishedDepsOf = (
+  tasks: readonly SharedTask[],
+  dependsOn: readonly number[] | undefined,
+): number[] => {
+  if (!dependsOn?.length) {
+    return []
+  }
+
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+
+  return dependsOn.filter((depId) => byId.get(depId)?.status !== 'done')
+}
+
+export const createSharedTask = (
+  sessionId: string,
+  input: SharedTaskCreateInput,
+): { task: SharedTask; conflicts: SharedTaskFileConflict[]; unfinishedDeps: number[] } =>
+  transaction(() => {
+    const db = chatDatabase()
+    const rootId = assertSessionId(sessionId)
+    const title = input.title.trim().slice(0, maxTaskTitleLength)
+
+    if (!title) {
+      throw new Error('A shared task title is required.')
+    }
+
+    const description = (input.description ?? '').trim().slice(0, maxTaskTextLength)
+    const note = (input.note ?? '').trim().slice(0, maxTaskTextLength)
+    const status: SharedTaskStatus = input.status ?? 'pending'
+    const owner = normalizeTaskOwner(input.owner)
+    const files = normalizeTaskFiles(input.files)
+    const dependsOn = normalizeTaskDeps(input.dependsOn)
+    const existing = listSharedTasks(rootId)
+    const existingIds = new Set(existing.map((task) => task.id))
+
+    if (dependsOn) {
+      const missing = dependsOn.filter((depId) => !existingIds.has(depId))
+
+      if (missing.length) {
+        throw new Error(
+          `Unknown dependency task id(s): ${missing.map((id) => `#${id}`).join(', ')}.`,
+        )
+      }
+    }
+
+    const nextRow = db
+      .prepare('select coalesce(max(id), 0) + 1 as next_id from shared_tasks where session_id = ?')
+      .get(rootId) as { next_id: number }
+    const id = Number(nextRow.next_id)
+    const now = new Date().toISOString()
+
+    db.prepare(
+      `insert into shared_tasks
+         (session_id, id, title, description, status, owner, depends_on, files, note, created_at, updated_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      rootId,
+      id,
+      title,
+      description,
+      status,
+      owner,
+      dependsOn ? JSON.stringify(dependsOn) : null,
+      files ? JSON.stringify(files) : null,
+      note,
+      now,
+      now,
+    )
+
+    const task: SharedTask = {
+      id,
+      sessionId: rootId,
+      title,
+      ...(description ? { description } : {}),
+      status,
+      ...(owner ? { owner } : {}),
+      ...(dependsOn ? { dependsOn } : {}),
+      ...(files ? { files } : {}),
+      ...(note ? { note } : {}),
+      createdAt: now,
+      updatedAt: now,
+    }
+    const conflicts = findTaskFileConflicts(existing, task)
+    const unfinishedDeps = unfinishedDepsOf(existing, dependsOn)
+
+    return { task, conflicts, unfinishedDeps }
+  })
+
+export const updateSharedTask = (
+  sessionId: string,
+  id: number,
+  patch: SharedTaskUpdateInput,
+): {
+  task: SharedTask
+  conflicts: SharedTaskFileConflict[]
+  newlyUnblocked: SharedTask[]
+  unfinishedDeps: number[]
+} =>
+  transaction(() => {
+    const db = chatDatabase()
+    const rootId = assertSessionId(sessionId)
+    const all = listSharedTasks(rootId)
+    const current = all.find((task) => task.id === id)
+
+    if (!current) {
+      throw new Error(`Shared task #${id} was not found.`)
+    }
+
+    const title =
+      patch.title !== undefined ? patch.title.trim().slice(0, maxTaskTitleLength) : current.title
+
+    if (!title) {
+      throw new Error('A shared task title cannot be empty.')
+    }
+
+    const description =
+      patch.description !== undefined
+        ? patch.description.trim().slice(0, maxTaskTextLength)
+        : (current.description ?? '')
+    const note =
+      patch.note !== undefined
+        ? patch.note.trim().slice(0, maxTaskTextLength)
+        : (current.note ?? '')
+    const status: SharedTaskStatus = patch.status ?? current.status
+    const owner =
+      patch.owner !== undefined ? normalizeTaskOwner(patch.owner) : (current.owner ?? null)
+    const files = patch.files !== undefined ? normalizeTaskFiles(patch.files) : current.files
+    const dependsOn =
+      patch.dependsOn !== undefined ? normalizeTaskDeps(patch.dependsOn) : current.dependsOn
+
+    if (dependsOn) {
+      if (dependsOn.includes(id)) {
+        throw new Error(`Task #${id} cannot depend on itself.`)
+      }
+
+      const existingIds = new Set(all.map((task) => task.id))
+      const missing = dependsOn.filter((depId) => !existingIds.has(depId))
+
+      if (missing.length) {
+        throw new Error(
+          `Unknown dependency task id(s): ${missing.map((depId) => `#${depId}`).join(', ')}.`,
+        )
+      }
+
+      if (hasDependencyCycle(all, id, dependsOn)) {
+        throw new Error(`Updating dependencies on task #${id} would create a dependency cycle.`)
+      }
+    }
+
+    const now = new Date().toISOString()
+
+    db.prepare(
+      `update shared_tasks
+          set title = ?, description = ?, status = ?, owner = ?, depends_on = ?, files = ?, note = ?, updated_at = ?
+        where session_id = ? and id = ?`,
+    ).run(
+      title,
+      description,
+      status,
+      owner,
+      dependsOn ? JSON.stringify(dependsOn) : null,
+      files ? JSON.stringify(files) : null,
+      note,
+      now,
+      rootId,
+      id,
+    )
+
+    const updated: SharedTask = {
+      id,
+      sessionId: rootId,
+      title,
+      ...(description ? { description } : {}),
+      status,
+      ...(owner ? { owner } : {}),
+      ...(dependsOn ? { dependsOn } : {}),
+      ...(files ? { files } : {}),
+      ...(note ? { note } : {}),
+      createdAt: current.createdAt,
+      updatedAt: now,
+    }
+    const nextAll = all.map((entry) => (entry.id === id ? updated : entry))
+    const conflicts = findTaskFileConflicts(nextAll, updated)
+    const unfinishedDeps = unfinishedDepsOf(nextAll, dependsOn)
+    const newlyUnblocked =
+      current.status !== 'done' && status === 'done'
+        ? nextAll.filter(
+            (entry) =>
+              entry.id !== id &&
+              entry.status !== 'done' &&
+              Boolean(entry.dependsOn?.includes(id)) &&
+              unfinishedDepsOf(nextAll, entry.dependsOn).length === 0,
+          )
+        : []
+
+    return { task: updated, conflicts, newlyUnblocked, unfinishedDeps }
+  })
+
+export const deleteSharedTask = (sessionId: string, id: number): boolean =>
+  transaction(() => {
+    const db = chatDatabase()
+    const rootId = assertSessionId(sessionId)
+    const deleted = db
+      .prepare('delete from shared_tasks where session_id = ? and id = ?')
+      .run(rootId, id)
+
+    if (Number(deleted.changes) === 0) {
+      return false
+    }
+
+    const remaining = listSharedTasks(rootId)
+    const updateDeps = db.prepare(
+      'update shared_tasks set depends_on = ? where session_id = ? and id = ?',
+    )
+
+    for (const task of remaining) {
+      if (!task.dependsOn?.includes(id)) {
+        continue
+      }
+
+      const nextDeps = task.dependsOn.filter((depId) => depId !== id)
+      updateDeps.run(nextDeps.length ? JSON.stringify(nextDeps) : null, rootId, task.id)
+    }
+
+    return true
+  })

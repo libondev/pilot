@@ -1,13 +1,15 @@
-import type { ChatEvent, SharedNote } from '../../../shared/chat/chat.js'
+import type { ChatEvent, SharedNote, SharedTask } from '../../../shared/chat/chat.js'
 import { onUnmounted, shallowRef, watch } from 'vue'
 import { electronApi } from '../../ipc/electron-api.js'
 
 export const useSharedWorkspace = (sessionId: () => string | undefined, enabled: () => boolean) => {
   const notes = shallowRef<SharedNote[]>([])
+  const tasks = shallowRef<SharedTask[]>([])
   const loading = shallowRef(false)
 
   let loadGen = 0
   let notesGen = 0
+  let tasksGen = 0
 
   const load = async (id: string) => {
     if (!electronApi) {
@@ -16,13 +18,21 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
 
     const currentLoad = (loadGen += 1)
     const currentNotes = notesGen
+    const currentTasks = tasksGen
     loading.value = true
 
     try {
-      const nextNotes = await electronApi.chat.sharedNotes(id)
+      const [nextNotes, nextTasks] = await Promise.all([
+        electronApi.chat.sharedNotes(id),
+        electronApi.chat.sharedTasks(id),
+      ])
 
       if (sessionId() === id && currentNotes === notesGen) {
         notes.value = nextNotes
+      }
+
+      if (sessionId() === id && currentTasks === tasksGen) {
+        tasks.value = nextTasks
       }
     } catch {
       // Keep current snapshot on transient read failure
@@ -38,8 +48,10 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
     (id) => {
       loadGen += 1
       notesGen += 1
+      tasksGen += 1
       loading.value = false
       notes.value = []
+      tasks.value = []
 
       if (id) {
         void load(id)
@@ -58,6 +70,9 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
     if (event.type === 'shared-notes' && event.sessionId === id) {
       notesGen += 1
       notes.value = event.notes
+    } else if (event.type === 'shared-tasks' && event.sessionId === id) {
+      tasksGen += 1
+      tasks.value = event.tasks
     }
   })
 
@@ -93,5 +108,12 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
     return electronApi.chat.deleteSharedNote(id, name)
   }
 
-  return { notes, loading, saveNote, renameNote, deleteNote }
+  return {
+    notes,
+    tasks,
+    loading,
+    saveNote,
+    renameNote,
+    deleteNote,
+  }
 }

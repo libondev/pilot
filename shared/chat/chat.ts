@@ -1,13 +1,17 @@
 import type { ModelCostRates } from '../providers/model-catalog.js'
 import type { WorkspaceRoot } from '../workspace/connections.js'
 import type { Tool } from '@earendil-works/pi-ai'
-import { isEntityId } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
 
 export type { WorkspaceRoot } from '../workspace/connections.js'
 
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+const entityIdPattern = /^[A-Za-z0-9_-]{1,64}$/
+
+export const isEntityId = (value: unknown): value is string =>
+  typeof value === 'string' && entityIdPattern.test(value)
 
 const workspaceFileSuffix = /\.code-workspace$/i
 
@@ -1099,6 +1103,54 @@ export type SharedBoardOutcome = (typeof sharedBoardOutcomes)[number]
 export const isSharedBoardOutcome = (value: unknown): value is SharedBoardOutcome =>
   typeof value === 'string' && (sharedBoardOutcomes as readonly string[]).includes(value)
 
+export const sharedTaskStatuses = ['pending', 'in_progress', 'blocked', 'done'] as const
+
+export type SharedTaskStatus = (typeof sharedTaskStatuses)[number]
+
+export const isSharedTaskStatus = (value: unknown): value is SharedTaskStatus =>
+  typeof value === 'string' && (sharedTaskStatuses as readonly string[]).includes(value)
+
+export type SharedTask = {
+  id: number
+  sessionId: string
+  title: string
+  description?: string
+  status: SharedTaskStatus
+  owner?: string
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type SharedTaskFileConflict = {
+  taskId: number
+  title: string
+  owner?: string
+  files: string[]
+}
+
+export type SharedTaskCreateInput = {
+  title: string
+  description?: string
+  status?: SharedTaskStatus
+  owner?: string
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+}
+
+export type SharedTaskUpdateInput = {
+  title?: string
+  description?: string
+  status?: SharedTaskStatus
+  owner?: string | null
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+}
+
 export type SharedBoardEntry = {
   id: string
   sessionId: string
@@ -1511,6 +1563,7 @@ export type ChatEvent =
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
   | { type: 'shared-notes'; sessionId: string; notes: SharedNote[] }
+  | { type: 'shared-tasks'; sessionId: string; tasks: SharedTask[] }
   | { type: 'shared-board'; sessionId: string }
   | { type: 'containers'; containers: ChatContainer[] }
 

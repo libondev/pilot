@@ -1255,10 +1255,16 @@ it('stores agent reference parts on a started session and a follow-up prompt', (
   })
 })
 
-it('preserves squadId, shared_notes, and shared_board across export/import and duplicate, and cleans up child activity on rollback', async () => {
+it('preserves squadId, shared_notes, shared_board, and shared_tasks across export/import and duplicate, and cleans up child activity on rollback', async () => {
   const { exportChatSession, importChatSession, rollbackToPrompt } = await import('./chat-store.js')
-  const { listSharedBoard, listSharedNotes, postSharedBoard, writeSharedNote } =
-    await import('./shared-store.js')
+  const {
+    createSharedTask,
+    listSharedBoard,
+    listSharedNotes,
+    listSharedTasks,
+    postSharedBoard,
+    writeSharedNote,
+  } = await import('./shared-store.js')
   const parentId = randomUUID()
   const childId = randomUUID()
   const runId = randomUUID()
@@ -1302,6 +1308,11 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
     body: 'stopped early',
     outcome: 'aborted',
   })
+  createSharedTask(parentId, {
+    title: 'Implement step 1',
+    owner: 'worker',
+    files: ['src/a.ts'],
+  })
   startSession({
     id: childId,
     containerId: defaultChatContainerId,
@@ -1340,6 +1351,12 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
     outcome: 'aborted',
   })
   expect(archive.sharedBoard?.[2]?.files).toBeUndefined()
+  expect(archive.sharedTasks).toHaveLength(1)
+  expect(archive.sharedTasks?.[0]).toMatchObject({
+    title: 'Implement step 1',
+    owner: 'worker',
+    files: ['src/a.ts'],
+  })
 
   const importedId = importChatSession(archive, 'imported')
   expect(readChatSession(importedId)?.squadId).toBe('dev-team')
@@ -1356,8 +1373,11 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
     [['src/a.ts'], 'completed'],
     [undefined, 'aborted'],
   ])
+  expect(listSharedTasks(importedId).map((task) => [task.title, task.owner, task.files])).toEqual([
+    ['Implement step 1', 'worker', ['src/a.ts']],
+  ])
 
-  // Duplicate copies shared notes and board entries
+  // Duplicate copies shared notes, board entries, and tasks
   const forkId = randomUUID()
   duplicateSession({ sourceId: parentId, newId: forkId })
   expect(listSharedNotes(forkId).map((note) => [note.name, note.content])).toEqual([
@@ -1368,16 +1388,78 @@ it('preserves squadId, shared_notes, and shared_board across export/import and d
     [['src/a.ts'], 'completed'],
     [undefined, 'aborted'],
   ])
+  expect(listSharedTasks(forkId).map((task) => [task.title, task.owner, task.files])).toEqual([
+    ['Implement step 1', 'worker', ['src/a.ts']],
+  ])
 
-  // Rollback removes child sessions and board entries created at/after the prompt
+  // Rollback removes child sessions, board entries, and tasks created at/after the prompt
   const promptId = readChatSession(parentId)!.messages[0]!.id
   rollbackToPrompt({ sessionId: parentId, messageId: promptId })
   expect(listChildSessions(parentId)).toEqual([])
   expect(listSharedBoard(parentId)).toEqual([])
+  expect(listSharedTasks(parentId)).toEqual([])
 
   deleteChatSession(parentId, owner)
   deleteChatSession(importedId, owner)
   deleteChatSession(forkId, owner)
+})
+
+it('removes only rolled-back shared_tasks and prunes dangling depends_on references', async () => {
+  const { rollbackToPrompt } = await import('./chat-store.js')
+  const { createSharedTask, listSharedTasks, updateSharedTask } = await import('./shared-store.js')
+  const parentId = randomUUID()
+  const run1 = randomUUID()
+  const run2 = randomUUID()
+
+  startSession({
+    id: parentId,
+    containerId: defaultChatContainerId,
+    squadId: 'dev-team',
+    model: { providerId: 'test', modelId: 'm' },
+    effort: 'off',
+    prompt: 'first prompt',
+    runId: run1,
+    owner,
+    replyId: randomUUID(),
+  })
+  const firstTask = createSharedTask(parentId, { title: 'Task before rollback' }).task
+  finishRun({
+    runId: run1,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'first done' }],
+  })
+
+  await new Promise((resolve) => setTimeout(resolve, 10))
+
+  beginRun({
+    sessionId: parentId,
+    prompt: 'second prompt',
+    runId: run2,
+    owner,
+    replyId: randomUUID(),
+  })
+  const secondTask = createSharedTask(parentId, { title: 'Task after rollback' }).task
+  updateSharedTask(parentId, firstTask.id, { dependsOn: [secondTask.id] })
+  finishRun({
+    runId: run2,
+    owner,
+    outcome: 'done',
+    parts: [{ id: randomUUID(), type: 'text', text: 'second done' }],
+  })
+
+  const messages = readChatSession(parentId)!.messages
+  const secondPrompt = messages.find(
+    (message) => message.role === 'user' && message.content === 'second prompt',
+  )!
+  rollbackToPrompt({ sessionId: parentId, messageId: secondPrompt.id })
+
+  const remaining = listSharedTasks(parentId)
+  expect(remaining).toHaveLength(1)
+  expect(remaining[0]!.id).toBe(firstTask.id)
+  expect(remaining[0]!.dependsOn).toBeUndefined()
+
+  deleteChatSession(parentId, owner)
 })
 
 it('keeps the prompt update position in a fork and drops it with the turn a cut removed', async () => {

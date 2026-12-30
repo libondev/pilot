@@ -10,14 +10,18 @@ import { deleteChatSession, startSession } from './chat-store.js'
 import { defaultChatContainerId } from './chat.js'
 import {
   appendSharedNote,
+  createSharedTask,
   deleteSharedNote,
+  deleteSharedTask,
   dispatchSeqOfThread,
   listLatestSharedBoard,
   listSharedBoard,
   listSharedNotes,
+  listSharedTasks,
   postSharedBoard,
   readSharedNote,
   renameSharedNote,
+  updateSharedTask,
   writeSharedNote,
 } from './shared-store.js'
 
@@ -263,5 +267,56 @@ describe('shared-store', () => {
       expectedUpdatedAt: created.updatedAt,
     })
     expect(updated.content).toBe('v2')
+  })
+
+  it('creates, updates, deletes shared tasks with file overlap checks and dependency tracking', () => {
+    const sessionId = createSession()
+
+    const first = createSharedTask(sessionId, {
+      title: 'Update API schema',
+      owner: '@worker#1',
+      files: ['src\\api', 'src/api/index.ts'],
+      status: 'in_progress',
+    })
+    expect(first.task).toMatchObject({
+      id: 1,
+      title: 'Update API schema',
+      owner: 'worker#1',
+      status: 'in_progress',
+      files: ['src/api', 'src/api/index.ts'],
+    })
+    expect(first.conflicts).toEqual([])
+
+    const second = createSharedTask(sessionId, {
+      title: 'Add API handler',
+      owner: 'worker#2',
+      dependsOn: [first.task.id],
+      files: ['./src/api/routes.ts'],
+      status: 'in_progress',
+    })
+    expect(second.unfinishedDeps).toEqual([1])
+    expect(second.conflicts).toHaveLength(1)
+    expect(second.conflicts[0]).toMatchObject({
+      taskId: 1,
+      owner: 'worker#1',
+      files: ['src/api/routes.ts'],
+    })
+
+    expect(() =>
+      updateSharedTask(sessionId, first.task.id, { dependsOn: [second.task.id] }),
+    ).toThrow(/cycle/)
+
+    const doneFirst = updateSharedTask(sessionId, first.task.id, { status: 'done' })
+    expect(doneFirst.newlyUnblocked.map((task) => task.id)).toEqual([second.task.id])
+    expect(doneFirst.conflicts).toEqual([])
+
+    const afterDelete = createSharedTask(sessionId, {
+      title: 'Follow-up docs',
+      dependsOn: [second.task.id],
+    })
+    expect(deleteSharedTask(sessionId, second.task.id)).toBe(true)
+    expect(
+      listSharedTasks(sessionId).find((task) => task.id === afterDelete.task.id)?.dependsOn,
+    ).toBeUndefined()
   })
 })

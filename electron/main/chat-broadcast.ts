@@ -20,7 +20,7 @@ import {
 import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
-import { listSharedNotes } from '../../shared/chat/shared-store.js'
+import { listSharedNotes, listSharedTasks } from '../../shared/chat/shared-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
 import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
@@ -152,6 +152,18 @@ export const emitSharedNotes = (sessionId: string) => {
     })
   } catch (error) {
     logError('chat', 'failed to list shared notes', error)
+  }
+}
+
+export const emitSharedTasks = (sessionId: string) => {
+  try {
+    broadcastChatEvent({
+      type: 'shared-tasks',
+      sessionId,
+      tasks: listSharedTasks(sessionId),
+    })
+  } catch (error) {
+    logError('chat', 'failed to list shared tasks', error)
   }
 }
 

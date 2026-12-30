@@ -4,6 +4,7 @@ import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerFileText from '~icons/tabler/file-text'
+import ITablerListCheck from '~icons/tabler/list-check'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerTimeline from '~icons/tabler/timeline'
 import ITablerX from '~icons/tabler/x'
@@ -12,6 +13,7 @@ import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { errorText } from '../../i18n/errors.js'
 import SubagentHeader from './SubagentHeader.vue'
+import SubagentTasks from './SubagentTasks.vue'
 import SubagentThread from './SubagentThread.vue'
 import SubagentTimeline from './SubagentTimeline.vue'
 
@@ -22,11 +24,12 @@ const { t } = useI18n()
 const parentId = computed(() => (props.target.kind === 'subagents' ? props.target.sessionId : ''))
 const shared = computed(() => props.target.kind === 'subagents' && props.target.shared === true)
 
-const activeTab = shallowRef<'members' | 'notes' | 'timeline'>('timeline')
+const activeTab = shallowRef<'members' | 'tasks' | 'notes' | 'timeline'>('timeline')
 const selectedId = shallowRef('')
 const { items } = useSubagents(() => parentId.value)
 const {
   notes,
+  tasks,
   saveNote,
   renameNote: renameSavedNote,
   deleteNote,
@@ -35,12 +38,14 @@ const {
   () => shared.value,
 )
 
+const doneTaskCount = computed(() => tasks.value.filter((task) => task.status === 'done').length)
+
 const viewValue = computed(() =>
   activeTab.value === 'members' ? selectedId.value : activeTab.value,
 )
 
 const handleSelect = (value: string) => {
-  if (value === 'notes' || value === 'timeline') {
+  if (value === 'tasks' || value === 'notes' || value === 'timeline') {
     activeTab.value = value
     return
   }
@@ -414,6 +419,15 @@ const handleDeleteNote = async () => {
           <ITablerTimeline class="size-em" />
           {{ t('rightPanel.subagents.timeline') }}
         </PToggleButton>
+        <PToggleButton v-if="shared" value="tasks">
+          <ITablerListCheck class="size-em" />
+          {{ t('rightPanel.shared.tabs.tasks') }}
+          <span v-if="tasks.length" class="text-foreground-secondary tabular-nums">
+            {{
+              t('rightPanel.shared.tasks.progress', { done: doneTaskCount, total: tasks.length })
+            }}
+          </span>
+        </PToggleButton>
         <PToggleButton v-if="shared" value="notes">
           <ITablerFileText class="size-em" />
           {{ t('rightPanel.shared.tabs.notes') }}
@@ -433,6 +447,10 @@ const handleDeleteNote = async () => {
       <SubagentThread v-else-if="selectedId" :session-id="selectedId" class="min-h-0 flex-1" />
     </template>
 
+    <template v-else-if="activeTab === 'tasks'">
+      <SubagentTasks :tasks="tasks" class="min-h-0 flex-1" />
+    </template>
+
     <template v-else-if="activeTab === 'notes'">
       <div class="flex min-h-0 flex-1 flex-col">
         <PPopconfirm
@@ -444,10 +462,10 @@ const handleDeleteNote = async () => {
           position="bottom-end"
           @confirm="handleDeleteNote"
         >
-          <div class="flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1 border-b p-1">
+          <div class="flex min-h-10.25 w-full min-w-0 flex-wrap items-center gap-1 border-b p-1.5">
             <PButton
+              size="xs"
               icon-only
-              size="xxs"
               variant="ghost"
               :title="t('rightPanel.shared.notes.new')"
               :aria-label="t('rightPanel.shared.notes.new')"
@@ -459,9 +477,9 @@ const handleDeleteNote = async () => {
             <PToggleButtonGroup
               :model-value="activeNoteName"
               :multiple="false"
-              size="xxs"
               variant="ghost"
               gap="1"
+              size="xs"
               class="min-w-0 flex-1"
               @update:model-value="pickNote"
             >
@@ -472,7 +490,7 @@ const handleDeleteNote = async () => {
                   v-model="renameText"
                   spellcheck="false"
                   :placeholder="t('rightPanel.shared.notes.namePlaceholder')"
-                  class="h-6 leading-6 w-36 min-w-0 appearance-none rounded-sm border px-1.5 text-xs outline-none"
+                  class="h-7 w-max min-w-0 appearance-none rounded-sm border px-1.5 text-xs outline-none"
                   :class="
                     activeNoteName === note.name
                       ? 'border-primary bg-primary text-primary-foreground'
@@ -537,6 +555,7 @@ const handleDeleteNote = async () => {
         <SubagentTimeline
           :session-id="parentId"
           :empty-text="t('rightPanel.subagents.timelineEmpty')"
+          @select="handleSelect"
         />
       </div>
     </template>
