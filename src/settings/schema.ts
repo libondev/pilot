@@ -27,6 +27,7 @@ import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
+import { parseStoredSquadOverrides } from '../../shared/squads/squad.js'
 import { parseToolModes, toolModes } from '../../shared/tools/tool-catalog.js'
 import {
   clampToolConcurrency,
@@ -142,6 +143,30 @@ const agentOverridesCodec = z.codec(
   },
 )
 
+const squadOverridesCodec = z.codec(
+  z.record(z.string(), z.any()),
+  z.record(
+    z.string(),
+    z.object({
+      leaderModel: z.string().max(200).optional(),
+      leaderEffort: z.union([z.literal(''), z.enum(chatEffortLevels)]).optional(),
+      members: z
+        .record(
+          z.string(),
+          z.object({
+            model: z.string().max(200).optional(),
+            effort: z.union([z.literal(''), z.enum(chatEffortLevels)]).optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+  {
+    decode: parseStoredSquadOverrides,
+    encode: (value) => ({ ...value }),
+  },
+)
+
 // A level belongs to a model, so the file keeps one entry per model and a stale one is dropped alone
 const chatEffortsCodec = z.codec(
   z.record(z.string(), z.string()),
@@ -179,6 +204,11 @@ export const settings = {
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'last'),
   keepInTray: define(settingsKeys.window.keepInTray, z.boolean(), true),
+  preventSleepWhileRunning: define(
+    settingsKeys.window.preventSleepWhileRunning,
+    z.boolean(),
+    false,
+  ),
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
@@ -284,6 +314,8 @@ export const settings = {
   agentOverrides: define(settingsKeys.agents.overrides, agentOverridesCodec, {}),
   // Only the built-in squads the user switched off, so one added later stays available
   squadToggles: define(settingsKeys.squads.toggles, z.record(z.string(), z.boolean()), {}),
+  // Model and effort chosen in the editor for built-in squads, which have no writable file
+  squadOverrides: define(settingsKeys.squads.overrides, squadOverridesCodec, {}),
   // Only the actions the user switched off, so one added later stays available
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // Off until the user opts in; configured hooks stay in place either way

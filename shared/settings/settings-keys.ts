@@ -30,6 +30,8 @@ export const settingsKeys = {
   window: {
     // On: the close button hides the window into the tray, so a reply in flight keeps running
     keepInTray: 'window.keepInTray',
+    // On: holds an OS app-suspension blocker while any run or compaction is active
+    preventSleepWhileRunning: 'window.preventSleepWhileRunning',
   },
   chat: {
     defaultModel: 'chat.defaultModel',
@@ -107,6 +109,8 @@ export const settingsKeys = {
   },
   squads: {
     toggles: 'squads.toggles',
+    // Model and effort overrides for built-in squads, keyed by squad id
+    overrides: 'squads.overrides',
   },
   actions: {
     toggles: 'actions.toggles',

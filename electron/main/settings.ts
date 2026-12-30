@@ -15,6 +15,7 @@ import { pickPaths } from './dialogs.js'
 import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
+import { syncSleepBlocker } from './power-save.js'
 import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { bindSettingsStore } from './settings-store.js'
 import { writeSettings } from './settings-write.js'
@@ -90,6 +91,7 @@ export const registerSettings = () => {
   let previous = settings.get().value
   let defaultDir = previous[settingsKeys.workspace.defaultDir]
   let agentOverrides = JSON.stringify(previous[settingsKeys.agents.overrides] ?? null)
+  let squadOverrides = JSON.stringify(previous[settingsKeys.squads.overrides] ?? null)
 
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
@@ -114,6 +116,17 @@ export const registerSettings = () => {
     if (nextOverrides !== agentOverrides) {
       agentOverrides = nextOverrides
       broadcastToWindows(ipcChannels.agents.changed, null)
+    }
+
+    const nextSquadOverrides = JSON.stringify(state.value[settingsKeys.squads.overrides] ?? null)
+
+    if (nextSquadOverrides !== squadOverrides) {
+      squadOverrides = nextSquadOverrides
+      broadcastToWindows(ipcChannels.squads.changed, null)
+    }
+
+    if (changedKeys.includes(settingsKeys.window.preventSleepWhileRunning)) {
+      syncSleepBlocker()
     }
   })
 }

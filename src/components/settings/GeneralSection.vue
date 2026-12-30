@@ -38,6 +38,12 @@ const changeKeepInTray = (value: unknown) => {
   }
 }
 
+const changePreventSleep = (value: unknown) => {
+  if (typeof value === 'boolean') {
+    void setSetting('preventSleepWhileRunning', value)
+  }
+}
+
 const changeModelSwitchWarning = (value: unknown) => {
   if (typeof value === 'boolean') {
     void setSetting('modelSwitchWarning', value)
@@ -125,6 +131,19 @@ const openLogs = () => {
             :model-value="appSettings.keepInTray"
             :aria-labelledby="labelId"
             @change="changeKeepInTray"
+          />
+        </template>
+      </SettingRow>
+
+      <SettingRow
+        :label="$t('settings.preventSleep.label')"
+        :hint="$t('settings.preventSleep.hint')"
+      >
+        <template #default="{ labelId }">
+          <PSwitch
+            :model-value="appSettings.preventSleepWhileRunning"
+            :aria-labelledby="labelId"
+            @change="changePreventSleep"
           />
         </template>
       </SettingRow>

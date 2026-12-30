@@ -7,7 +7,9 @@ import {
   claimRun,
   dropRuntime,
   findRuntime,
+  hasBusySessions,
   isBusy,
+  onBusyStateChange,
   releaseCompaction,
   releaseRun,
   revisionOf,
@@ -58,6 +60,9 @@ describe('chat runtime', () => {
     now.round = { deferStop: () => true } as ModelRound
     expect(abortRun('s-abort-now')).toBe(true)
     expect(now.controller.signal.aborted).toBe(true)
+
+    releaseRun('s-abort', run)
+    releaseRun('s-abort-now', now)
   })
 
   it('aborts a manual compaction and reports idle on an unclaimed conversation', () => {
@@ -121,5 +126,31 @@ describe('chat runtime', () => {
     expect(findRuntime('s-drop')).toBeUndefined()
     // Nothing from the dropped conversation leaks into the next one that reuses the id
     expect(bumpRevision('s-drop')).toBe(1)
+  })
+
+  it('emits busy-state transitions only when overall activity flips between idle and busy', () => {
+    const events: boolean[] = []
+    const stop = onBusyStateChange((busy) => events.push(busy))
+
+    try {
+      expect(hasBusySessions()).toBe(false)
+
+      const first = claimRun('s-busy-1')
+      const second = claimCompaction('s-busy-2')
+
+      expect(hasBusySessions()).toBe(true)
+      expect(events).toEqual([true])
+
+      releaseRun('s-busy-1', first)
+      expect(hasBusySessions()).toBe(true)
+      expect(events).toEqual([true])
+
+      dropRuntime('s-busy-2')
+      expect(hasBusySessions()).toBe(false)
+      expect(events).toEqual([true, false])
+      expect(second.signal.aborted).toBe(true)
+    } finally {
+      stop()
+    }
   })
 })

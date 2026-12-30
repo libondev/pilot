@@ -58,6 +58,7 @@ import { logError, logInfo, registerLogs } from './log.js'
 import { registerMcp, startMcpServers, stopMcpServers } from './mcp/manager.js'
 import { setModelCatalogClient } from './model-catalog.js'
 import { registerModelProviders } from './model-providers.js'
+import { registerSleepBlocker, stopSleepBlocker } from './power-save.js'
 import { codespacesWithActiveWork } from './quit-codespaces.js'
 import { currentSettings } from './settings-store.js'
 import { registerSettings } from './settings.js'
@@ -551,6 +552,7 @@ void app.whenReady().then(async () => {
   registerCliInstall()
   registerDownloads()
   registerSettings()
+  registerSleepBlocker()
   registerCredentials()
   registerModelProviders()
   registerMcp()
@@ -597,6 +599,7 @@ let cleanedUp = false
 let quitStarting = false
 
 const startQuitCleanup = () => {
+  stopSleepBlocker()
   closeTray()
   closeAllPortForwards()
 

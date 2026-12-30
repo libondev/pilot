@@ -45,6 +45,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.cli.label',
     'settings.startup.label',
     'settings.tray.label',
+    'settings.preventSleep.label',
     'settings.modelSwitchWarning.label',
     'settings.afterFailedRun.label',
     'settings.steeringMode.label',
