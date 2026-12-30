@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
       <PInput
         v-model="address"
         size="xs"
-        class="flex-1 min-w-0"
+        class="flex-1 min-w-0 ps-0.75"
         :placeholder="t('browser.address')"
         :input-attrs="{
           'aria-label': t('browser.address'),

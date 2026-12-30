@@ -13,7 +13,16 @@ import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { activeSessionOf } from '../chat-broadcast.js'
 import { logError } from '../log.js'
 import { collect, createConsoleCapture, createNetworkCapture, redactUrl } from './capture.js'
-import { absoluteUrl, attached, detachDebugger, isHttpUrl, loaded, send } from './cdp.js'
+import {
+  absoluteUrl,
+  attached,
+  detachDebugger,
+  isFileUrl,
+  isHttpUrl,
+  isOpenableUrl,
+  loaded,
+  send,
+} from './cdp.js'
 import {
   attachTimeoutMs,
   browserPreferences,
@@ -51,7 +60,7 @@ export const guardBrowserWebview = (
   params: Record<string, string>,
 ) => {
   const src = params.src ?? ''
-  const allowedSrc = src === '' || src === 'about:blank' || isHttpUrl(src)
+  const allowedSrc = src === '' || src === 'about:blank' || isOpenableUrl(src)
 
   if (params.partition !== partition || !allowedSrc) {
     event.preventDefault()
@@ -498,12 +507,27 @@ const reassignTab = (tab: Tab, sessionId: string) => {
   enforceLimit(sessionId)
 }
 
+// A local page may move between local files; a remote page is never handed the filesystem.
+const navigationAllowed = (contents: WebContents, url: string) => {
+  if (isHttpUrl(url)) {
+    return true
+  }
+
+  if (!isFileUrl(url)) {
+    return false
+  }
+
+  const current = contents.getURL()
+
+  return current === '' || current === 'about:blank' || isFileUrl(current)
+}
+
 const guardContents = (tab: Tab) => {
   const contents = contentsOf(tab)
 
   // Popups stay windows so window.opener survives for OAuth / sign-in flows.
   contents.setWindowOpenHandler((details) => {
-    if (!isHttpUrl(details.url)) {
+    if (!navigationAllowed(contents, details.url)) {
       tab.refused = details.url
 
       return { action: 'deny' }
@@ -531,7 +555,7 @@ const guardContents = (tab: Tab) => {
   })
 
   contents.on('will-navigate', (event, url) => {
-    if (isHttpUrl(url)) {
+    if (navigationAllowed(contents, url)) {
       return
     }
 

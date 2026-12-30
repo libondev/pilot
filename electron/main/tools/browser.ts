@@ -49,7 +49,9 @@ const browserSchema = z.object({
   url: z
     .string()
     .optional()
-    .describe('navigate: the page to open. "https://" is added when the value names no scheme.'),
+    .describe(
+      'navigate: the page to open. "https://" is added when the value names no scheme; a file URL or an absolute local path opens that file.',
+    ),
   tab: z
     .string()
     .optional()

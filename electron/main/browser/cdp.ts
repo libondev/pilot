@@ -1,18 +1,30 @@
 import type { WebContents } from 'electron'
+import { isAbsolute } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { messageOf } from '../../../shared/core/guards.js'
 import { withTimeout } from '../../../shared/core/timeout.js'
 import { logError } from '../log.js'
 import { browserWorldId, watchScript } from './page-script.js'
 import { navigationTimeoutMs, settleTimeoutMs } from './types.js'
 
-export const isHttpUrl = (value: string) => {
+const protocolOf = (value: string) => {
   try {
-    const url = new URL(value)
-    return url.protocol === 'http:' || url.protocol === 'https:'
+    return new URL(value).protocol
   } catch {
-    return false
+    return ''
   }
 }
+
+export const isHttpUrl = (value: string) => {
+  const protocol = protocolOf(value)
+
+  return protocol === 'http:' || protocol === 'https:'
+}
+
+export const isFileUrl = (value: string) => protocolOf(value) === 'file:'
+
+/** The pages the built-in browser shows: http, https and local files. */
+export const isOpenableUrl = (value: string) => isHttpUrl(value) || isFileUrl(value)
 
 // "host:8080" reads like a scheme with a colon, but a port number after it marks a host.
 const schemePrefix = /^[a-z][a-z0-9+.-]*:(?!\d)/i
@@ -26,10 +38,15 @@ export const absoluteUrl = (value: string) => {
     throw new Error('navigate needs a URL.')
   }
 
+  // A drive letter's colon reads like a scheme to `schemePrefix`, so the path check comes first.
+  if (isAbsolute(text)) {
+    return pathToFileURL(text).href
+  }
+
   if (schemePrefix.test(text)) {
-    if (!isHttpUrl(text)) {
+    if (!isOpenableUrl(text)) {
       throw new Error(
-        `Only http and https pages open here, and "${text}" is not one. "file:", "javascript:" and browser-internal pages are refused.`,
+        `Only http, https and local file pages open here, and "${text}" is not one. "javascript:" and browser-internal pages are refused.`,
       )
     }
 

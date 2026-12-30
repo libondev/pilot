@@ -217,7 +217,7 @@ export const snapshot = async (input: {
   if (tab.refused) {
     sections.push(
       '',
-      `A navigation to ${tab.refused} was refused: only http and https pages open here.`,
+      `A navigation to ${tab.refused} was refused: only http, https and local file pages open here.`,
     )
   }
 
