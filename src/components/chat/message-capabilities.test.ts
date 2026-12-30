@@ -84,6 +84,19 @@ describe('canContinue and canRegenerate', () => {
     expect(readOnlyIncomplete.canContinue(interrupted)).toBe(false)
   })
 
+  it('keeps fork available while the chat is read-only', () => {
+    const plain = reply('r1')
+    const readOnly = createMessageCapabilities({
+      items: ref([prompt('p1'), plain]),
+      streaming: ref(false),
+      writable: ref(false),
+      editing: ref(false),
+      followUps: ref(false),
+    })
+
+    expect(readOnly.canForkReply(plain)).toBe(true)
+  })
+
   it('offers neither while a reply is still streaming', () => {
     const plain = reply('r1')
     const streaming = createMessageCapabilities({

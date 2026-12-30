@@ -1107,19 +1107,6 @@ onBeforeUnmount(() => {
                 />
 
                 <PButton
-                  v-if="canRegenerate(item)"
-                  icon-only
-                  size="xxs"
-                  variant="ghost"
-                  class="shrink-0"
-                  :disabled="regenerating"
-                  :title="t('chat.regenerate')"
-                  @click="regenerate(item.id)"
-                >
-                  <ITablerRefresh class="text-gray-900" />
-                </PButton>
-
-                <PButton
                   v-if="canForkReply(item)"
                   icon-only
                   size="xxs"
@@ -1130,6 +1117,19 @@ onBeforeUnmount(() => {
                   @click="fork(item.seq)"
                 >
                   <ITablerGitFork class="text-gray-900" />
+                </PButton>
+                
+                <PButton
+                  v-if="canRegenerate(item)"
+                  icon-only
+                  size="xxs"
+                  variant="ghost"
+                  class="shrink-0"
+                  :disabled="regenerating"
+                  :title="t('chat.regenerate')"
+                  @click="regenerate(item.id)"
+                >
+                  <ITablerRefresh class="text-gray-900" />
                 </PButton>
 
                 <span v-if="!isNil(item.durationMs)" class="meta-info-item ms-1 shrink-0">

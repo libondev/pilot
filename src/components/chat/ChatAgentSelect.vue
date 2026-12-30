@@ -24,11 +24,9 @@ const { nameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 const { nameOf: squadNameOf, descriptionOf: squadDescriptionOf } = useSquadCopy()
 
 const chat = useChatSessionContext()
-const activeChat = chat.chat
-const disabled = computed(() => !chat.draft.value || chat.streaming.value)
 
-const agentId = computed(() => activeChat.value?.session.agentId ?? null)
-const squadId = computed(() => activeChat.value?.session.squadId ?? null)
+const agentId = computed(() => chat.chat.value?.session.agentId ?? null)
+const squadId = computed(() => chat.chat.value?.session.squadId ?? null)
 
 const selectableAgents = computed(() =>
   props.agentRows.filter((row) => !row.error && !row.shadowedBy && isBuiltinAgentEnabled(row)),
@@ -179,7 +177,6 @@ const change = (value: unknown) => {
     :search-placeholder="t('chat.mention.search')"
     :model-value="selectedValue"
     :options="options"
-    :disabled="disabled"
     :title="t('chat.agent.hint')"
     @update:model-value="change"
   >

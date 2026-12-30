@@ -74,7 +74,8 @@ export const createMessageCapabilities = ({
   const canContinue = (item: ChatMessage) =>
     isLastReply(item) && writable.value && isIncompleteReply(item)
 
-  const canForkReply = (item: ChatMessage) => hasReplyText(item) && writable.value
+  /** A fork copies into a new chat and leaves the original untouched, so it works on an archived one too. */
+  const canForkReply = (item: ChatMessage) => hasReplyText(item)
 
   /** Not while the box holds an edit: the chips belong to the answer that just ended. */
   const canShowSuggestions = (item: ChatMessage) =>

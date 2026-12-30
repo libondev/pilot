@@ -25,8 +25,10 @@ defineProps<{
       :message-id="messageId"
     />
 
-    <template v-if="$slots.footer" #footer>
-      <slot name="footer" />
+    <template #footer>
+      <div class="min-h-6">
+        <slot name="footer" />
+      </div>
     </template>
   </PBubble>
 </template>

@@ -45,8 +45,6 @@ const prefixIcon = computed(() => {
     : markRaw(ITablerFolder)
 })
 
-const disabled = computed(() => !chat.draft.value || chat.streaming.value || chat.switching.value)
-
 const iconOf = (container: ChatContainer) => {
   if (isRemoteContainer(container)) {
     return markRaw(ITablerTerminal2)
@@ -114,7 +112,6 @@ const change = (value: unknown) => {
     :search-placeholder="t('chat.mention.search')"
     :model-value="currentContainerId"
     :options="options"
-    :disabled="disabled"
     :title="t('chat.workspaceSwitch.change')"
     @update:model-value="change"
   >

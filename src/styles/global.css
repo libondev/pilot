@@ -53,6 +53,7 @@ pre,
 
 .pxd-form-item--head {
   min-height: 1rem;
+  line-height: 1rem;
 }
 
 .pxd-disclosure--trigger {

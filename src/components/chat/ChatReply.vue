@@ -164,7 +164,7 @@ const galleryProps = (entries: readonly PartEntry[]) => {
 </script>
 
 <template>
-  <div v-if="blocks.length || sources.length" class="chat-reply flex flex-col gap-1 max-w-full">
+  <div v-if="blocks.length || sources.length" class="chat-reply flex flex-col gap-1.5 max-w-full">
     <template v-for="block in blocks" :key="block.key">
       <ChatStepBatch
         v-if="block.kind === 'steps'"
