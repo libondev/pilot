@@ -1,5 +1,17 @@
+import type { MarkdownDocument } from 'comark'
 import { describe, expect, it } from 'vite-plus/test'
-import { splitStreamingMarkdown, STREAM_BLOCK_THRESHOLD } from './split-blocks.js'
+import {
+  sameFrozenTexts,
+  splitStreamingMarkdown,
+  STREAM_BLOCK_THRESHOLD,
+  trailingBlockKind,
+} from './split-blocks.js'
+
+const docOf = (nodes: MarkdownDocument['nodes']): MarkdownDocument => ({
+  nodes,
+  frontmatter: {},
+  meta: {},
+})
 
 describe('splitStreamingMarkdown', () => {
   it('keeps short markdown intact', () => {
@@ -55,5 +67,45 @@ describe('splitStreamingMarkdown', () => {
 
     expect(result.frozen).toEqual([intro])
     expect(result.tail).toBe(openCode)
+  })
+})
+
+describe('trailingBlockKind', () => {
+  it('classifies trailing headings and horizontal rules', () => {
+    for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+      expect(
+        trailingBlockKind(
+          docOf([
+            ['p', {}, 'intro'],
+            [tag, {}, 'title'],
+          ]),
+        ),
+      ).toBe('heading')
+    }
+
+    expect(
+      trailingBlockKind(
+        docOf([
+          ['p', {}, 'intro'],
+          ['hr', {}],
+        ]),
+      ),
+    ).toBe('hr')
+  })
+
+  it('returns undefined for empty documents and other trailing blocks', () => {
+    expect(trailingBlockKind(docOf([]))).toBeUndefined()
+    expect(trailingBlockKind(docOf([['p', {}, 'text']]))).toBeUndefined()
+    expect(trailingBlockKind(docOf([['ul', {}, ['li', {}, 'item']]]))).toBeUndefined()
+    expect(trailingBlockKind(docOf([['pre', {}, 'code']]))).toBeUndefined()
+  })
+})
+
+describe('sameFrozenTexts', () => {
+  it('matches identical chunk arrays and detects length or content changes', () => {
+    expect(sameFrozenTexts([], [])).toBe(true)
+    expect(sameFrozenTexts(['a', 'b'], ['a', 'b'])).toBe(true)
+    expect(sameFrozenTexts(['a'], ['a', 'b'])).toBe(false)
+    expect(sameFrozenTexts(['a', 'b'], ['a', 'c'])).toBe(false)
   })
 })

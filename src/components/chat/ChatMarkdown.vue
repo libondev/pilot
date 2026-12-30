@@ -13,7 +13,12 @@ import {
   parseStaticMarkdown,
   primeStaticMarkdownCache,
 } from './markdown/parser.js'
-import { splitStreamingMarkdown } from './markdown/split-blocks.js'
+import {
+  sameFrozenTexts,
+  splitStreamingMarkdown,
+  trailingBlockKind,
+  type FrozenBlockTrail,
+} from './markdown/split-blocks.js'
 
 const props = defineProps<{
   value: string
@@ -29,13 +34,21 @@ const shown = useThrottleMarkdownRender(
   () => props.streaming === true,
 )
 
+type FrozenChunk = {
+  ast: MarkdownAst
+  ends?: FrozenBlockTrail
+}
+
+const toFrozenChunks = (docs: readonly MarkdownAst[]): FrozenChunk[] =>
+  docs.flatMap((ast) => (ast.nodes.length ? [{ ast, ends: trailingBlockKind(ast) }] : []))
+
 const initialStreaming = props.streaming === true
 const initialText = shown.value.trim()
 const initialTree = initialStreaming ? null : (getCachedMarkdown(initialText) ?? null)
 const tree = shallowRef<MarkdownAst | null>(initialTree)
-const frozenTrees = shallowRef<MarkdownAst[]>([])
+const frozenChunks = shallowRef<FrozenChunk[]>([])
 
-const fallbackRef = shallowRef<HTMLElement>()
+const rootRef = shallowRef<HTMLElement>()
 const observeTarget = shallowRef<HTMLElement>()
 let streamingParser: ComarkParseFn | undefined
 let renderedText = initialTree ? initialText : undefined
@@ -60,7 +73,7 @@ const flushDeferred = () => {
     if (pending.seq === requestSeq) {
       frozenTexts = []
       frozenCache = []
-      frozenTrees.value = []
+      frozenChunks.value = []
       tree.value = result
     }
   })
@@ -76,7 +89,7 @@ useIntersectionObserver(
   { rootMargin: `${PARSE_MARGIN_PX}px` },
 )
 
-const armFallback = (el: HTMLElement) => {
+const armDeferred = (el: HTMLElement) => {
   if (!deferredPending) {
     return
   }
@@ -99,8 +112,8 @@ const scheduleDeferred = (trimmed: string, seq: number) => {
     return
   }
 
-  if (fallbackRef.value) {
-    armFallback(fallbackRef.value)
+  if (rootRef.value) {
+    armDeferred(rootRef.value)
   }
 }
 
@@ -128,7 +141,7 @@ const render = (raw: string, streaming: boolean) => {
       renderedStreaming = false
       frozenTexts = []
       frozenCache = []
-      frozenTrees.value = []
+      frozenChunks.value = []
       tree.value = cached
       return
     }
@@ -146,10 +159,10 @@ const render = (raw: string, streaming: boolean) => {
   const { frozen, tail } = splitStreamingMarkdown(trimmed)
 
   if (!frozen.length) {
-    if (frozenTrees.value.length) {
+    if (frozenChunks.value.length) {
       frozenTexts = []
       frozenCache = []
-      frozenTrees.value = []
+      frozenChunks.value = []
     }
 
     void streamingParser!(tail, { streaming: true }).then((result) => {
@@ -165,6 +178,15 @@ const render = (raw: string, streaming: boolean) => {
   lastStreamedText = ''
   lastStreamedDoc = null
 
+  if (sameFrozenTexts(frozen, frozenTexts) && frozenCache.length === frozen.length) {
+    void streamingParser!(tail, { streaming: true }).then((nextTail) => {
+      if (seq === requestSeq) {
+        tree.value = nextTail
+      }
+    })
+    return
+  }
+
   const prefixTasks = frozen.map((chunk, index) => {
     if (index < frozenTexts.length && frozenTexts[index] === chunk && frozenCache[index]) {
       return Promise.resolve(frozenCache[index]!)
@@ -178,16 +200,16 @@ const render = (raw: string, streaming: boolean) => {
       if (seq === requestSeq) {
         frozenTexts = frozen
         frozenCache = nextFrozen
-        frozenTrees.value = nextFrozen
+        frozenChunks.value = toFrozenChunks(nextFrozen)
         tree.value = nextTail
       }
     },
   )
 }
 
-watch(fallbackRef, (el) => {
+watch(rootRef, (el) => {
   if (el) {
-    armFallback(el)
+    armDeferred(el)
   }
 })
 
@@ -202,7 +224,7 @@ watch(
 onUnmounted(() => {
   if (
     props.streaming &&
-    !frozenTrees.value.length &&
+    !frozenChunks.value.length &&
     lastStreamedDoc &&
     lastStreamedText === renderedText
   ) {
@@ -220,48 +242,33 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <template v-if="frozenTrees.length">
-    <Suspense v-for="(frozenTree, index) in frozenTrees" :key="index">
-      <MarkdownDocument
-        class="chat-markdown"
-        :class="{ 'chat-markdown--compact': compact }"
-        :data-chat-find-body="searchable ? '' : undefined"
-        :value="frozenTree"
-        :streaming="false"
-        :components="markdownComponents"
-      />
-    </Suspense>
-  </template>
-
-  <Suspense v-if="tree">
-    <MarkdownDocument
-      class="chat-markdown"
-      :class="{ 'chat-markdown--compact': compact }"
-      :data-chat-find-body="searchable ? '' : undefined"
-      :value="tree"
-      :streaming="streaming"
-      :components="markdownComponents"
-    />
-
-    <template #fallback>
-      <span
-        class="chat-markdown whitespace-pre-wrap"
-        :class="{ 'chat-markdown--compact': compact }"
-        :data-chat-find-body="searchable ? '' : undefined"
-      >
-        {{ shown }}
-      </span>
-    </template>
-  </Suspense>
-
-  <span
-    v-else
-    ref="fallbackRef"
-    class="chat-markdown whitespace-pre-wrap"
+  <div
+    ref="rootRef"
+    class="chat-markdown"
     :class="{ 'chat-markdown--compact': compact }"
     :data-chat-find-body="searchable ? '' : undefined"
-    >{{ shown }}</span
   >
+    <template v-if="frozenChunks.length">
+      <Suspense v-for="(chunk, index) in frozenChunks" :key="index">
+        <MarkdownDocument
+          :data-ends="chunk.ends"
+          :value="chunk.ast"
+          :streaming="false"
+          :components="markdownComponents"
+        />
+      </Suspense>
+    </template>
+
+    <Suspense v-if="tree">
+      <MarkdownDocument :value="tree" :streaming="streaming" :components="markdownComponents" />
+
+      <template #fallback>
+        <span v-if="!frozenChunks.length" class="whitespace-pre-wrap">{{ shown }}</span>
+      </template>
+    </Suspense>
+
+    <span v-else class="whitespace-pre-wrap">{{ shown }}</span>
+  </div>
 </template>
 
 <style lang="postcss">
@@ -370,6 +377,10 @@ onUnmounted(() => {
   margin-block-start: 1em;
 }
 
+.chat-markdown > [data-ends='heading'] + .comark-content > :first-child {
+  margin-block-start: 1em;
+}
+
 .chat-markdown ul,
 .chat-markdown ol,
 .chat-markdown details,
@@ -386,6 +397,10 @@ onUnmounted(() => {
 .chat-markdown table {
   margin-block-start: var(--typeset-flow);
   margin-block-end: 0;
+}
+
+.chat-markdown > [data-ends='hr'] + .comark-content > :is(h1, h2, h3, h4):first-child {
+  margin-block-start: var(--typeset-flow);
 }
 
 .chat-markdown h1 code,

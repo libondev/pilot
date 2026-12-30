@@ -1,5 +1,30 @@
+import type { MarkdownDocument } from 'comark'
+
 /** Below this length a full streaming re-parse is cheap enough to keep as a single AST. */
 export const STREAM_BLOCK_THRESHOLD = 2000
+
+export type FrozenBlockTrail = 'heading' | 'hr'
+
+const headingTags = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+
+/** Classifies a chunk's trailing node so cross-chunk heading/hr spacing matches a single AST. */
+export const trailingBlockKind = (doc: MarkdownDocument): FrozenBlockTrail | undefined => {
+  const last = doc.nodes.at(-1)
+
+  if (!Array.isArray(last) || typeof last[0] !== 'string') {
+    return undefined
+  }
+
+  if (headingTags.has(last[0])) {
+    return 'heading'
+  }
+
+  return last[0] === 'hr' ? 'hr' : undefined
+}
+
+/** Returns true when two frozen chunk text lists match element-for-element. */
+export const sameFrozenTexts = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && left.every((chunk, index) => chunk === right[index])
 
 const fenceOpenPattern = /^ {0,3}(`{3,}|~{3,})/
 const mathFencePattern = /^ {0,3}\$\$\s*$/
