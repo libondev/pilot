@@ -2,6 +2,7 @@
 import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
+import PScrollArea from 'pxd/components/scroll-area'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, defineAsyncComponent, markRaw, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
@@ -405,6 +406,8 @@ const { renaming, renameText, renameInput, beginRename, cancelRename, commitRena
     },
   })
 
+const treeArea = shallowRef<InstanceType<typeof PScrollArea>>()
+
 // A row menu opens at the pointer, so it is a manual popover rather than one trigger per row.
 const menu = shallowRef<InstanceType<typeof PPopover>>()
 const menuTarget = shallowRef('')
@@ -783,6 +786,7 @@ const confirmMenu = () => {
     </div>
 
     <PScrollArea
+      ref="treeArea"
       class="flex-1 min-h-0"
       content-class="px-2 pbe-2"
       fader-direction="vertical"
@@ -794,6 +798,8 @@ const confirmMenu = () => {
         v-model:expanded-keys="expandedKeys"
         :data="tree"
         :model-value="activeId ? sessionValue(activeId) : null"
+        virtual
+        :scroll-target="treeArea?.contentEl ?? null"
         :indent="0"
         expand-only
         item-class="group"
