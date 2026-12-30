@@ -51,8 +51,10 @@ const summaryText = (todos: readonly ChatTodo[]) => {
   return `Plan updated: ${todos.length} step${todos.length === 1 ? '' : 's'} (${parts.join(', ')}).`
 }
 
+export const todoListName = 'todo_list'
+
 export const todoListModule = defineTool({
-  name: 'todo_list',
+  name: todoListName,
   label: 'Update the plan',
   // On demand: the guideline still names it, so a plan costs one search and only when it is wanted
   description: [

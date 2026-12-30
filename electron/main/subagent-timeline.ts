@@ -51,6 +51,7 @@ const childRunActivity = (
   return {
     id: run.id,
     laneId: `member:${child.agentName}`,
+    sessionId: child.id,
     kind: 'task',
     title: child.title,
     text: run.content || run.error || '',
@@ -110,6 +111,7 @@ const buildOrdinaryTimeline = async (
       activities.push({
         id: child.id,
         laneId,
+        sessionId: child.id,
         kind: 'task',
         title: child.title,
         text: '',
@@ -346,6 +348,17 @@ const buildSharedTimeline = async (
   }
 
   const childById = new Map(children.map((child) => [child.id, child] as const))
+  const childSessionIdOf = (entry: SharedBoardEntry): string | undefined => {
+    if (entry.threadId && childById.has(entry.threadId)) {
+      return entry.threadId
+    }
+
+    if (entry.authorSessionId && childById.has(entry.authorSessionId)) {
+      return entry.authorSessionId
+    }
+
+    return undefined
+  }
   const childRunsByDispatch = new Map<
     number,
     { child: ChatSubagentSummary; runs: ChatMessageRun[] }
@@ -398,9 +411,11 @@ const buildSharedTimeline = async (
     const delivered = terminalKind !== undefined && sourceSpan !== undefined
     const incremental =
       entry.kind === 'result' && entry.outcome === 'completed' && sourceSpan?.hasRunContent === true
+    const childSessionId = childSessionIdOf(entry)
     const event: SubagentActivity = {
       id: entry.id,
       laneId: delivered ? 'leader' : author.id,
+      ...(childSessionId ? { sessionId: childSessionId } : {}),
       kind: terminalKind ?? entry.kind,
       text: incremental ? '' : entry.body,
       startedAt: entry.createdAt,
@@ -433,6 +448,7 @@ const buildSharedTimeline = async (
         return {
           id: run.id,
           laneId,
+          sessionId: dispatched.child.id,
           kind: 'task',
           title: dispatched.child.title,
           text: run.content || run.error || '',
@@ -458,6 +474,7 @@ const buildSharedTimeline = async (
     const work: SubagentActivity = {
       id: workId,
       laneId,
+      ...(childSessionId ? { sessionId: childSessionId } : {}),
       kind: 'task',
       text: entry.body,
       startedAt: entry.createdAt,

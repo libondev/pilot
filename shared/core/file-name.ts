@@ -5,11 +5,6 @@ import { pathSegmentsOf } from './path-text.js'
  * the folder before it, not an empty name. */
 export const fileNameOf = (path: string) => pathSegmentsOf(path).pop() ?? path
 
-const entityIdPattern = /^[A-Za-z0-9_-]{1,64}$/
-
-export const isEntityId = (value: unknown): value is string =>
-  typeof value === 'string' && entityIdPattern.test(value)
-
 const entitySlug = (value: string) =>
   value
     .toLowerCase()

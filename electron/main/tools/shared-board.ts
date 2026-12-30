@@ -13,7 +13,7 @@ export const sharedBoardModule = defineTool({
   group: 'chat',
   defaultMode: 'always',
   description:
-    'Read or post concise updates on the current conversation’s append-only shared board. Mention `@<agent-id>` or `@leader` in the body to wake that teammate.',
+    'Read or post concise updates on the current conversation’s append-only shared board. Mention `@<agent-id>` (or `@<agent-id>#<n>` when multiple instances of a role exist) or `@leader` in the body to wake that teammate.',
   schema: z.object({
     action: z
       .enum(['read', 'post'])
@@ -33,7 +33,9 @@ export const sharedBoardModule = defineTool({
     body: z
       .string()
       .optional()
-      .describe('Message body for post. Use `@<agent-id>` or `@leader` to wake a teammate.'),
+      .describe(
+        'Message body for post. Use `@<agent-id>`, `@<agent-id>#<n>` (for multi-instance roles), or `@leader` to wake a teammate.',
+      ),
   }),
   execute: async (params, host) => {
     if (!host.shared) {
@@ -49,6 +51,7 @@ export const sharedBoardModule = defineTool({
           return textResult('No shared board entries.')
         }
 
+        const handles = host.shared.board.handles?.()
         const hasMore = fetched.length > limit
         const entries = hasMore ? fetched.slice(0, limit) : fetched
         const lines = entries.map((entry) => {
@@ -56,8 +59,17 @@ export const sharedBoardModule = defineTool({
             entries.length > 1 && entry.body.length > maxPreviewBodyLength
               ? `${entry.body.slice(0, maxPreviewBodyLength)}... [truncated; read full #${entry.seq} with from_seq=${entry.seq}, limit=1]`
               : entry.body
+          const authorHandle = entry.authorSessionId
+            ? handles?.get(entry.authorSessionId)
+            : undefined
+          const dispatchHandle =
+            entry.kind === 'dispatch' && entry.threadId ? handles?.get(entry.threadId) : undefined
+          const author = authorHandle
+            ? `${entry.authorName || 'System'} (@${authorHandle})`
+            : entry.authorName || 'System'
+          const kindLabel = dispatchHandle ? `${entry.kind} → @${dispatchHandle}` : entry.kind
 
-          return `#${entry.seq} [${entry.kind}] ${entry.authorName || 'System'} (${entry.createdAt}): ${preview}`
+          return `#${entry.seq} [${kindLabel}] ${author} (${entry.createdAt}): ${preview}`
         })
 
         if (hasMore) {

@@ -209,17 +209,21 @@ describe('subagent-timeline', () => {
     const updateActivity = timeline.activities.find((entry) => entry.id === update.id)
 
     expect(noteActivity?.laneId).toBe('leader')
+    expect(noteActivity?.sessionId).toBeUndefined()
+    expect(dispatchActivity?.sessionId).toBe(childId)
     expect(dispatchActivity?.status).toBe('running')
     expect(dispatchActivity?.endedAt).toBeUndefined()
     expect(dispatchActivity?.open).toBeUndefined()
     expect(workActivity).toMatchObject({
       laneId: 'member:worker',
+      sessionId: childId,
       kind: 'task',
       startedAt: dispatch.createdAt,
       status: 'running',
       open: true,
       from: dispatch.id,
     })
+    expect(updateActivity?.sessionId).toBe(childId)
     expect(updateActivity?.targetLaneIds).toEqual(['leader'])
     expect(updateActivity?.from).toBe(workActivity?.id)
 
@@ -246,6 +250,7 @@ describe('subagent-timeline', () => {
     expect(errorActivity).toMatchObject({
       laneId: 'leader',
       authorLaneId: 'member:worker',
+      sessionId: childId,
       kind: 'error',
       text: 'Build failed',
       status: 'error',
@@ -370,6 +375,7 @@ describe('subagent-timeline', () => {
     expect(timeline.activities.filter((entry) => entry.kind === 'task')).toHaveLength(2)
     expect(firstSpan).toMatchObject({
       laneId: 'member:worker',
+      sessionId: childId,
       kind: 'task',
       title: 'Implement patch',
       text: 'first review',
@@ -380,6 +386,7 @@ describe('subagent-timeline', () => {
     })
     expect(secondSpan).toMatchObject({
       laneId: 'member:worker',
+      sessionId: childId,
       kind: 'task',
       text: 'second review',
       startedAt: '2026-01-01T00:10:00.000Z',
@@ -528,6 +535,7 @@ describe('subagent-timeline', () => {
     expect(deliveredActivity).toMatchObject({
       laneId: 'leader',
       authorLaneId: 'member:worker',
+      sessionId: childId,
       kind: 'result',
       text: '',
       files: ['a.ts', 'b.ts'],
@@ -558,6 +566,7 @@ describe('subagent-timeline', () => {
     expect(abortedActivity).toMatchObject({
       laneId: 'leader',
       authorLaneId: 'member:worker',
+      sessionId: childId,
       kind: 'aborted',
       text: '@leader stopped while running',
       status: 'interrupted',
@@ -623,6 +632,7 @@ describe('subagent-timeline', () => {
       targetLaneIds: ['leader'],
       from: `${dispatch.id}:work`,
     })
+    expect(resultActivity?.sessionId).toBeUndefined()
     expect(resultActivity?.files).toBeUndefined()
   })
 
@@ -682,5 +692,6 @@ describe('subagent-timeline', () => {
       targetLaneIds: ['leader'],
       from: `${dispatch.id}:work`,
     })
+    expect(abortedActivity?.sessionId).toBeUndefined()
   })
 })

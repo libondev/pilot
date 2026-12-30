@@ -42,11 +42,14 @@ export type SubagentHostFactoryInput = {
   attachChildSession?: (callId: string, childSessionId: string) => void
 }
 
+export const defaultMaxConcurrentSubagents = 8
+
 type SubagentManagerDeps = {
   queueActions: ChatQueueActions
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
   notifyParent?: (parentId: string, prompt: string, display: string) => Promise<void>
+  maxConcurrentSubagents?: number
 }
 
 const defaultWaitTimeoutMs = 300_000
@@ -58,7 +61,10 @@ const escapeClosingResultTag = (value: string): string =>
     '&lt;/$1$2&gt;',
   )
 
-const buildBackgroundReportPrompt = (results: readonly SubagentSpawnResult[]) => {
+const buildBackgroundReportPrompt = (
+  results: readonly SubagentSpawnResult[],
+  remainingRunning = 0,
+) => {
   const names = [...new Set(results.map((item) => item.agentName))]
   const display = `[${names.join(', ')}] Background ${results.length === 1 ? 'task' : 'tasks'} finished`
   const blocks = results.map((item) => {
@@ -69,12 +75,16 @@ const buildBackgroundReportPrompt = (results: readonly SubagentSpawnResult[]) =>
 
     return `  <subagent-result id="${id}" agent="${name}" status="${status}">\n${body}\n  </subagent-result>`
   })
+  const reminder =
+    remainingRunning > 0
+      ? `Background subagent task(s) finished (${remainingRunning} other background ${remainingRunning === 1 ? 'task is' : 'tasks are'} still running — you will be notified when they finish). React to any failures or findings now, or let the remaining work continue.`
+      : 'Background subagent task(s) finished. Synthesize the results or take the next step for the user.'
   const prompt = [
     '<subagent-results>',
     ...blocks,
     '</subagent-results>',
     '<system-reminder>',
-    'Background subagent task(s) finished. Synthesize the results or take the next step for the user.',
+    reminder,
     '</system-reminder>',
   ].join('\n')
 
@@ -157,6 +167,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   const pendingBgByParent = new Map<string, Set<string>>()
   const settledBgByParent = new Map<string, Map<string, SubagentSpawnResult>>()
   const parentWatchers = new Map<string, () => void>()
+  const flushingParents = new Set<string>()
 
   const dropParentWatcher = (parentId: string) => {
     const stop = parentWatchers.get(parentId)
@@ -174,24 +185,11 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   }
 
   const maybeFlushBackgroundReports = (parentId: string) => {
-    if (!deps.notifyParent) {
+    if (!deps.notifyParent || flushingParents.has(parentId) || isBusy(parentId)) {
       return
     }
 
     const pending = pendingBgByParent.get(parentId)
-
-    if (pending) {
-      for (const childId of pending) {
-        if (isBusy(childId)) {
-          return
-        }
-      }
-    }
-
-    if (isBusy(parentId)) {
-      return
-    }
-
     const settled = settledBgByParent.get(parentId)
 
     if (!settled?.size) {
@@ -203,19 +201,29 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     }
 
     const results = [...settled.values()]
+    const remainingRunning = pending ? [...pending].filter((childId) => isBusy(childId)).length : 0
 
-    pendingBgByParent.delete(parentId)
     settledBgByParent.delete(parentId)
-    dropParentWatcher(parentId)
 
-    const { prompt, display } = buildBackgroundReportPrompt(results)
+    if (!pending?.size) {
+      dropParentWatcher(parentId)
+    }
 
-    void deps.notifyParent(parentId, prompt, display).catch((error) => {
-      logWarn('shared', 'failed to notify parent of background subagent completion', {
-        parentId,
-        error: messageOf(error),
+    const { prompt, display } = buildBackgroundReportPrompt(results, remainingRunning)
+
+    flushingParents.add(parentId)
+    void deps
+      .notifyParent(parentId, prompt, display)
+      .catch((error) => {
+        logWarn('shared', 'failed to notify parent of background subagent completion', {
+          parentId,
+          error: messageOf(error),
+        })
       })
-    })
+      .finally(() => {
+        flushingParents.delete(parentId)
+        maybeFlushBackgroundReports(parentId)
+      })
   }
 
   const ensureParentWatcher = (parentId: string) => {
@@ -296,6 +304,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     const child = assertChildOf(parentSessionId, childId)
 
     if (!isBusy(childId)) {
+      untrackBackground(parentSessionId, childId)
+
       return extractResult(child, 'done')
     }
 
@@ -390,7 +400,18 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           throw new Error(`Agent "${agentId}" is not in the current delegation roster. ${hint}`)
         }
 
-        const targetModelRef = member.agent.model
+        const maxConcurrent = deps.maxConcurrentSubagents ?? defaultMaxConcurrentSubagents
+        const runningCount = listSubagentSummaries(parent.id).filter(
+          (entry) => entry.running,
+        ).length
+
+        if (runningCount >= maxConcurrent) {
+          throw new Error(
+            `Cannot spawn another subagent: ${runningCount} subagent(s) are already running (limit: ${maxConcurrent}). Wait for an active subagent to finish or stop one before delegating again.`,
+          )
+        }
+
+        const targetModelRef = member.model !== undefined ? member.model : member.agent.model
         let found = targetModelRef ? findProviderModel([...input.providers], targetModelRef) : null
 
         if (!found || found.provider.disabled === true) {
@@ -405,12 +426,13 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         }
 
         const levels = found.model.thinkingLevels ?? []
+        const targetEffort = member.effort !== undefined ? member.effort : member.agent.effort
         let effort: ChatEffortLevel
 
-        if (member.agent.effort !== null) {
+        if (targetEffort !== null) {
           effort = levels.length
-            ? clampEffortLevel(member.agent.effort, levels)
-            : member.agent.effort === 'default'
+            ? clampEffortLevel(targetEffort, levels)
+            : targetEffort === 'default'
               ? 'default'
               : 'off'
         } else {
@@ -422,7 +444,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           (input.squadContext.squad?.members.some((entry) => entry.agentId === agentId) ?? false)
         const agentTools = buildChildToolSnapshot(member.agent)
         const resolvedTitle = title?.trim() || `[${member.agent.name}] ${titleFromPrompt(prompt)}`
-        const brief = buildSharedBrief(parent.id)
+        const brief = buildSharedBrief(parent.id, listSubagentSummaries(parent.id))
         const childPrompt = brief ? `${brief}\n\n${prompt}` : prompt
         const childId = randomUUID()
         const runId = randomUUID()
@@ -498,11 +520,75 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         })
       },
 
+      resume: async ({ subagentId, agentId, prompt, background, parentToolCallId, signal }) => {
+        const child = assertChildOf(parent.id, subagentId)
+
+        if (agentId && child.agentId !== agentId) {
+          throw new Error(
+            `Subagent "${child.id}" belongs to "${child.agentId ?? 'unknown'}", not "${agentId}". Omit "subagent_id" to start a new "${agentId}" session.`,
+          )
+        }
+
+        // Refusing a busy child prevents waitForChild from resolving on the in-flight turn before a queued prompt drains.
+        if (isBusy(child.id)) {
+          throw new Error(
+            `Subagent "${child.id}" is currently running. Use \`subagent\` ("steer", "follow_up", or "wait") to guide or wait on it, or omit "subagent_id" to start a parallel instance.`,
+          )
+        }
+
+        const maxConcurrent = deps.maxConcurrentSubagents ?? defaultMaxConcurrentSubagents
+        const runningCount = listSubagentSummaries(parent.id).filter(
+          (entry) => entry.running,
+        ).length
+
+        if (runningCount >= maxConcurrent) {
+          throw new Error(
+            `Cannot continue subagent: ${runningCount} subagent(s) are already running (limit: ${maxConcurrent}). Wait for an active subagent to finish or stop one before delegating again.`,
+          )
+        }
+
+        untrackBackground(parent.id, child.id)
+
+        // Use send() so a concurrent race hits claimRun's busy error instead of silently queueing,
+        // and omit <shared-brief> / duplicate dispatch entries to keep prefix caching and timeline spans intact.
+        await deps.queueActions.send(child.id, prompt, [], undefined)
+
+        if (parentToolCallId) {
+          input.attachChildSession?.(parentToolCallId, child.id)
+        }
+
+        if (background === true) {
+          trackBackground(parent.id, child.id)
+
+          const resolvedAgentId = child.agentId ?? agentId ?? ''
+          const agentName = child.subagentName ?? (resolvedAgentId || 'Member')
+
+          return {
+            id: child.id,
+            agentId: resolvedAgentId,
+            agentName,
+            status: 'running',
+            text: `Continued background task for ${agentName} (${resolvedAgentId || child.id}).\nSubagent ID: ${child.id}\nUse the \`subagent\` tool with actions "read", "wait", "steer", "follow_up", or "stop" to monitor or guide it.`,
+            steps: 0,
+            files: [],
+          }
+        }
+
+        return waitForChild(parent.id, child.id, {
+          signal: signal ?? input.signal,
+          abortChildOnSignal: true,
+        })
+      },
+
       list: (): readonly ChatSubagentSummary[] => listSubagentSummaries(parent.id),
 
       read: (childId: string, fromSeq = 1): SubagentReadResult => {
         const child = assertChildOf(parent.id, childId)
-        untrackBackground(parent.id, childId)
+
+        if (!isBusy(childId)) {
+          untrackBackground(parent.id, childId)
+        }
+
         const summary = listSubagentSummaries(parent.id).find((entry) => entry.id === childId)
         let status: SubagentReadResult['status'] = 'idle'
 
@@ -622,6 +708,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         settled.set(child.id, result)
       }
 
+      ensureParentWatcher(parentId)
       maybeFlushBackgroundReports(parentId)
     }
   }
@@ -629,6 +716,14 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   return {
     forParent,
     recordSettled,
+    trackChild: (parentId: string, childId: string) => {
+      if (deps.readSession(parentId)) {
+        trackBackground(parentId, childId)
+      }
+    },
+    untrackChild: (parentId: string, childId: string) => untrackBackground(parentId, childId),
+    isTracked: (parentId: string, childId: string) =>
+      Boolean(pendingBgByParent.get(parentId)?.has(childId)),
     markReportedByBoard: (parentId: string, childId: string) =>
       untrackBackground(parentId, childId),
     clearPending,

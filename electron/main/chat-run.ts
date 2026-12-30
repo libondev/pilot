@@ -58,13 +58,17 @@ import {
 } from '../../shared/chat/prompt-updates.js'
 import {
   appendSharedNote,
+  createSharedTask,
   deleteSharedNote,
+  deleteSharedTask,
   dispatchSeqOfThread,
   listSharedBoard,
   listSharedNotes,
+  listSharedTasks,
   normalizeBoardBody,
   postSharedBoard,
   readSharedNote,
+  updateSharedTask,
   writeSharedNote,
 } from '../../shared/chat/shared-store.js'
 import { clearToolIntents, recordToolIntents } from '../../shared/chat/tool-intents.js'
@@ -81,10 +85,12 @@ import {
 } from '../../shared/providers/model-runtime.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { multiInstanceHandles } from '../../shared/squads/mentions.js'
 import {
   delegateName,
   sharedBoardName,
   sharedNoteName,
+  sharedTaskName,
   subagentName,
 } from '../../shared/tools/delegate.js'
 import { buildMentionedAgentsContext } from './agent-context.js'
@@ -102,6 +108,7 @@ import {
   emitSession,
   emitSharedBoard,
   emitSharedNotes,
+  emitSharedTasks,
   emitState,
   flushRunDeltas,
   isBeingViewed,
@@ -216,6 +223,7 @@ import {
   toolReplayOf,
 } from './tools/index.js'
 import { readSessionName } from './tools/read-session.js'
+import { todoListName } from './tools/todo-list.js'
 import { callersOfTool } from './tools/types.js'
 import { hostEnvironmentOf } from './workspace/environment.js'
 
@@ -1265,8 +1273,29 @@ const executeRun = async (
             return deleted
           },
         },
+        tasks: {
+          list: () => listSharedTasks(rootSessionId),
+          create: (input) => {
+            const result = createSharedTask(rootSessionId, input)
+            emitSharedTasks(rootSessionId)
+            return result
+          },
+          update: (taskId, patch) => {
+            const result = updateSharedTask(rootSessionId, taskId, patch)
+            emitSharedTasks(rootSessionId)
+            return result
+          },
+          delete: (taskId) => {
+            const deleted = deleteSharedTask(rootSessionId, taskId)
+            if (deleted) {
+              emitSharedTasks(rootSessionId)
+            }
+            return deleted
+          },
+        },
         board: {
           list: (fromSeq, limit) => listSharedBoard(rootSessionId, fromSeq, limit),
+          handles: () => multiInstanceHandles(listSubagentSummaries(rootSessionId)),
           post: async (kind, body) => {
             const authorName =
               session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
@@ -1413,8 +1442,10 @@ const executeRun = async (
 
     const excludeTools: string[] = []
 
-    if (!shared) {
-      excludeTools.push(sharedNoteName, sharedBoardName)
+    if (shared) {
+      excludeTools.push(todoListName)
+    } else {
+      excludeTools.push(sharedNoteName, sharedTaskName, sharedBoardName)
     }
 
     if (isChild) {
@@ -1716,7 +1747,7 @@ const executeRun = async (
           inSquad || isChild || activeRoster.length > 0 || listSubagentSummaries(id).length > 0
         const unlockable = [
           ...(sharedNow && !inSquad && !isChild
-            ? [sharedNoteName, sharedBoardName].filter((name) => !byName.has(name))
+            ? [sharedNoteName, sharedTaskName, sharedBoardName].filter((name) => !byName.has(name))
             : []),
           ...[delegateName, subagentName].filter(
             (name) =>

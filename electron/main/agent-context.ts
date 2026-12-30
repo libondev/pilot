@@ -55,7 +55,7 @@ export const buildMentionedAgentsContext = (input: {
   const byId = new Map(input.availableAgents.map((agent) => [agent.id, agent]))
   const intro = input.delegateAllowed
     ? [
-        'The user explicitly mentioned the following agent(s) in this message. Delegate the requested work to them using `delegate` (or reuse an existing child session via `subagent` `follow_up`/`steer` when continuing related work), keeping the user’s language in the delegated prompt, respecting any order or dependencies described by the user, and synthesize their results for the user.',
+        'The user explicitly mentioned the following agent(s) in this message. Delegate the requested work to them using `delegate` (pass `subagent_id` to continue an existing idle child session on the same task, or use `subagent` `steer`/`follow_up` while it is still running), keeping the user’s language in the delegated prompt, respecting any order or dependencies described by the user, and synthesize their results for the user.',
         ...(input.shared
           ? [
               'Shared workspace tools are available in this conversation: use `shared_note` for structured documents (plans, constraints, findings) that every delegated agent reads, and `shared_board` for the team log. `delegate` posts a `dispatch` entry on `shared_board`; mention `@<agent-id>` on `shared_board` to wake a teammate, and teammates can `@leader` to wake this conversation. Reference note names when delegating instead of repeating long context.',

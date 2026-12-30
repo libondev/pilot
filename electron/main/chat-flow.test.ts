@@ -346,6 +346,21 @@ vi.mock('./tools/index.js', () => {
           return { content: [{ type: 'text', text: 'invalid' }], isError: true }
         },
       })
+      available.set('shared_task', {
+        name: 'shared_task',
+        description: '',
+        parameters: {},
+        execute: async (_callId: string, args: unknown) => {
+          const { action } = args as { action: 'list' | 'create' | 'update' | 'delete' }
+          const tasks = host.shared!.tasks
+
+          if (action === 'list') {
+            return { content: [{ type: 'text', text: JSON.stringify(tasks.list()) }] }
+          }
+
+          return { content: [{ type: 'text', text: 'ok' }] }
+        },
+      })
       available.set('shared_board', {
         name: 'shared_board',
         description: '',
@@ -675,7 +690,8 @@ setDataDirForTest(home)
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
 const { chatDatabase, closeChatDatabase } = await import('../../shared/chat/chat-db.js')
 const { saveStoredPause } = await import('../../shared/chat/pauses.js')
-const { listLatestSharedBoard } = await import('../../shared/chat/shared-store.js')
+const { createSharedTask, deleteSharedTask, listLatestSharedBoard, updateSharedTask } =
+  await import('../../shared/chat/shared-store.js')
 const { readSettingsOr, updateSettings } = await import('../../shared/settings/settings.js')
 const { parseApprovalRules } = await import('../../shared/settings/approvals.js')
 const { settingsKeys } = await import('../../shared/settings/settings-keys.js')
@@ -3288,7 +3304,13 @@ describe('chat run flow', () => {
     })
 
     expect(h.toolCalls[0]?.exclude).toEqual(
-      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
     )
 
     const stored = () =>
@@ -3302,6 +3324,7 @@ describe('chat run flow', () => {
     expect(frozen).not.toContain('delegate')
     expect(frozen).not.toContain('subagent')
     expect(frozen).not.toContain('shared_note')
+    expect(frozen).not.toContain('shared_task')
     expect(frozen).not.toContain('shared_board')
 
     h.scripts.push(
@@ -3324,7 +3347,9 @@ describe('chat run flow', () => {
 
     expect(h.toolCalls[1]?.exclude).not.toContain('delegate')
     expect(h.toolCalls[1]?.exclude).not.toContain('shared_note')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_task')
     expect(h.toolCalls[1]?.exclude).not.toContain('shared_board')
+    expect(h.toolCalls[1]?.exclude).toContain('todo_list')
     expect(JSON.parse(stored())).toEqual(frozen)
 
     const sent = h.contexts.at(-1) as {
@@ -3335,7 +3360,13 @@ describe('chat run flow', () => {
       .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
 
     expect(addedNames).toEqual(
-      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
     )
     expect(JSON.stringify(sent.messages)).toContain('<mentioned-agents>')
     expect(JSON.stringify(sent.messages)).toContain('Shared workspace tools are available')
@@ -3356,6 +3387,155 @@ describe('chat run flow', () => {
 
     await invoke('chat:saveSharedNote', id, 'constraints.md', 'Do not touch auth')
     expect(await invoke('chat:sharedNotes', id)).toHaveLength(1)
+
+    const { task } = createSharedTask(id, {
+      title: 'Fix auth bug',
+      owner: 'worker',
+      files: ['src/auth.ts'],
+    })
+    expect(task).toMatchObject({ id: 1, status: 'pending' })
+
+    const { task: updated } = updateSharedTask(id, task.id, {
+      status: 'done',
+    })
+    expect(updated).toMatchObject({ id: 1, status: 'done' })
+    expect(await invoke('chat:sharedTasks', id)).toHaveLength(1)
+
+    expect(deleteSharedTask(id, task.id)).toBe(true)
+    expect(await invoke('chat:sharedTasks', id)).toEqual([])
+  })
+
+  it('notifies the parent session automatically when a failed background child is retried', async () => {
+    const id = nextSessionId()
+    let leaderTurns = 0
+    let workerTurns = 0
+    let sawRecovered = false
+
+    const contextText = (context: unknown) => {
+      const messages =
+        (context as { messages?: { role?: string; content?: unknown }[] })?.messages ?? []
+
+      return messages
+        .map((message) => {
+          if (typeof message.content === 'string') {
+            return message.content
+          }
+
+          if (Array.isArray(message.content)) {
+            return message.content
+              .map((block) =>
+                block && typeof block === 'object' && 'text' in block ? String(block.text) : '',
+              )
+              .join('\n')
+          }
+
+          return ''
+        })
+        .join('\n')
+    }
+
+    h.scriptFor = (options, context) => {
+      if (options.sessionId === id) {
+        leaderTurns += 1
+
+        if (leaderTurns === 1) {
+          return toolScript({
+            id: 'call-bg-worker-retry',
+            name: 'delegate',
+            arguments: {
+              agent: 'worker',
+              prompt: 'Implement retry target',
+              title: 'Retry worker',
+              background: true,
+            },
+          })()
+        }
+
+        if (leaderTurns === 2) {
+          return textStream('Worker started in background.')()
+        }
+
+        if (contextText(context).includes('Recovered worker result.')) {
+          sawRecovered = true
+          return textStream('Updated synthesis with recovered worker.')()
+        }
+
+        return textStream('Worker failed; awaiting retry.')()
+      }
+
+      workerTurns += 1
+
+      if (workerTurns === 1) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: 'done',
+              message: {
+                ...replyMessage(''),
+                stopReason: 'error',
+                errorMessage: 'rate limit exceeded',
+              },
+            }
+          },
+          result: async () => ({
+            ...replyMessage(''),
+            stopReason: 'error',
+            errorMessage: 'rate limit exceeded',
+          }),
+        }
+      }
+
+      return textStream('Recovered worker result.')()
+    }
+
+    await startSession(id, 'Run background worker', 'dev-team')
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(id) &&
+        state?.session.messages.some((m) => m.content === 'Worker failed; awaiting retry.') === true
+      )
+    })
+
+    const subagents = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      agentId: string
+      running: boolean
+      runStatus: string | null
+    }[]
+
+    expect(subagents).toHaveLength(1)
+    expect(subagents[0]).toMatchObject({ agentId: 'worker', running: false, runStatus: 'error' })
+
+    const childId = subagents[0]!.id
+
+    await invoke('chat:continueReply', childId)
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(childId) &&
+        !isBusy(id) &&
+        state?.session.messages.some(
+          (m) => m.content === 'Updated synthesis with recovered worker.',
+        ) === true
+      )
+    })
+
+    expect(sawRecovered).toBe(true)
+
+    const board = listLatestSharedBoard(id, 50)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'worker' &&
+          entry.kind === 'result' &&
+          entry.body.includes('Recovered worker result.'),
+      ),
+    ).toBe(true)
   })
 
   it('unlocks delegation for a steered mention mid-run', async () => {
@@ -3403,7 +3583,13 @@ describe('chat run flow', () => {
       .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
 
     expect(addedNames).toEqual(
-      expect.arrayContaining(['delegate', 'subagent', 'shared_note', 'shared_board']),
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
     )
     expect(JSON.stringify(steered.messages)).toContain('<mentioned-agents>')
     expect(JSON.stringify(steered.messages)).toContain('Shared workspace tools are available')

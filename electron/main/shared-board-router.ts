@@ -9,7 +9,12 @@ import type { ResolvedSquadContext } from './squad-runtime.js'
 import { mentionedAgentIdsOf } from '../../shared/chat/chat.js'
 import { normalizeBoardBody, postSharedBoard } from '../../shared/chat/shared-store.js'
 import { messageOf } from '../../shared/core/guards.js'
-import { leaderMentionTarget, parseBoardMentions } from '../../shared/squads/mentions.js'
+import {
+  buildMemberHandles,
+  leaderMentionTarget,
+  parseBoardMentions,
+  parseInstanceMention,
+} from '../../shared/squads/mentions.js'
 import { defaultSquadMaxWakeups } from '../../shared/squads/squad.js'
 import { logWarn } from './log.js'
 import { appendRosterAgents } from './squad-runtime.js'
@@ -69,15 +74,21 @@ import { escapeXmlAttr } from '../../shared/core/xml.js'
 const escapeWakeBody = (value: string): string =>
   value.replace(/<\/(shared-mention|system-reminder)(\b[^>]*)>/gi, '&lt;/$1$2&gt;')
 
-const buildWakeDisplay = (entry: SharedBoardEntry): string => {
-  const author = entry.authorName || 'Teammate'
+const buildWakeDisplay = (entry: SharedBoardEntry, authorLabel?: string): string => {
+  const author = authorLabel || entry.authorName || 'Teammate'
   const preview = entry.body.replace(/\s+/g, ' ').trim().slice(0, 160)
 
   return preview ? `[@${author} #${entry.seq}] ${preview}` : `[@${author} #${entry.seq}]`
 }
 
-const buildWakePrompt = (entry: SharedBoardEntry, remaining: number): string => {
-  const author = escapeXmlAttr(entry.authorName || 'Teammate', { collapseNewlines: true })
+const buildWakePrompt = (
+  entry: SharedBoardEntry,
+  remaining: number,
+  authorLabel?: string,
+): string => {
+  const author = escapeXmlAttr(authorLabel || entry.authorName || 'Teammate', {
+    collapseNewlines: true,
+  })
   const rawBody =
     entry.body.length > maxWakeBodyLength
       ? `${entry.body.slice(0, maxWakeBodyLength)}\n... [truncated — read full #${entry.seq} with \`shared_board\` (action="read", from_seq=${entry.seq}, limit=1)]`
@@ -111,25 +122,6 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
     } else {
       wakeupsUsed.set(rootSessionId, current - 1)
     }
-  }
-
-  const pickMemberSession = (
-    rootSessionId: string,
-    agentId: string,
-  ): ChatSubagentSummary | undefined => {
-    const matches = deps.listChildren(rootSessionId).filter((child) => child.agentId === agentId)
-
-    if (!matches.length) {
-      return undefined
-    }
-
-    const running = matches.find((child) => child.running)
-
-    if (running) {
-      return running
-    }
-
-    return [...matches].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
   }
 
   const post = async (input: SharedBoardPostInput): Promise<SharedBoardPostOutcome> => {
@@ -194,14 +186,64 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
     }
 
     const runContext: ResolvedSquadContext = { ...squadContext, roster }
-    const validTargets = [...roster.map((member) => member.agent.id), leaderMentionTarget]
+    const handles = buildMemberHandles(children)
+    const childrenById = new Map(children.map((child) => [child.id, child]))
     const isLeaderAuthor = input.authorSessionId === rootSession.id
-    const selfTarget = isLeaderAuthor ? leaderMentionTarget : input.authorAgentId
-    const availableTargets = validTargets.filter((target) => target !== selfTarget)
+    const authorHandle =
+      !isLeaderAuthor && input.authorSessionId
+        ? handles.bySessionId.get(input.authorSessionId)
+        : undefined
+    const authorRoleCount = input.authorAgentId
+      ? (handles.handlesByAgentId.get(input.authorAgentId)?.length ?? 0)
+      : 0
+    const selfTargets: string[] = []
+
+    if (isLeaderAuthor) {
+      selfTargets.push(leaderMentionTarget)
+    } else if (authorRoleCount > 1) {
+      if (authorHandle) {
+        selfTargets.push(authorHandle)
+      }
+    } else {
+      if (input.authorAgentId) {
+        selfTargets.push(input.authorAgentId)
+      }
+
+      if (authorHandle) {
+        selfTargets.push(authorHandle)
+      }
+    }
+
+    const selfTargetSet = new Set(selfTargets)
+    const validTargets = [
+      ...roster.map((member) => member.agent.id),
+      ...handles.byHandle.keys(),
+      leaderMentionTarget,
+    ]
+    const availableTargets: string[] = []
+
+    for (const member of roster) {
+      const roleHandles = handles.handlesByAgentId.get(member.agent.id) ?? []
+
+      if (roleHandles.length > 1) {
+        for (const handle of roleHandles) {
+          if (!selfTargetSet.has(handle)) {
+            availableTargets.push(handle)
+          }
+        }
+      } else if (!selfTargetSet.has(member.agent.id)) {
+        availableTargets.push(member.agent.id)
+      }
+    }
+
+    if (!isLeaderAuthor) {
+      availableTargets.push(leaderMentionTarget)
+    }
+
     const { valid: mentions, ignored: ignoredMentions } = parseBoardMentions(
       body,
       validTargets,
-      selfTarget,
+      selfTargets,
     )
     const entry = postSharedBoard(input.rootSessionId, {
       authorSessionId: input.authorSessionId,
@@ -253,7 +295,11 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
     const woken: string[] = []
     const skippedBudget: string[] = []
     const failed: SharedBoardWakeFailure[] = []
-    const wakeDisplay = buildWakeDisplay(entry)
+    const wakeAuthorLabel =
+      authorHandle && authorRoleCount > 1
+        ? `${entry.authorName || 'Teammate'} (@${authorHandle})`
+        : entry.authorName || 'Teammate'
+    const wakeDisplay = buildWakeDisplay(entry, wakeAuthorLabel)
 
     for (const target of runnableMentions) {
       const used = wakeupsUsedOf(rootSession.id)
@@ -265,7 +311,7 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
 
       const nextUsed = used + 1
       wakeupsUsed.set(rootSession.id, nextUsed)
-      const wakePrompt = buildWakePrompt(entry, maxWakeups - nextUsed)
+      const wakePrompt = buildWakePrompt(entry, maxWakeups - nextUsed, wakeAuthorLabel)
 
       try {
         if (target === leaderMentionTarget) {
@@ -274,23 +320,53 @@ export const createSharedBoardRouter = (deps: SharedBoardRouterDeps) => {
           continue
         }
 
-        const existing = pickMemberSession(rootSession.id, target)
+        const { agentId, ordinal } = parseInstanceMention(target)
 
-        if (existing) {
-          await deps.enqueue(existing.id, wakePrompt, wakeDisplay)
-          woken.push(target)
-          continue
+        if (ordinal !== null) {
+          const sessionId = handles.byHandle.get(target)
+
+          if (sessionId) {
+            await deps.enqueue(sessionId, wakePrompt, wakeDisplay)
+            woken.push(target)
+            continue
+          }
+        } else {
+          const matchingHandles = handles.handlesByAgentId.get(agentId) ?? []
+
+          if (matchingHandles.length > 1) {
+            rollbackWakeup(rootSession.id)
+            const choices = matchingHandles
+              .filter((handle) => handle !== authorHandle)
+              .map((handle) => {
+                const sessionId = handles.byHandle.get(handle)
+                const child = sessionId ? childrenById.get(sessionId) : undefined
+
+                return child?.title ? `@${handle} ("${child.title}")` : `@${handle}`
+              })
+            failed.push({
+              target,
+              reason: `ambiguous — multiple "${agentId}" instances exist: ${choices.join(', ')}. Mention the specific instance handle instead.`,
+            })
+            continue
+          }
+
+          if (matchingHandles.length === 1) {
+            const sessionId = handles.byHandle.get(matchingHandles[0]!)!
+            await deps.enqueue(sessionId, wakePrompt, wakeDisplay)
+            woken.push(target)
+            continue
+          }
         }
 
-        const member = roster.find((item) => item.agent.id === target)
-        const memberName = member?.agent.name ?? target
-        const author = entry.authorName || 'Teammate'
+        const member = roster.find((item) => item.agent.id === agentId)
+        const memberName = member?.agent.name ?? agentId
+        const author = wakeAuthorLabel
 
         await deps.spawnMember({
           rootSession,
           roots,
           squadContext: runContext,
-          agentId: target,
+          agentId,
           prompt: wakePrompt,
           title: `[${memberName}] @mention from ${author}`,
         })

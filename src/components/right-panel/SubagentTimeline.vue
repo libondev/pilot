@@ -17,6 +17,8 @@ const props = defineProps<{
   emptyText: string
 }>()
 
+const emit = defineEmits<{ select: [sessionId: string] }>()
+
 const { t } = useI18n()
 
 const summaryChars = 24
@@ -195,8 +197,25 @@ const selectTask = (value: string | number | null) => {
   selectedId.value = typeof value === 'string' ? value : null
 }
 
+const activityById = computed(
+  () => new Map(timeline.value.activities.map((activity) => [activity.id, activity] as const)),
+)
+
+// PSubagents binds native button click directly, so MouseEvent.detail >= 2 detects double-click without altering PXD.
+const onTaskClick = (task: SubagentsTask, event: MouseEvent) => {
+  if (event.detail < 2) {
+    return
+  }
+
+  const sessionId = activityById.value.get(String(task.id))?.sessionId
+
+  if (sessionId) {
+    emit('select', sessionId)
+  }
+}
+
 const selectedActivity = computed(() =>
-  timeline.value.activities.find((activity) => activity.id === selectedId.value),
+  selectedId.value ? activityById.value.get(selectedId.value) : undefined,
 )
 
 const laneLabels = computed(
@@ -240,6 +259,7 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
       mode="overview"
       :empty-text="emptyText"
       @update:model-value="selectTask"
+      @task-click="onTaskClick"
     />
 
     <div
@@ -265,16 +285,17 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
             #{{ selectedActivity.seq }}
           </span>
         </div>
-        <button
-          type="button"
-          class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none self-focus-ring"
+        
+        <PButton
+          variant="ghost"
           :aria-label="t('rightPanel.timeline.close')"
           :title="t('rightPanel.timeline.close')"
           @click="selectedId = null"
         >
           <ITablerX class="size-3" />
-        </button>
+        </PButton>
       </div>
+      
       <div v-if="incrementalResult" class="flex flex-col gap-1.5 text-xs">
         <span class="font-medium text-foreground">{{
           t('rightPanel.timeline.resultCompleted')

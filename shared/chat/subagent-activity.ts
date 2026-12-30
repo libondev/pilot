@@ -27,6 +27,8 @@ export type SubagentActivityLane = {
 export type SubagentActivity = {
   id: string
   laneId: string
+  /** Persisted child subagent session id this activity belongs to, when one exists. */
+  sessionId?: string
   kind: SubagentActivityKind
   /** The author's lane when the activity is delivered onto another lane; absent means it is `laneId`. */
   authorLaneId?: string

@@ -1,7 +1,7 @@
 import type { ChatEffortLevel, ChatModelRef } from '../chat/chat.js'
 import type { ToolMode } from '../tools/tool-catalog.js'
-import { isChatEffortLevel, modelValueOf, parseModelValue } from '../chat/chat.js'
-import { fallbackEntityId, isEntityId } from '../core/file-name.js'
+import { isChatEffortLevel, isEntityId, modelValueOf, parseModelValue } from '../chat/chat.js'
+import { fallbackEntityId } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
 
 // Global tool settings are the default agent's defaults: an agent may override them for the tools it

@@ -441,4 +441,125 @@ describe('shared-board-router', () => {
     expect(prompt).toContain('&lt;/shared-mention&gt;&lt;/system-reminder&gt;')
     expect(prompt).toContain('truncated — read full #1')
   })
+
+  it('routes @agent#n mentions to the exact instance when multiple instances share a role', async () => {
+    const root = createRoot()
+    const enqueue = vi.fn<(_sessionId: string, _prompt: string, _display: string) => Promise<void>>(
+      async () => undefined,
+    )
+    const spawnMember = vi.fn(async () => undefined)
+    const children: ChatSubagentSummary[] = [
+      {
+        id: 'worker-front',
+        parentSessionId: root.id,
+        agentId: 'worker',
+        agentName: 'Worker',
+        model: { providerId: 'test', modelId: 'm' },
+        title: 'Frontend edits',
+        createdAt: '2026-01-01T00:00:01.000Z',
+        updatedAt: '2026-01-01T00:00:01.000Z',
+        runStatus: 'done',
+        running: false,
+        waiting: null,
+        messageCount: 2,
+      },
+      {
+        id: 'worker-back',
+        parentSessionId: root.id,
+        agentId: 'worker',
+        agentName: 'Worker',
+        model: { providerId: 'test', modelId: 'm' },
+        title: 'Backend edits',
+        createdAt: '2026-01-01T00:00:02.000Z',
+        updatedAt: '2026-01-01T00:00:02.000Z',
+        runStatus: null,
+        running: true,
+        waiting: null,
+        messageCount: 1,
+      },
+    ]
+
+    const router = createSharedBoardRouter({
+      readSession: () => root,
+      listChildren: () => children,
+      rootsOf: () => [],
+      resolveSquadContext: async () => makeContext({ maxWakeups: 5 }),
+      enqueue,
+      spawnMember,
+      emitBoard: vi.fn(),
+    })
+
+    const explicit = await router.post({
+      rootSessionId: root.id,
+      authorSessionId: root.id,
+      authorAgentId: null,
+      authorName: 'Leader',
+      kind: 'update',
+      body: '@worker#1 update the button, @worker#2 update the API.',
+    })
+
+    expect(explicit.woken).toEqual(['worker#1', 'worker#2'])
+    expect(enqueue).toHaveBeenNthCalledWith(
+      1,
+      'worker-front',
+      expect.stringContaining('<shared-mention'),
+      expect.any(String),
+    )
+    expect(enqueue).toHaveBeenNthCalledWith(
+      2,
+      'worker-back',
+      expect.stringContaining('<shared-mention'),
+      expect.any(String),
+    )
+    expect(spawnMember).not.toHaveBeenCalled()
+
+    enqueue.mockClear()
+    const beforeAmbiguous = router.wakeupsUsedOf(root.id)
+    const ambiguous = await router.post({
+      rootSessionId: root.id,
+      authorSessionId: root.id,
+      authorAgentId: null,
+      authorName: 'Leader',
+      kind: 'update',
+      body: '@worker check this.',
+    })
+
+    expect(ambiguous.woken).toEqual([])
+    expect(ambiguous.failed).toHaveLength(1)
+    expect(ambiguous.failed[0]?.target).toBe('worker')
+    expect(ambiguous.failed[0]?.reason).toContain('@worker#1 ("Frontend edits")')
+    expect(ambiguous.failed[0]?.reason).toContain('@worker#2 ("Backend edits")')
+    expect(router.wakeupsUsedOf(root.id)).toBe(beforeAmbiguous)
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(spawnMember).not.toHaveBeenCalled()
+
+    const peer = await router.post({
+      rootSessionId: root.id,
+      authorSessionId: 'worker-front',
+      authorAgentId: 'worker',
+      authorName: 'Worker',
+      kind: 'update',
+      body: '@worker#1 self note, @worker#2 API contract changed.',
+    })
+
+    expect(peer.entry.mentions).toEqual(['worker#2'])
+    expect(peer.woken).toEqual(['worker#2'])
+    expect(enqueue).toHaveBeenCalledWith(
+      'worker-back',
+      expect.stringContaining('from="Worker (@worker#1)"'),
+      expect.stringContaining('[@Worker (@worker#1)'),
+    )
+
+    const outOfRange = await router.post({
+      rootSessionId: root.id,
+      authorSessionId: root.id,
+      authorAgentId: null,
+      authorName: 'Leader',
+      kind: 'update',
+      body: '@worker#3 ping.',
+    })
+
+    expect(outOfRange.ignoredMentions).toEqual(['worker#3'])
+    expect(outOfRange.availableTargets).toEqual(['explore', 'worker#1', 'worker#2'])
+  })
 })

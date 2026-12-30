@@ -6,6 +6,10 @@ import type {
   SharedBoardEntry,
   SharedBoardKind,
   SharedNote,
+  SharedTask,
+  SharedTaskCreateInput,
+  SharedTaskFileConflict,
+  SharedTaskUpdateInput,
 } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
@@ -112,6 +116,15 @@ type SubagentSpawnInput = {
   skipDispatchBoard?: boolean
 }
 
+type SubagentResumeInput = {
+  subagentId: string
+  agentId?: string
+  prompt: string
+  background?: boolean
+  parentToolCallId?: string
+  signal?: AbortSignal
+}
+
 export type SubagentSpawnResult = {
   id: string
   agentId: string
@@ -155,8 +168,27 @@ export type SharedToolsHost = {
     append: (name: string, content: string) => SharedNote
     delete: (name: string) => boolean
   }
+  tasks: {
+    list: () => readonly SharedTask[]
+    create: (input: SharedTaskCreateInput) => {
+      task: SharedTask
+      conflicts: SharedTaskFileConflict[]
+      unfinishedDeps: number[]
+    }
+    update: (
+      id: number,
+      patch: SharedTaskUpdateInput,
+    ) => {
+      task: SharedTask
+      conflicts: SharedTaskFileConflict[]
+      newlyUnblocked: SharedTask[]
+      unfinishedDeps: number[]
+    }
+    delete: (id: number) => boolean
+  }
   board: {
     list: (fromSeq?: number, limit?: number) => readonly SharedBoardEntry[]
+    handles?: () => ReadonlyMap<string, string>
     post: (
       kind: Exclude<SharedBoardKind, 'dispatch'>,
       body: string,
@@ -166,6 +198,7 @@ export type SharedToolsHost = {
 
 export type SubagentHost = {
   spawn: (input: SubagentSpawnInput) => Promise<SubagentSpawnResult>
+  resume: (input: SubagentResumeInput) => Promise<SubagentSpawnResult>
   list: () => readonly ChatSubagentSummary[]
   read: (childId: string, fromSeq?: number) => SubagentReadResult
   wait: (

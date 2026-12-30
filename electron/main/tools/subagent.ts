@@ -1,5 +1,6 @@
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
+import { multiInstanceHandles } from '../../../shared/squads/mentions.js'
 import { subagentName } from '../../../shared/tools/delegate.js'
 import { defineTool, textResult } from './define.js'
 
@@ -30,7 +31,7 @@ export const subagentModule = defineTool({
   group: 'chat',
   defaultMode: 'always',
   description:
-    'Inspect, wait on, steer, follow up with, or stop persisted child subagent sessions spawned by delegate.',
+    'Inspect, wait on, steer, queue a follow-up for, or stop persisted child subagent sessions spawned by delegate. To continue an idle child session on the same task, prefer `delegate` with `subagent_id`.',
   schema: subagentSchema,
   execute: async (params, host, { signal }) => {
     if (!host.subagents) {
@@ -44,6 +45,8 @@ export const subagentModule = defineTool({
         return textResult('No subagents in this conversation.')
       }
 
+      const multiHandles = multiInstanceHandles(items)
+
       return textResult(
         items
           .map((item) => {
@@ -54,8 +57,10 @@ export const subagentModule = defineTool({
               : (item.runStatus ?? 'idle')
 
             const role = item.role ? ` — ${item.role}` : ''
+            const handle = multiHandles.get(item.id)
+            const label = handle ? `${item.agentName} · @${handle}` : item.agentName
 
-            return `${item.id} [${item.agentName}] ${state} (${item.messageCount} msgs) — ${item.title}${role}`
+            return `${item.id} [${label}] ${state} (${item.messageCount} msgs) — ${item.title}${role}`
           })
           .join('\n'),
       )
