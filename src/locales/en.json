@@ -227,7 +227,6 @@
     },
     "builtin": {
       "browser": "Verify a UI flow in the browser and report it with evidence",
-      "commit": "Commit the changes, with a message in the style of the repository's history",
       "ok": "Carry the current task through what is left: take stock, then finish it without asking again",
       "customizations": "Reference for Pilot's commands, skills, agents, hooks and MCP servers; use when creating or fixing one",
       "debug": "Work from evidence: verify whether the issue exists, prove the cause, confirm, then fix at the seam where it broke",
@@ -238,12 +237,13 @@
       "learn": "Turn what this session taught into a reusable skill or rule",
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
-      "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour",
-      "pull": "Pull the latest changes from the remote",
-      "push": "Push the current branch to its remote",
-      "retry": "Resume the task an interruption or failure cut short, with the same scope"
+      "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour"
     },
     "builtinAgents": {
+      "coordinator": {
+        "name": "Coordinator",
+        "description": "Read-only squad coordinator that plans work, delegates execution to specialists, and synthesizes verified results."
+      },
       "explore": {
         "name": "Explore",
         "description": "Fast read-only codebase search, call-path tracing, and fact discovery."
@@ -260,7 +260,7 @@
     "builtinSquads": {
       "dev-team": {
         "name": "Dev Team",
-        "description": "Default squad with a coordinator leading Explore, Worker and Reviewer members."
+        "description": "Default squad with a coordinator leading Explore and Worker members."
       }
     },
     "discard": {
@@ -875,7 +875,9 @@
     "subagents": {
       "empty": "No subagents in this conversation yet",
       "timeline": "Timeline",
-      "timelineEmpty": "No activity yet"
+      "timelineEmpty": "No activity yet",
+      "history": "History",
+      "historyCount": "Completed subagents ({count})"
     },
     "timeline": {
       "broadcast": "Team",
@@ -900,7 +902,19 @@
     },
     "shared": {
       "tabs": {
+        "tasks": "Tasks",
         "notes": "Docs"
+      },
+      "tasks": {
+        "empty": "No shared tasks yet",
+        "progress": "{done}/{total}",
+        "fileConflict": "File scope overlaps another active task",
+        "status": {
+          "pending": "Pending",
+          "in_progress": "In progress",
+          "blocked": "Blocked",
+          "done": "Done"
+        }
       },
       "notes": {
         "new": "New doc",
@@ -1004,7 +1018,7 @@
       "model": {
         "hint": "A model this computer cannot reach is left alone.",
         "label": "Model",
-        "none": "Not set",
+        "placeholder": "Select model",
         "unavailable": "Unavailable: {model}"
       },
       "effort": {
@@ -1037,9 +1051,8 @@
       "shadowedBy": "Another agent already uses this id, so this file is not used.",
       "target": {
         "global": "Global",
+        "hint": "When a workspace has multiple folders, it is created in the first one.",
         "label": "Create in",
-        "roots": "This workspace has {count} folders; the agent goes into the first one.",
-        "workspace": "Specified workspace",
         "workspaceLabel": "Workspace",
         "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
       },
@@ -1111,10 +1124,21 @@
       },
       "leader": {
         "label": "Leader",
+        "badge": "Leader",
         "hint": "Runs the squad's root session; members wake it with {'@'}leader. Default uses the default assistant with your global tools and instructions.",
         "default": "Default coordinator",
         "others": "Other agents",
         "delegateDisabled": "{name} disables delegation in its own tool rules, so it cannot dispatch tasks to squad members."
+      },
+      "model": {
+        "label": "Model"
+      },
+      "effort": {
+        "label": "Thinking",
+        "placeholder": "Thinking level"
+      },
+      "overrides": {
+        "notice": "Built-in squad fields are read-only; model and thinking overrides here are saved in your settings. Fork to edit members or instructions."
       },
       "members": {
         "label": "Members",
@@ -1209,7 +1233,6 @@
         "check": "Check",
         "scope": "Install to",
         "scopeGlobal": "Global",
-        "scopeWorkspace": "One workspace",
         "workspace": "Workspace",
         "roots": "Writes a copy into all {count} folders of this workspace.",
         "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write. Add one in the sidebar first.",
@@ -1427,6 +1450,10 @@
     "tray": {
       "hint": "Closing the window keeps Pilot running in the tray. Quit from the tray menu to exit.",
       "label": "Keep running in the tray"
+    },
+    "preventSleep": {
+      "hint": "Keeps the system awake while a conversation or subagent is running, while still allowing the display to sleep.",
+      "label": "Prevent sleep while running"
     },
     "tools": {
       "groups": {
@@ -1714,6 +1741,10 @@
     "shared_note": {
       "description": "List, read, write, append, or delete shared documents scoped to the current conversation.",
       "label": "Manage shared docs"
+    },
+    "shared_task": {
+      "description": "Manage structured tasks with status, owner, dependencies, and scoped file paths on the conversation's shared task board.",
+      "label": "Manage shared tasks"
     },
     "shared_board": {
       "description": "Read or post concise updates on the current conversation's shared board.",

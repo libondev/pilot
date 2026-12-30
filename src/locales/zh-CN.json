@@ -227,7 +227,6 @@
     },
     "builtin": {
       "browser": "在浏览器里验证一条界面流程，并给出证据",
-      "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "ok": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "customizations": "Pilot 命令、技能、Agent、Hook 与 MCP 的配置参考；创建或修复这些扩展时使用",
       "debug": "从证据出发：先只读取证判断问题真伪并证明根因，确认后再在出问题的接缝处修复",
@@ -238,12 +237,13 @@
       "learn": "把这次会话得到的经验整理成可复用的技能或规则",
       "migrate": "把其他工具的规则、命令、技能和 Agent 迁移过来",
       "plan": "只做调研并给出实施计划，不修改任何内容",
-      "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构",
-      "pull": "拉取远端的最新改动",
-      "push": "推送当前分支到远端",
-      "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
+      "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构"
     },
     "builtinAgents": {
+      "coordinator": {
+        "name": "协调助手",
+        "description": "只读小队协调者，负责拆解任务、将具体探索与实现委派给专业成员，并汇总验证结果"
+      },
       "explore": {
         "name": "探索助手",
         "description": "快速只读检索代码、追踪调用路径与梳理事实"
@@ -260,7 +260,7 @@
     "builtinSquads": {
       "dev-team": {
         "name": "开发小队",
-        "description": "由主控协调探索助手、执行助手与审查助手的默认小队"
+        "description": "由协调助手带领探索助手与执行助手的默认小队"
       }
     },
     "discard": {
@@ -875,7 +875,9 @@
     "subagents": {
       "empty": "这个对话还没有子代理",
       "timeline": "时间线",
-      "timelineEmpty": "暂无活动"
+      "timelineEmpty": "暂无活动",
+      "history": "历史",
+      "historyCount": "已完成的子代理（{count}）"
     },
     "timeline": {
       "broadcast": "团队",
@@ -900,7 +902,19 @@
     },
     "shared": {
       "tabs": {
+        "tasks": "任务",
         "notes": "文档"
+      },
+      "tasks": {
+        "empty": "暂无共享任务",
+        "progress": "{done}/{total}",
+        "fileConflict": "文件范围与其他进行中的任务重叠",
+        "status": {
+          "pending": "待处理",
+          "in_progress": "进行中",
+          "blocked": "阻塞",
+          "done": "已完成"
+        }
       },
       "notes": {
         "new": "新建文档",
@@ -1004,7 +1018,7 @@
       "model": {
         "hint": "本机没有的模型会被忽略",
         "label": "模型",
-        "none": "不设置",
+        "placeholder": "选择模型",
         "unavailable": "不可用：{model}"
       },
       "effort": {
@@ -1037,9 +1051,8 @@
       "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效",
       "target": {
         "global": "全局",
+        "hint": "若目标工作区包含多个文件夹，将创建在第一个文件夹中",
         "label": "创建到",
-        "roots": "该工作区有 {count} 个文件夹，智能体将创建在第一个文件夹中",
-        "workspace": "指定工作区",
         "workspaceLabel": "工作区",
         "workspaceMissing": "该工作区没有已保存的文件夹，无法写入智能体"
       },
@@ -1111,10 +1124,21 @@
       },
       "leader": {
         "label": "主控",
+        "badge": "主控",
         "hint": "小队根会话由它运行；成员可用 {'@'}leader 唤醒它。选默认时使用默认助手与全局工具与指令",
         "default": "默认主控",
         "others": "其他智能体",
         "delegateDisabled": "「{name}」在自身工具配置中禁用了委派工具，作为主控时将无法向小队成员分派任务"
+      },
+      "model": {
+        "label": "模型"
+      },
+      "effort": {
+        "label": "思考强度",
+        "placeholder": "思考强度"
+      },
+      "overrides": {
+        "notice": "内置小队的基础配置为只读；这里修改的模型与思考强度会保存到本地设置。如需增删成员或修改指令，请先复制小队"
       },
       "members": {
         "label": "成员",
@@ -1209,7 +1233,6 @@
         "check": "检查",
         "scope": "安装到",
         "scopeGlobal": "全局",
-        "scopeWorkspace": "指定工作区",
         "workspace": "工作区",
         "roots": "会写入该工作区的全部 {count} 个文件夹",
         "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个",
@@ -1427,6 +1450,10 @@
     "tray": {
       "hint": "关闭窗口后 Pilot 继续在托盘里运行，从托盘菜单退出应用",
       "label": "关闭窗口后在托盘运行"
+    },
+    "preventSleep": {
+      "hint": "有对话或子代理执行时阻止系统进入休眠，仍允许屏幕正常熄屏",
+      "label": "任务执行期间禁止电脑休眠"
     },
     "tools": {
       "groups": {
@@ -1714,6 +1741,10 @@
     "shared_note": {
       "description": "查看、读取、写入、追加或删除当前对话的共享文档",
       "label": "读写共享文档"
+    },
+    "shared_task": {
+      "description": "在当前会话的共享任务板上维护任务状态、负责人、依赖关系和文件范围",
+      "label": "管理共享任务"
     },
     "shared_board": {
       "description": "读取或发布当前对话的共享动态更新",
