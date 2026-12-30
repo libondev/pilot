@@ -55,14 +55,6 @@ type PendingGuest = {
   timer: ReturnType<typeof setTimeout>
 }
 
-type DownloadRecord = {
-  name: string
-  path: string
-  url: string
-  state: string
-  bytes: number
-}
-
 export type ConsoleEntry = {
   seq: number
   at: string
@@ -111,7 +103,6 @@ export type Tab = {
   network: Capture<NetworkEntry> & {
     pending: Map<string, { entry: NetworkEntry; startedAt: number }>
   }
-  downloads: DownloadRecord[]
 }
 
 export type Shot = {

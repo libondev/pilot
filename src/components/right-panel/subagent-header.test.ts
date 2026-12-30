@@ -25,28 +25,78 @@ const makeChild = (
 })
 
 describe('partitionSubagentHeader', () => {
-  it('does not collapse with two or fewer items or only one archived item', () => {
-    const twoDone = [
-      makeChild('c1', 'Worker', 'Task 1', '2026-01-01T00:01:00.000Z'),
-      makeChild('c2', 'Worker', 'Task 2', '2026-01-01T00:02:00.000Z'),
-    ]
-    const mostlyActive = [
+  it('keeps every item inline and hides history when nothing is archived', () => {
+    const items = [
       makeChild('c1', 'Worker', 'Running 1', '2026-01-01T00:01:00.000Z', { running: true }),
       makeChild('c2', 'Explore', 'Waiting 1', '2026-01-01T00:02:00.000Z', { waiting: 'approval' }),
-      makeChild('c3', 'Worker', 'Done 1', '2026-01-01T00:03:00.000Z'),
     ]
 
-    expect(partitionSubagentHeader(twoDone, 'timeline')).toMatchObject({
-      collapsed: false,
-      inlineItems: twoDone,
-    })
-    expect(partitionSubagentHeader(mostlyActive, 'timeline')).toMatchObject({
-      collapsed: false,
-      inlineItems: mostlyActive,
-    })
+    const result = partitionSubagentHeader(items, 'timeline')
+
+    expect(result.collapsed).toBe(false)
+    expect(result.inlineItems).toEqual(items)
+    expect(result.archivedItems).toEqual([])
+    expect(result.archivedOptions).toEqual([])
   })
 
-  it('keeps active and selected archived items inline while sorting archived items newest-first', () => {
+  it('archives any unselected finished item and keeps only active items inline', () => {
+    const oneDone = [
+      makeChild('c1', 'Worker', 'Running 1', '2026-01-01T00:01:00.000Z', { running: true }),
+      makeChild('c2', 'Worker', 'Done 1', '2026-01-01T00:02:00.000Z'),
+    ]
+    const failedAndInterrupted = [
+      makeChild('c1', 'Worker', 'Error 1', '2026-01-01T00:01:00.000Z', { runStatus: 'error' }),
+      makeChild('c2', 'Explore', 'Interrupted 1', '2026-01-01T00:02:00.000Z', {
+        runStatus: 'interrupted',
+      }),
+      makeChild('c3', 'Worker', 'Active 1', '2026-01-01T00:03:00.000Z', { running: true }),
+    ]
+
+    const single = partitionSubagentHeader(oneDone, 'tasks')
+    expect(single.collapsed).toBe(true)
+    expect(single.inlineItems.map((item) => item.id)).toEqual(['c1'])
+    expect(single.archivedItems.map((item) => item.id)).toEqual(['c2'])
+
+    const failed = partitionSubagentHeader(failedAndInterrupted, 'timeline')
+    expect(failed.collapsed).toBe(true)
+    expect(failed.inlineItems.map((item) => item.id)).toEqual(['c3'])
+    expect(failed.archivedItems.map((item) => item.id)).toEqual(['c2', 'c1'])
+  })
+
+  it('keeps the selected finished item inline and out of the history', () => {
+    const items = [
+      makeChild('c1', 'Worker', 'Done 1', '2026-01-01T00:01:00.000Z'),
+      makeChild('c2', 'Worker', 'Done 2', '2026-01-01T00:02:00.000Z'),
+      makeChild('c3', 'Worker', 'Active 1', '2026-01-01T00:03:00.000Z', { running: true }),
+    ]
+
+    const result = partitionSubagentHeader(items, 'c2')
+
+    expect(result.collapsed).toBe(true)
+    expect(result.inlineItems.map((item) => item.id)).toEqual(['c2', 'c3'])
+    expect(result.archivedItems.map((item) => item.id)).toEqual(['c1'])
+    expect(result.archivedOptions).toEqual([{ value: 'c1', label: 'Done 1' }])
+  })
+
+  it('hides history while the only finished item is selected and archives it after deselection', () => {
+    const items = [
+      makeChild('c1', 'Worker', 'Done 1', '2026-01-01T00:01:00.000Z'),
+      makeChild('c2', 'Worker', 'Active 1', '2026-01-01T00:02:00.000Z', { running: true }),
+    ]
+
+    const selected = partitionSubagentHeader(items, 'c1')
+    expect(selected.collapsed).toBe(false)
+    expect(selected.inlineItems.map((item) => item.id)).toEqual(['c1', 'c2'])
+    expect(selected.archivedItems).toEqual([])
+    expect(selected.archivedOptions).toEqual([])
+
+    const deselected = partitionSubagentHeader(items, 'timeline')
+    expect(deselected.collapsed).toBe(true)
+    expect(deselected.inlineItems.map((item) => item.id)).toEqual(['c2'])
+    expect(deselected.archivedItems.map((item) => item.id)).toEqual(['c1'])
+  })
+
+  it('sorts archived items newest-first with later array order breaking ties', () => {
     const items = [
       makeChild('c1', 'Worker', 'Oldest', '2026-01-01T00:01:00.000Z'),
       makeChild('c2', 'Worker', 'Tie earlier', '2026-01-01T00:02:00.000Z'),
@@ -54,10 +104,10 @@ describe('partitionSubagentHeader', () => {
       makeChild('c4', 'Worker', 'Active', '2026-01-01T00:03:00.000Z', { running: true }),
     ]
 
-    const result = partitionSubagentHeader(items, 'c1')
+    const result = partitionSubagentHeader(items, 'timeline')
 
     expect(result.collapsed).toBe(true)
-    expect(result.inlineItems.map((item) => item.id)).toEqual(['c1', 'c4'])
+    expect(result.inlineItems.map((item) => item.id)).toEqual(['c4'])
     expect(result.archivedItems.map((item) => item.id)).toEqual(['c3', 'c2', 'c1'])
     expect(result.archivedOptions).toEqual([
       { value: 'c3', label: 'Tie later' },
@@ -71,12 +121,13 @@ describe('partitionSubagentHeader', () => {
       makeChild('c1', 'Worker', 'Edit A', '2026-01-01T00:01:00.000Z'),
       makeChild('c2', 'Explore', 'Find B', '2026-01-01T00:02:00.000Z'),
       makeChild('c3', 'Worker', 'Edit C', '2026-01-01T00:03:00.000Z'),
+      makeChild('c4', 'Explore', 'Find D', '2026-01-01T00:04:00.000Z', { running: true }),
     ]
 
     const result = partitionSubagentHeader(items, 'timeline')
 
     expect(result.collapsed).toBe(true)
-    expect(result.inlineItems).toEqual([])
+    expect(result.inlineItems.map((item) => item.id)).toEqual(['c4'])
     expect(result.archivedOptions).toEqual([
       {
         type: 'group',

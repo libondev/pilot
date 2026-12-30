@@ -5,14 +5,12 @@ import type {
   WebContents,
   WebPreferences,
 } from 'electron'
-import { app, BrowserWindow, ipcMain, nativeTheme, session, webContents } from 'electron'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { BrowserWindow, ipcMain, nativeTheme, session, shell, webContents } from 'electron'
 import { isRecord } from '../../../shared/core/guards.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { activeSessionOf } from '../chat-broadcast.js'
 import { logError } from '../log.js'
-import { collect, createConsoleCapture, createNetworkCapture, redactUrl } from './capture.js'
+import { collect, createConsoleCapture, createNetworkCapture } from './capture.js'
 import {
   absoluteUrl,
   attached,
@@ -361,26 +359,6 @@ const waitForGuest = (tab: Tab): Promise<WebContents> => {
   return promise
 }
 
-const downloadPath = (name: string) => {
-  const folder = app.getPath('downloads')
-  const safe =
-    name
-      .replace(/[<>:"/\\|?*]/g, '_')
-      .replace(/\p{Cc}/gu, '_')
-      .trim() || 'download'
-  const dot = safe.lastIndexOf('.')
-  const stem = dot > 0 ? safe.slice(0, dot) : safe
-  const extension = dot > 0 ? safe.slice(dot) : ''
-
-  let target = join(folder, safe)
-
-  for (let index = 1; existsSync(target) && index < 1000; index += 1) {
-    target = join(folder, `${stem} (${index})${extension}`)
-  }
-
-  return target
-}
-
 const prepareSession = (contents: WebContents) => {
   const targetSession = contents.session
 
@@ -396,31 +374,13 @@ const prepareSession = (contents: WebContents) => {
 
   sessionPrepared = true
 
-  targetSession.on('will-download', (_event, item, initiator) => {
-    const tab = initiator
-      ? [...tabs.values()].find((entry) => liveContents(entry) === initiator)
-      : undefined
-    const target = downloadPath(item.getFilename())
+  // Downloads never land in Pilot: http(s) targets go to the system browser, other schemes are dropped.
+  targetSession.on('will-download', (event, item) => {
+    event.preventDefault()
 
-    item.setSavePath(target)
-
-    item.once('done', (_doneEvent, state) => {
-      if (!tab || tabs.get(tab.id) !== tab) {
-        return
-      }
-
-      tab.downloads.push({
-        name: item.getFilename(),
-        path: target,
-        url: redactUrl(item.getURL()),
-        state,
-        bytes: item.getReceivedBytes(),
-      })
-
-      if (tab.downloads.length > 10) {
-        tab.downloads.shift()
-      }
-    })
+    if (isHttpUrl(item.getURL())) {
+      void shell.openExternal(item.getURL())
+    }
   })
 }
 
@@ -633,7 +593,6 @@ const adopt = (
     touchedAt: Date.now(),
     console: createConsoleCapture(),
     network: createNetworkCapture(),
-    downloads: [],
   }
 
   tabs.set(id, tab)

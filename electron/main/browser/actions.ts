@@ -221,16 +221,6 @@ export const snapshot = async (input: {
     )
   }
 
-  if (tab.downloads.length > 0) {
-    sections.push(
-      '',
-      'Downloads:',
-      ...tab.downloads.map(
-        (entry) => `  ${entry.name} → ${entry.path} (${entry.state}, ${entry.bytes} bytes)`,
-      ),
-    )
-  }
-
   if (input.fullText) {
     const text = await runInPage<{ text: string; length: number }>(contents, bodyTextScript(20_000))
 

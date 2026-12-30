@@ -13,17 +13,15 @@ export const partitionSubagentHeader = (
   archivedOptions: ListOptions
 } => {
   const indexById = new Map(items.map((item, index) => [item.id, index] as const))
+  const inlineItems = items.filter((item) => isActive(item) || item.id === selectedId)
   const archivedItems = items
-    .filter((item) => !isActive(item))
+    .filter((item) => !isActive(item) && item.id !== selectedId)
     .sort(
       (left, right) =>
         right.updatedAt.localeCompare(left.updatedAt) ||
         (indexById.get(right.id) ?? 0) - (indexById.get(left.id) ?? 0),
     )
-  const collapsed = items.length > 2 && archivedItems.length >= 2
-  const inlineItems = collapsed
-    ? items.filter((item) => isActive(item) || item.id === selectedId)
-    : [...items]
+  const collapsed = archivedItems.length > 0
 
   const grouped = new Map<string, ListOption[]>()
 

@@ -49,7 +49,6 @@ const stubTab = (id: string, sessionId: string, listed = false) => {
     refused: '',
     console: createConsoleCapture(),
     network: createNetworkCapture(),
-    downloads: [],
   })
 }
 
@@ -175,7 +174,6 @@ it('paints open guest pages and popup windows with the new backdrop', () => {
     refused: '',
     console: createConsoleCapture(),
     network: createNetworkCapture(),
-    downloads: [],
     ...page,
   } as never)
 

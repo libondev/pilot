@@ -25,12 +25,6 @@ const partition = computed(() => partitionSubagentHeader(props.items, props.sele
 
 const itemById = computed(() => new Map(props.items.map((item) => [item.id, item] as const)))
 
-const selectedArchivedId = computed(() =>
-  partition.value.archivedItems.some((item) => item.id === props.selectedId)
-    ? props.selectedId
-    : undefined,
-)
-
 const statusClassOf = (value: unknown) => {
   const item = typeof value === 'string' ? itemById.value.get(value) : undefined
 
@@ -77,7 +71,6 @@ const onPick = (value: unknown) => {
     <PDropdown
       v-if="partition.collapsed"
       position="bottom-end"
-      :model-value="selectedArchivedId"
       :options="partition.archivedOptions"
       @change="onPick"
     >
