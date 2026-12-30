@@ -30,7 +30,12 @@ vi.mock('./squads.js', () => ({
           leaderId: 'lead',
           members: [
             { agentId: 'lead', role: 'Lead' },
-            { agentId: 'explore', role: 'Search' },
+            {
+              agentId: 'explore',
+              role: 'Search',
+              model: { providerId: 'openai', modelId: 'gpt-4o-mini' },
+              effort: 'low',
+            },
             { agentId: 'worker', role: '' },
           ],
           peerCommunication: true,
@@ -61,7 +66,11 @@ describe('resolveSquadContext', () => {
 
     expect(context.roster.map((entry) => entry.agent.id)).toEqual(['explore', 'worker'])
     expect(context.roster[0]?.role).toBe('Search')
+    expect(context.roster[0]?.model).toEqual({ providerId: 'openai', modelId: 'gpt-4o-mini' })
+    expect(context.roster[0]?.effort).toBe('low')
     expect(context.roster[1]?.role).toBe('Edit')
+    expect(context.roster[1]?.model).toBeUndefined()
+    expect(context.roster[1]?.effort).toBeUndefined()
   })
 })
 
@@ -103,11 +112,20 @@ describe('withSharedTools', () => {
     })
 
     expect(ensured.modes.shared_note).toBe('always')
+    expect(ensured.modes.shared_task).toBe('always')
     expect(ensured.modes.shared_board).toBe('always')
+    expect(ensured.modes.todo_list).toBe('off')
     expect(ensured.modes.delegate).toBe('always')
     expect(ensured.modes.subagent).toBe('always')
     expect(ensured.allow).toEqual(
-      expect.arrayContaining(['read', 'shared_note', 'shared_board', 'delegate', 'subagent']),
+      expect.arrayContaining([
+        'read',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+        'delegate',
+        'subagent',
+      ]),
     )
 
     const disabled = withSharedTools(

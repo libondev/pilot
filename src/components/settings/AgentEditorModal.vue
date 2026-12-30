@@ -63,15 +63,8 @@ const deletable = computed(
   () => props.agent?.source !== 'builtin' && props.agent?.writable === true,
 )
 const builtinBase = shallowRef<AgentDefinition | null>(null)
-const {
-  scope,
-  workspaceId,
-  scopeOptions,
-  workspaceOptions,
-  targetWorkspace,
-  workspaceMissing,
-  initScope,
-} = useTargetWorkspaceScope(() => props.workspaces, isNew)
+const { target, targetOptions, targetWorkspace, workspaceMissing, initScope } =
+  useTargetWorkspaceScope(() => props.workspaces, isNew)
 
 const tools = shallowRef<ToolInfo[]>([])
 const skills = shallowRef<SkillRow[]>([])
@@ -87,8 +80,6 @@ const saveLabel = computed(() => {
 const title = computed(() =>
   isNew.value ? t('settings.agents.addTitle') : t('settings.agents.editTitle'),
 )
-
-const targetRootCount = computed(() => targetWorkspace.value?.roots.length ?? 0)
 
 const blank = (): Agent => ({
   id: crypto.randomUUID(),
@@ -368,12 +359,11 @@ const commit = async () => {
     }
 
     const payload = { ...current, name: current.name.trim() || t('settings.agents.defaultName') }
-    const target = scope.value === 'workspace' ? targetWorkspace.value : null
 
     if (agent) {
       await api.agents.save(agent.path, payload)
     } else {
-      await api.agents.create(payload, target)
+      await api.agents.create(payload, targetWorkspace.value)
     }
 
     emits('saved')
@@ -406,12 +396,12 @@ const remove = async () => {
 }
 
 const modelOptions = computed(() => {
-  const options = [{ value: '', label: t('settings.agents.model.none') }, ...chatModelOptions.value]
+  const options = [...chatModelOptions.value]
   const model = draft.value?.model
   const value = modelValueOf(model)
 
   // A model this machine no longer has stays listed, so the file's choice is visible and survives a
-  // save instead of silently showing as "not set"
+  // save instead of silently showing as empty
   if (model && value && !availableModels.value.some((entry) => sameModel(entry, model))) {
     options.push({
       value,
@@ -422,7 +412,7 @@ const modelOptions = computed(() => {
   return options
 })
 
-const draftModelValue = computed(() => modelValueOf(draft.value?.model))
+const draftModelValue = computed(() => modelValueOf(draft.value?.model) || null)
 
 const setModel = (value: unknown) => {
   update({ model: typeof value === 'string' ? parseModelValue(value) : null })
@@ -435,19 +425,16 @@ const effortOptions = computed(() => {
   const levels = model && model.thinkingLevels.length ? model.thinkingLevels : chatThinkingLevels
   const labels = model?.thinkingLevelLabels ?? {}
 
-  return [
-    { value: '', label: t('settings.agents.effort.inherit') },
-    ...levels.map((level) => ({
-      value: level,
-      label: labels[level] ?? level.charAt(0).toUpperCase() + level.slice(1),
-    })),
-  ]
+  return levels.map((level) => ({
+    value: level,
+    label: labels[level] ?? level.charAt(0).toUpperCase() + level.slice(1),
+  }))
 })
 
-const draftEffortValue = computed(() => draft.value?.effort ?? '')
+const draftEffortValue = computed(() => draft.value?.effort ?? null)
 
 const setEffort = (value: unknown) => {
-  if (value === '') {
+  if (value === '' || value === null) {
     update({ effort: null })
     return
   }
@@ -654,29 +641,6 @@ const setInstructionScope = (value: unknown) => {
     :close-on-press-escape="!saving"
   >
     <PForm v-if="draft" :model="draft" class="space-y-4 -me-1.5">
-      <div v-if="isNew" class="grid gap-2 sm:grid-cols-2">
-        <PFormItem :label="t('settings.agents.target.label')" label-class="text-xs font-medium">
-          <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-        </PFormItem>
-
-        <PFormItem
-          v-if="scope === 'workspace'"
-          :label="t('settings.agents.target.workspaceLabel')"
-          label-class="text-xs font-medium"
-        >
-          <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-        </PFormItem>
-      </div>
-
-      <p
-        v-if="isNew && scope === 'workspace' && targetRootCount > 1"
-        class="text-xs text-foreground-secondary"
-      >
-        {{ t('settings.agents.target.roots', { count: targetRootCount }) }}
-      </p>
-
-      <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
-
       <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem label-class="text-xs font-medium">
           <template #label>
@@ -698,6 +662,24 @@ const setInstructionScope = (value: unknown) => {
           />
         </PFormItem>
 
+        <PFormItem v-if="isNew" label-class="text-xs font-medium">
+          <template #label>
+            <span class="flex items-center gap-1">
+              {{ t('settings.agents.target.label') }}
+              <InfoHint
+                :label="t('settings.agents.target.label')"
+                :text="t('settings.agents.target.hint')"
+              />
+            </span>
+          </template>
+
+          <PSelect v-model="target" filterable class="w-full" :options="targetOptions" />
+        </PFormItem>
+      </div>
+
+      <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
+
+      <div class="grid gap-2 sm:grid-cols-2">
         <PFormItem label-class="text-xs font-medium">
           <template #label>
             <span class="flex items-center gap-1">
@@ -711,34 +693,38 @@ const setInstructionScope = (value: unknown) => {
 
           <PSelect
             filterable
+            clearable
             class="w-full"
             :model-value="draftModelValue"
             :options="modelOptions"
+            :placeholder="t('settings.agents.model.placeholder')"
             :disabled="!editable"
             @update:model-value="setModel"
           />
         </PFormItem>
+
+        <PFormItem label-class="text-xs font-medium">
+          <template #label>
+            <span class="flex items-center gap-1">
+              {{ t('settings.agents.effort.label') }}
+              <InfoHint
+                :label="t('settings.agents.effort.label')"
+                :text="t('settings.agents.effort.hint')"
+              />
+            </span>
+          </template>
+
+          <PSelect
+            clearable
+            class="w-full"
+            :model-value="draftEffortValue"
+            :options="effortOptions"
+            :placeholder="t('settings.agents.effort.inherit')"
+            :disabled="!editable"
+            @update:model-value="setEffort"
+          />
+        </PFormItem>
       </div>
-
-      <PFormItem label-class="text-xs font-medium">
-        <template #label>
-          <span class="flex items-center gap-1">
-            {{ t('settings.agents.effort.label') }}
-            <InfoHint
-              :label="t('settings.agents.effort.label')"
-              :text="t('settings.agents.effort.hint')"
-            />
-          </span>
-        </template>
-
-        <PSelect
-          class="w-full sm:w-1/2"
-          :model-value="draftEffortValue"
-          :options="effortOptions"
-          :disabled="!editable"
-          @update:model-value="setEffort"
-        />
-      </PFormItem>
 
       <PFormItem label-class="text-xs font-medium">
         <template #label>

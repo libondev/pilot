@@ -78,7 +78,7 @@ type BuiltinRow = {
   name: string
   description: string
   source: 'workspace' | 'global' | 'builtin'
-  overridden?: { description: string }
+  overridden?: unknown
 }
 
 /** A builtin entry's name and description are UI copy; the file's text is the model-facing one. */
@@ -89,7 +89,10 @@ export const useBuiltinCopy = (prefix: string) => {
     const key = `${prefix}.${row.id}.${field}`
     const edited =
       field === 'description' &&
-      row.overridden !== undefined &&
+      typeof row.overridden === 'object' &&
+      row.overridden !== null &&
+      'description' in row.overridden &&
+      typeof row.overridden.description === 'string' &&
       row.description !== row.overridden.description
 
     return row.source === 'builtin' && !edited && i18n.te(key) ? i18n.t(key) : row[field]

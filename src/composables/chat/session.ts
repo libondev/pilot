@@ -1567,12 +1567,20 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
     const nextSquad = squad?.id ?? null
     const nextAgent = leader?.id ?? squad?.leaderId ?? null
+    const leaderModel =
+      squad && squad.leaderModel !== undefined ? squad.leaderModel : (leader?.model ?? null)
+    const leaderEffort =
+      squad && squad.leaderEffort !== undefined ? squad.leaderEffort : (leader?.effort ?? null)
     const appliesModel =
-      !isNil(leader?.model) &&
-      availableModels.value.some((entry) => sameModel(entry, leader.model!))
-    const model = appliesModel ? leader.model : current.session.model
-    const effort =
-      appliesModel || leader?.effort ? effortForAgent(leader, model) : current.session.effort
+      !isNil(leaderModel) && availableModels.value.some((entry) => sameModel(entry, leaderModel))
+    const model = appliesModel ? leaderModel : current.session.model
+    let effort = current.session.effort
+
+    if (leaderEffort) {
+      effort = clampEffortLevel(leaderEffort, modelEffortLevelsOf(model))
+    } else if (appliesModel) {
+      effort = rememberedChatEffort(model)
+    }
 
     state.value = {
       ...current,

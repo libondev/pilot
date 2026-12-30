@@ -1,21 +1,31 @@
 import type { AgentRow } from '../../shared/agents/profile.js'
+import type { ChatEffortLevel, ChatModelRef, ChatSubagentSummary } from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SquadRow } from '../../shared/squads/squad.js'
 import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
-import { listLatestSharedBoard, listSharedNotes } from '../../shared/chat/shared-store.js'
+import {
+  listLatestSharedBoard,
+  listSharedNotes,
+  listSharedTasks,
+} from '../../shared/chat/shared-store.js'
+import { multiInstanceHandles } from '../../shared/squads/mentions.js'
 import { squadDelegateMembers } from '../../shared/squads/squad.js'
 import {
   delegateName,
   sharedBoardName,
   sharedNoteName,
+  sharedTaskName,
   subagentName,
 } from '../../shared/tools/delegate.js'
 import { agentsForRoots } from './agents.js'
 import { squadFor } from './squads.js'
+import { todoListName } from './tools/todo-list.js'
 
 export type SquadRosterMember = {
   agent: AgentRow
   role: string
+  model?: ChatModelRef | null
+  effort?: ChatEffortLevel | null
 }
 
 export type ResolvedSquadContext = {
@@ -49,7 +59,12 @@ export const resolveSquadContext = async (
     const agent = byId.get(member.agentId)
 
     if (agent) {
-      roster.push({ agent, role: member.role || agent.description })
+      roster.push({
+        agent,
+        role: member.role || agent.description,
+        ...(member.model !== undefined ? { model: member.model } : {}),
+        ...(member.effort !== undefined ? { effort: member.effort } : {}),
+      })
     }
   }
 
@@ -93,10 +108,47 @@ export const appendRosterAgents = (
  * Compact index of shared notes and recent board entries, attached to the delegated task prompt
  * rather than the system prompt so the member's cached prefix stays intact.
  */
-export const buildSharedBrief = (rootSessionId: string): string => {
+export const buildSharedBrief = (
+  rootSessionId: string,
+  children: readonly ChatSubagentSummary[] = [],
+): string => {
+  const tasks = listSharedTasks(rootSessionId)
   const notes = listSharedNotes(rootSessionId)
   const board = listLatestSharedBoard(rootSessionId, 6)
+  const multiHandles = multiInstanceHandles(children)
   const lines: string[] = []
+
+  if (tasks.length) {
+    const byId = new Map(tasks.map((task) => [task.id, task]))
+    lines.push('Shared tasks (manage with `shared_task`):')
+
+    for (const task of tasks) {
+      const owner = task.owner ? ` @${task.owner}` : ''
+      const pendingDeps = (task.dependsOn ?? []).filter(
+        (depId) => byId.get(depId)?.status !== 'done',
+      )
+      const waitText = pendingDeps.length
+        ? ` (waiting on ${pendingDeps.map((depId) => `#${depId}`).join(', ')})`
+        : ''
+      const fileText = task.files?.length ? ` [${task.files.join(', ')}]` : ''
+      lines.push(`- #${task.id} [${task.status}]${owner} ${task.title}${waitText}${fileText}`)
+    }
+  }
+
+  if (multiHandles.size > 0) {
+    lines.push('Active multi-instance members (address with `@<agent-id>#<n>` on `shared_board`):')
+
+    for (const child of children) {
+      const handle = multiHandles.get(child.id)
+
+      if (!handle) {
+        continue
+      }
+
+      const status = child.running ? 'running' : (child.runStatus ?? 'idle')
+      lines.push(`- @${handle} (${status}) — ${child.title}`)
+    }
+  }
 
   if (notes.length) {
     lines.push('Shared notes (read full content with `shared_note`):')
@@ -111,9 +163,17 @@ export const buildSharedBrief = (rootSessionId: string): string => {
     lines.push('Recent board entries (read more with `shared_board`):')
 
     for (const entry of board) {
-      const author = entry.authorName || 'System'
+      const authorHandle = entry.authorSessionId
+        ? multiHandles.get(entry.authorSessionId)
+        : undefined
+      const dispatchHandle =
+        entry.kind === 'dispatch' && entry.threadId ? multiHandles.get(entry.threadId) : undefined
+      const author = authorHandle
+        ? `${entry.authorName || 'System'} (@${authorHandle})`
+        : entry.authorName || 'System'
+      const kindLabel = dispatchHandle ? `${entry.kind} → @${dispatchHandle}` : entry.kind
       const preview = entry.body.replace(/\s+/g, ' ').slice(0, 160)
-      lines.push(`- #${entry.seq} [${entry.kind}] ${author}: ${preview}`)
+      lines.push(`- #${entry.seq} [${kindLabel}] ${author}: ${preview}`)
     }
   }
 
@@ -130,11 +190,17 @@ export const withSharedTools = (
 
   if (shared) {
     modes[sharedNoteName] = 'always'
+    modes[sharedTaskName] = 'always'
     modes[sharedBoardName] = 'always'
+    modes[todoListName] = 'off'
 
     if (allow !== null) {
       if (!allow.includes(sharedNoteName)) {
         allow.push(sharedNoteName)
+      }
+
+      if (!allow.includes(sharedTaskName)) {
+        allow.push(sharedTaskName)
       }
 
       if (!allow.includes(sharedBoardName)) {
@@ -143,6 +209,7 @@ export const withSharedTools = (
     }
   } else {
     modes[sharedNoteName] = 'off'
+    modes[sharedTaskName] = 'off'
     modes[sharedBoardName] = 'off'
   }
 

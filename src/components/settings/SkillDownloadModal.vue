@@ -30,24 +30,17 @@ const installing = shallowRef(false)
 // The exact request the user was warned about; only a repeat of it may replace installed skills
 const overwriteFor = shallowRef('')
 
-const {
-  scope,
-  workspaceId,
-  scopeOptions,
-  workspaceOptions,
-  targetWorkspace,
-  workspaceMissing,
-  initScope,
-} = useTargetWorkspaceScope(
-  () => workspaces.value,
-  computed(() => true),
-  {
-    scopeLabels: {
-      global: 'settings.skills.download.scopeGlobal',
-      workspace: 'settings.skills.download.scopeWorkspace',
+const { target, scope, targetOptions, targetWorkspace, workspaceMissing, initScope } =
+  useTargetWorkspaceScope(
+    () => workspaces.value,
+    computed(() => true),
+    {
+      labels: {
+        global: 'settings.skills.download.scopeGlobal',
+        workspace: 'settings.skills.download.workspace',
+      },
     },
-  },
-)
+  )
 
 const foundParams = computed(() => ({
   count: catalog.value?.skills.length ?? 0,
@@ -76,7 +69,6 @@ const roots = computed<WorkspaceLocation[]>(() => {
   )
 })
 
-// The conversation last opened is the workspace the user means; the first saved one is the fallback
 watch(
   open,
   (visible) => {
@@ -186,19 +178,9 @@ const install = async () => {
         </div>
       </PFormItem>
 
-      <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
-          <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-        </PFormItem>
-
-        <PFormItem
-          v-if="scope === 'workspace'"
-          :label="t('settings.skills.download.workspace')"
-          label-class="text-xs font-medium"
-        >
-          <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-        </PFormItem>
-      </div>
+      <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
+        <PSelect v-model="target" filterable class="w-full" :options="targetOptions" />
+      </PFormItem>
 
       <p v-if="scope === 'workspace' && roots.length > 1" class="text-xs text-foreground-secondary">
         {{ t('settings.skills.download.roots', { count: roots.length }, roots.length) }}

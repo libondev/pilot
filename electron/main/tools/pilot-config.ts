@@ -372,8 +372,15 @@ const agentSchema = z.object({
 const squadMemberSchema = z.union([
   z.string(),
   z
-    .object({ agent: z.string(), role: z.string().optional() })
-    .describe('agent: the agent id; role: one line on what it does in the squad.'),
+    .object({
+      agent: z.string(),
+      role: z.string().optional(),
+      model: z.string().nullable().optional(),
+      effort: z.enum(chatEffortLevels).nullable().optional(),
+    })
+    .describe(
+      'agent: the agent id; role: one line on what it does; model: optional provider/model override; effort: optional thinking effort override.',
+    ),
 ])
 
 const squadSchema = z.object({
@@ -394,10 +401,22 @@ const squadSchema = z.object({
     .nullable()
     .optional()
     .describe('Agent id leading the squad, or null for the default leader.'),
+  leaderModel: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Optional provider/model override for the squad leader, or null to inherit.'),
+  leaderEffort: z
+    .enum(chatEffortLevels)
+    .nullable()
+    .optional()
+    .describe('Optional thinking effort override for the squad leader, or null to inherit.'),
   members: z
     .array(squadMemberSchema)
     .optional()
-    .describe('The other agents: a list of agent ids, or { agent, role } entries.'),
+    .describe(
+      'The other agents: a list of agent ids, or { agent, role, model?, effort? } entries.',
+    ),
   peerCommunication: z
     .boolean()
     .optional()
@@ -432,7 +451,18 @@ const squadSummary = (row: SquadRow) => ({
   name: row.name,
   description: row.description,
   leaderId: row.leaderId,
-  members: row.members,
+  ...(row.leaderModel !== undefined
+    ? { leaderModel: row.leaderModel ? modelValueOf(row.leaderModel) : null }
+    : {}),
+  ...(row.leaderEffort !== undefined ? { leaderEffort: row.leaderEffort } : {}),
+  members: row.members.map((member) => ({
+    agentId: member.agentId,
+    role: member.role,
+    ...(member.model !== undefined
+      ? { model: member.model ? modelValueOf(member.model) : null }
+      : {}),
+    ...(member.effort !== undefined ? { effort: member.effort } : {}),
+  })),
   peerCommunication: row.peerCommunication,
   maxWakeups: row.maxWakeups,
   source: row.source,
@@ -582,10 +612,39 @@ const saveSquadEntry = async (idText: string | undefined, input: SquadInput | un
     throw new Error('squad.save needs squad.name: the display name of a new squad.')
   }
 
+  if (input.leaderModel && !parseModelValue(input.leaderModel)) {
+    throw new Error(
+      `squad.save leaderModel "${input.leaderModel}" must be "provider/model", or null to clear it.`,
+    )
+  }
+
   const members =
     input.members !== undefined
-      ? input.members
-      : (base?.members.map((member) => ({ agent: member.agentId, role: member.role })) ?? [])
+      ? input.members.map((entry) => {
+          if (typeof entry !== 'string' && entry.model && !parseModelValue(entry.model)) {
+            throw new Error(
+              `squad.save member "${entry.agent}" model "${entry.model}" must be "provider/model", or null to clear it.`,
+            )
+          }
+
+          return entry
+        })
+      : (base?.members.map((member) => ({
+          agent: member.agentId,
+          role: member.role,
+          ...(member.model !== undefined
+            ? { model: member.model ? modelValueOf(member.model) : null }
+            : {}),
+          ...(member.effort !== undefined ? { effort: member.effort } : {}),
+        })) ?? [])
+  let fallbackLeaderModel: string | null | undefined
+
+  if (base?.leaderModel !== undefined) {
+    fallbackLeaderModel = base.leaderModel ? modelValueOf(base.leaderModel) : null
+  }
+
+  const leaderModel = keepOr(input.leaderModel, fallbackLeaderModel)
+  const leaderEffort = keepOr(input.leaderEffort, base?.leaderEffort)
   const value = parseSquadInput(
     {
       id,
@@ -593,6 +652,8 @@ const saveSquadEntry = async (idText: string | undefined, input: SquadInput | un
       description: input.description ?? base?.description,
       prompt: input.prompt ?? base?.prompt,
       leaderId: keepOr(input.leaderId, base?.leaderId ?? null),
+      ...(leaderModel !== undefined ? { leaderModel } : {}),
+      ...(leaderEffort !== undefined ? { leaderEffort } : {}),
       members,
       peerCommunication: keepOr(input.peerCommunication, base?.peerCommunication ?? true),
       maxWakeups: keepOr(input.maxWakeups, base?.maxWakeups ?? defaultSquadMaxWakeups),
