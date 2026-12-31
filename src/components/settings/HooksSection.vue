@@ -397,7 +397,7 @@ onMounted(() => {
       <PAlert v-else>{{ t('settings.hooks.form.empty') }}</PAlert>
 
       <div v-if="otherViews.length" class="rounded-lg border bg-background-100 p-3">
-        <p class="mb-2 text-xs text-foreground-secondary">
+        <p class="mbe-2 text-xs text-foreground-secondary">
           {{ t('settings.hooks.otherSources') }}
         </p>
         <div class="divide-y">
@@ -452,7 +452,7 @@ onMounted(() => {
       <PAlert v-else>{{ t('settings.hooks.noWorkspaces') }}</PAlert>
 
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
-        <div class="mb-2 flex items-center justify-between">
+        <div class="mbe-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
           <PButton icon-only size="xs" variant="ghost" @click="clearHookRecords">
             <ITablerTrash />

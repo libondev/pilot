@@ -401,7 +401,7 @@ watch([() => props.series, locale], () => build())
 
 <template>
   <div class="flex flex-col" :style="{ height: `${height}px` }">
-    <div class="min-h-4 mb-1 flex items-center gap-3 overflow-hidden text-xs whitespace-nowrap">
+    <div class="min-h-4 mbe-1 flex items-center gap-3 overflow-hidden text-xs whitespace-nowrap">
       <span class="shrink-0 text-foreground-secondary tabular-nums">{{ shown?.time }}</span>
 
       <span

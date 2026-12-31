@@ -52,10 +52,10 @@ const save = () => {
     :close-on-outside-click="false"
   >
     <div class="max-h-[70vh] overflow-y-auto p-1">
-      <p class="mb-2 text-xs text-foreground-secondary">
+      <p class="mbe-2 text-xs text-foreground-secondary">
         {{ t('settings.hooks.form.requiredHint') }}
       </p>
-      <PAlert v-if="error" variant="error" :text="error" class="mb-2" />
+      <PAlert v-if="error" variant="error" :text="error" class="mbe-2" />
       <HooksForm v-model="draft" />
     </div>
 
