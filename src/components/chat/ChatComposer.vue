@@ -491,8 +491,42 @@ const mentionAgentsReady = computed(() => {
   return session.containerId === defaultChatContainerId || chatContainers.value.length > 0
 })
 
-const { rows: agentRows, loading: agentsLoading } = useAgents(mentionWorkspaces, mentionAgentsReady)
-const { rows: squadRows, loading: squadsLoading } = useSquads(mentionWorkspaces, mentionAgentsReady)
+const mentionAgentsRequested = shallowRef(false)
+const mentionAgentsEnabled = computed(
+  () => mentionAgentsReady.value && (chatDraft.value || mentionAgentsRequested.value),
+)
+
+const {
+  rows: agentRows,
+  loading: agentsLoading,
+  whenReady: agentsReady,
+} = useAgents(mentionWorkspaces, mentionAgentsEnabled)
+const {
+  rows: squadRows,
+  loading: squadsLoading,
+  whenReady: squadsReady,
+} = useSquads(mentionWorkspaces, mentionAgentsEnabled)
+
+watch(
+  [mentionAgentsReady, chatDraft],
+  ([ready, isDraft]) => {
+    if (!ready || mentionAgentsRequested.value) {
+      return
+    }
+
+    if (isDraft) {
+      mentionAgentsRequested.value = true
+      return
+    }
+
+    whenIdle(() => {
+      if (mentionAgentsReady.value && !chatDraft.value) {
+        mentionAgentsRequested.value = true
+      }
+    })
+  },
+  { immediate: true },
+)
 
 const currentSquad = computed(() => {
   const squadId = activeChat.value?.session.squadId
@@ -1040,9 +1074,16 @@ const agentOptionsFor = (query: string): ListOption[] =>
   }))
 
 const atOptions = async (query: string, range = ''): Promise<ListOptions> => {
-  const agentOptions = !range && canMentionAgents.value ? agentOptionsFor(query) : []
+  const fileOptionsPromise = searchFiles(query, range)
   const sessionOptions = range ? [] : sessionOptionsFor(query)
-  const fileOptions = await searchFiles(query, range)
+
+  if (!range && mentionAgentsReady.value) {
+    mentionAgentsRequested.value = true
+    await Promise.all([agentsReady(), squadsReady()])
+  }
+
+  const fileOptions = await fileOptionsPromise
+  const agentOptions = !range && canMentionAgents.value ? agentOptionsFor(query) : []
   const groups: ListOptions = []
 
   if (agentOptions.length) {
@@ -1333,7 +1374,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 </script>
 
 <template>
-  <div class="absolute top-0 px-1 inset-x-2 flex items-center gap-1">
+  <div class="px-1 relative flex items-center gap-1 pbe-1 empty:hidden">
     <template v-if="chatDraft">
       <ChatWorkspaceSelect />
       <ChatConnectionStatus />
@@ -1347,7 +1388,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
     <div
       v-if="composerEditing"
-      class="flex items-center gap-1 rounded-lg border bg-background-100 mx-1 first:mbs-1 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
+      class="flex absolute inset-x-1 h-8 top-0 -translate-y-full items-center gap-1 rounded-lg border bg-background-100 ps-2 pe-1 py-1 text-xs text-foreground-secondary"
     >
       <span class="flex-1 truncate">{{ t('chat.editingNotice') }}</span>
 
@@ -1365,7 +1406,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
 
   <div
     ref="composerEl"
-    class="chat-composer overflow-hidden flex flex-col bg-background-100 shadow-tooltip border gap-1 relative z-1"
+    class="chat-composer relative overflow-hidden flex flex-col bg-background-100 shadow-tooltip border gap-1 z-1"
     @keydown="onComposerKeydown"
     @paste.capture="onPaste"
   >
@@ -1381,7 +1422,7 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
             :src="attachmentSrc(image)"
             alt=""
             :title="image.name"
-            class="size-12 object-cover rounded-inherit"
+            class="size-7 object-cover rounded-inherit"
           />
         </button>
 
