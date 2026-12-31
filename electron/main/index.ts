@@ -175,18 +175,6 @@ installApplicationMenu()
 let contextMenuText: ContextMenuText = { cut: 'Cut', copy: 'Copy', paste: 'Paste' }
 
 let win: BrowserWindow | null = null
-let mcpStarted = false
-
-// Spawning stdio servers competes for the event loop with the window's first render, so it starts
-// once that frame is on screen.
-const startMcpOnce = () => {
-  if (mcpStarted) {
-    return
-  }
-
-  mcpStarted = true
-  setTimeout(startMcpServers, 0)
-}
 
 const preload = path.join(__dirname, '../preload/index.mjs')
 const indexHtml = path.join(RENDERER_DIST, 'index.html')
@@ -415,7 +403,8 @@ async function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show()
-    startMcpOnce()
+    // Delay stdio server spawns past initial window render and first session load.
+    setTimeout(startMcpServers, 1000).unref()
   })
 
   // Captured before the window goes: a closed window must not keep a conversation marked as watched

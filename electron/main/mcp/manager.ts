@@ -87,6 +87,7 @@ const states = new Map<string, ServerState>()
 const attempts = new Map<string, Promise<void>>()
 /** Bumped on every start and disconnect; older work checks this before installing anything. */
 const generations = new Map<string, number>()
+let mcpStarted = false
 
 const bumpGeneration = (id: string) => {
   const next = (generations.get(id) ?? 0) + 1
@@ -542,6 +543,10 @@ const readyWaitMs = 1500
 
 /** Hook tool calls wait for one connecting server instead of failing while its handshake runs. */
 export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: AbortSignal) => {
+  if (!mcpStarted) {
+    startMcpServers()
+  }
+
   const attempt = attempts.get(id)
 
   if (!attempt) {
@@ -581,6 +586,10 @@ export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: Abort
 }
 
 export const whenMcpReady = async (ms = readyWaitMs) => {
+  if (!mcpStarted) {
+    startMcpServers()
+  }
+
   const running = [...attempts.values()]
 
   if (running.length === 0) {
@@ -606,6 +615,10 @@ export const whenMcpReady = async (ms = readyWaitMs) => {
 
 /** Starts every enabled server, each on its own: one failure never delays another. */
 export const startMcpServers = () => {
+  if (mcpStarted) {
+    return
+  }
+
   let servers: McpServer[] = []
 
   try {
@@ -615,6 +628,8 @@ export const startMcpServers = () => {
 
     return
   }
+
+  mcpStarted = true
 
   for (const server of servers) {
     if (server.disabled !== true) {
@@ -674,6 +689,7 @@ const reconcileServers = async (servers: readonly McpServer[]) => {
 
 /** Ends every child process; called on the way out so no `npx` survives the app. */
 export const stopMcpServers = async () => {
+  mcpStarted = false
   await Promise.all([...connections.keys()].map((id) => disconnect(id)))
 }
 
