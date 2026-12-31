@@ -325,17 +325,18 @@ onMounted(() => {
     </template>
 
     <div class="space-y-3">
-      <SettingRow
-        class="p-0!"
-        :label="t('settings.hooks.enabled.label')"
-        :description="t('settings.hooks.enabled.hint')"
-      >
-        <PSwitch
-          :model-value="appSettings.hooksEnabled"
-          :aria-label="t('settings.hooks.enabled.label')"
-          @change="toggleEnabled"
-        />
-      </SettingRow>
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.hooks.enabled.label')"
+          :description="t('settings.hooks.enabled.hint')"
+        >
+          <PSwitch
+            :model-value="appSettings.hooksEnabled"
+            :aria-label="t('settings.hooks.enabled.label')"
+            @change="toggleEnabled"
+          />
+        </SettingRow>
+      </div>
 
       <PAlert v-if="hooksError" variant="error">{{ hooksError }}</PAlert>
       <PAlert v-if="hookLastNotice" variant="warning">
@@ -396,8 +397,8 @@ onMounted(() => {
 
       <PAlert v-else>{{ t('settings.hooks.form.empty') }}</PAlert>
 
-      <div v-if="otherViews.length" class="rounded-lg border bg-background-100 p-3">
-        <p class="mbe-2 text-xs text-foreground-secondary">
+      <div v-if="otherViews.length" class="rounded-lg border bg-background-100">
+        <p class="border-b px-3 py-2 text-xs text-foreground-secondary">
           {{ t('settings.hooks.otherSources') }}
         </p>
         <div class="divide-y">

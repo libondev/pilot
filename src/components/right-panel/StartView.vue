@@ -19,7 +19,7 @@ const openBrowser = async () => {
 <template>
   <div class="size-full flex items-center justify-center">
     <div class="flex flex-col items-center gap-3 p-6 text-center">
-      <ITablerFileSearch class="text-2xl text-foreground-secondary" />
+      <ITablerFileSearch class="size-9 text-foreground-secondary" />
 
       <PText variant="secondary" class="text-xs">{{ t('rightPanel.empty') }}</PText>
 

@@ -90,7 +90,7 @@ onUnmounted(() => pendingMeasures.delete(measure))
       v-if="overflowing"
       type="button"
       :aria-expanded="expanded"
-      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground transition-colors motion-reduced:transition-none"
+      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 ps-1 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground transition-colors motion-reduced:transition-none"
       @click="toggle"
     >
       <span>{{ expanded ? t('chat.prompt.less') : t('chat.prompt.more') }}</span>

@@ -156,7 +156,7 @@ onMounted(() => {
 
       <PEmpty v-if="empty" :heading="t('settings.mcp.emptyTitle')">
         <template #icon>
-          <ITablerPlug class="text-4xl" />
+          <ITablerPlug class="size-9" />
         </template>
 
         <PButton @click="openCreate">{{ t('settings.mcp.add') }}</PButton>

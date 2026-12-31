@@ -295,7 +295,7 @@ onMounted(() => {
         :heading="t('settings.providers.emptyTitle')"
       >
         <template #icon>
-          <ITablerServer class="text-4xl" />
+          <ITablerServer class="size-9" />
         </template>
 
         <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>
