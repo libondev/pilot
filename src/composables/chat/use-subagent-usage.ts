@@ -5,16 +5,31 @@ import { electronApi } from '../../ipc/electron-api.js'
 const refreshDelayMs = 150
 
 /** Usage lines of a conversation's descendants, refreshed when a child run or side call changes. */
-export const useSubagentUsage = (sessionId: () => string | undefined) => {
+export const useSubagentUsage = (
+  sessionId: () => string | undefined,
+  enabled: () => boolean = () => true,
+) => {
   const rows = shallowRef<ChatUsageRow[]>([])
   let descendants = new Set<string>()
   let loadGen = 0
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
 
+  const clearRefreshTimer = () => {
+    clearTimeout(refreshTimer)
+    refreshTimer = undefined
+  }
+
+  const reset = () => {
+    loadGen += 1
+    clearRefreshTimer()
+    rows.value = []
+    descendants = new Set()
+  }
+
   const load = async () => {
     const id = sessionId()
 
-    if (!id || !electronApi) {
+    if (!id || !enabled() || !electronApi) {
       return
     }
 
@@ -33,7 +48,7 @@ export const useSubagentUsage = (sessionId: () => string | undefined) => {
   }
 
   const scheduleLoad = () => {
-    clearTimeout(refreshTimer)
+    clearRefreshTimer()
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined
       void load()
@@ -41,16 +56,16 @@ export const useSubagentUsage = (sessionId: () => string | undefined) => {
   }
 
   watch(
-    sessionId,
-    (id) => {
-      loadGen += 1
-      clearTimeout(refreshTimer)
-      refreshTimer = undefined
-      rows.value = []
-      descendants = new Set()
+    [sessionId, enabled],
+    ([id, active], previous) => {
+      if (id !== previous?.[0]) {
+        reset()
+      }
 
-      if (id) {
+      if (id && active) {
         void load()
+      } else {
+        clearRefreshTimer()
       }
     },
     { immediate: true },
@@ -59,7 +74,7 @@ export const useSubagentUsage = (sessionId: () => string | undefined) => {
   const stopListening = electronApi?.chat.onEvent((event) => {
     const id = sessionId()
 
-    if (!id) {
+    if (!id || !enabled()) {
       return
     }
 
@@ -85,7 +100,7 @@ export const useSubagentUsage = (sessionId: () => string | undefined) => {
   })
 
   onUnmounted(() => {
-    clearTimeout(refreshTimer)
+    clearRefreshTimer()
     stopListening?.()
   })
 

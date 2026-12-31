@@ -266,8 +266,11 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
       v-if="selectedActivity"
       class="flex flex-col gap-2 rounded-lg border bg-background-100 p-3"
     >
-      <div class="flex items-start gap-2">
+      <div class="flex items-center gap-2">
         <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
+          <PTag :variant="badgeVariant(selectedActivity)">
+            {{ kindLabel(selectedActivity.kind) }}
+          </PTag>
           <span class="font-medium">{{ authorLabel }}</span>
           <template v-if="targetLabels.length">
             <span class="text-foreground-secondary">→</span>
@@ -278,15 +281,14 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
           <span v-else-if="selectedActivity.broadcast" class="text-foreground-secondary">
             {{ t('rightPanel.timeline.broadcast') }}
           </span>
-          <PTag :variant="badgeVariant(selectedActivity)">
-            {{ kindLabel(selectedActivity.kind) }}
-          </PTag>
           <span v-if="selectedActivity.seq !== undefined" class="text-foreground-secondary">
             #{{ selectedActivity.seq }}
           </span>
         </div>
         
         <PButton
+          size="xs"
+          icon-only
           variant="ghost"
           :aria-label="t('rightPanel.timeline.close')"
           :title="t('rightPanel.timeline.close')"
@@ -310,7 +312,8 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
           {{ t('rightPanel.timeline.resultNoFiles') }}
         </span>
       </div>
-      <ChatMarkdown v-else :value="selectedActivity.text" compact />
+
+      <ChatMarkdown v-else-if="selectedActivity.text" :value="selectedActivity.text" compact />
     </div>
   </div>
 </template>

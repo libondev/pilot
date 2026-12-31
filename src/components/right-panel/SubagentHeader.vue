@@ -39,7 +39,7 @@ const onPick = (value: unknown) => {
 </script>
 
 <template>
-  <div class="flex shrink-0 items-center gap-1 border-b p-1">
+  <div class="flex shrink-0 items-start gap-1 border-b p-1">
     <div class="min-w-0 flex-1">
       <PToggleButtonGroup
         :model-value="selectedId"
@@ -82,11 +82,9 @@ const onPick = (value: unknown) => {
         :aria-label="
           t('rightPanel.subagents.historyCount', { count: partition.archivedItems.length })
         "
-        :text="partition.archivedItems.length"
       >
-        <template #prefix>
-          <ITablerHistory class="size-em" />
-        </template>
+        <ITablerHistory class="size-em" />
+        {{ partition.archivedItems.length }}
         <template #suffix>
           <ITablerChevronDown class="size-3 text-foreground-secondary" />
         </template>
