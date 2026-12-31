@@ -20,7 +20,6 @@ catalog:
   '@codemirror/search': ^6.7.3
   '@codemirror/state': ^6.7.6
   '@codemirror/view': ^6.44.5
-  '@comark/vue': ^0.10.1
   '@earendil-works/pi-agent-core': ^1.12.0
   '@earendil-works/pi-ai': ^1.12.0
   '@earendil-works/pi-codemode': ^1.12.0
@@ -38,6 +37,7 @@ catalog:
   '@types/node': ^26.6.12
   '@types/turndown': ^5.0.6
   '@vitejs/plugin-vue': ^6.1.2
+  comark: ^0.10.1
   commander: ^15.1.0
   electron: ^45.8.2
   electron-builder: ^26.18.0

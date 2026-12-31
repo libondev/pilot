@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import type { ComarkParseFn, MarkdownDocument as MarkdownAst } from 'comark'
-import { MarkdownDocument } from '@comark/vue'
 import { useIntersectionObserver } from 'pxd/composables/use-intersection-observer'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useThrottleMarkdownRender } from '../../composables/use-throttle-markdown-render.js'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents } from './markdown/index.js'
+import { MarkdownTree } from './markdown/MarkdownTree.js'
 import { isNearViewport, PARSE_MARGIN_PX } from './markdown/near-viewport.js'
 import {
+  clearStreamedMarkdown,
   createStreamingMarkdownParser,
   getCachedMarkdown,
   parseStaticMarkdown,
-  primeStaticMarkdownCache,
+  promoteStreamedMarkdown,
+  setStreamedMarkdown,
 } from './markdown/parser.js'
 import {
   sameFrozenTexts,
@@ -55,10 +57,9 @@ let renderedText = initialTree ? initialText : undefined
 let renderedStreaming: boolean | undefined = initialTree ? false : undefined
 let requestSeq = 0
 let deferredPending: { text: string; seq: number } | undefined
+const streamedSlotToken = Symbol('chat-markdown-stream')
 let frozenTexts: string[] = []
 let frozenCache: MarkdownAst[] = []
-let lastStreamedText = ''
-let lastStreamedDoc: MarkdownAst | null = null
 
 const flushDeferred = () => {
   observeTarget.value = undefined
@@ -131,8 +132,7 @@ const render = (raw: string, streaming: boolean) => {
     streamingParser ??= createStreamingMarkdownParser()
   } else {
     streamingParser = undefined
-    lastStreamedText = ''
-    lastStreamedDoc = null
+    clearStreamedMarkdown(streamedSlotToken)
     const cached = getCachedMarkdown(trimmed)
 
     if (cached) {
@@ -167,20 +167,17 @@ const render = (raw: string, streaming: boolean) => {
 
     void streamingParser!(tail, { streaming: true }).then((result) => {
       if (seq === requestSeq) {
-        lastStreamedText = tail
-        lastStreamedDoc = result
+        setStreamedMarkdown(streamedSlotToken, trimmed, result)
         tree.value = result
       }
     })
     return
   }
 
-  lastStreamedText = ''
-  lastStreamedDoc = null
-
   if (sameFrozenTexts(frozen, frozenTexts) && frozenCache.length === frozen.length) {
     void streamingParser!(tail, { streaming: true }).then((nextTail) => {
       if (seq === requestSeq) {
+        setStreamedMarkdown(streamedSlotToken, trimmed, nextTail, frozenCache)
         tree.value = nextTail
       }
     })
@@ -201,6 +198,7 @@ const render = (raw: string, streaming: boolean) => {
         frozenTexts = frozen
         frozenCache = nextFrozen
         frozenChunks.value = toFrozenChunks(nextFrozen)
+        setStreamedMarkdown(streamedSlotToken, trimmed, nextTail, nextFrozen)
         tree.value = nextTail
       }
     },
@@ -222,13 +220,10 @@ watch(
 )
 
 onUnmounted(() => {
-  if (
-    props.streaming &&
-    !frozenChunks.value.length &&
-    lastStreamedDoc &&
-    lastStreamedText === renderedText
-  ) {
-    primeStaticMarkdownCache(lastStreamedText, lastStreamedDoc)
+  if (props.streaming) {
+    promoteStreamedMarkdown(streamedSlotToken, renderedText)
+  } else {
+    clearStreamedMarkdown(streamedSlotToken)
   }
 
   deferredPending = undefined
@@ -236,8 +231,6 @@ onUnmounted(() => {
   streamingParser = undefined
   frozenTexts = []
   frozenCache = []
-  lastStreamedText = ''
-  lastStreamedDoc = null
 })
 </script>
 
@@ -249,25 +242,18 @@ onUnmounted(() => {
     :data-chat-find-body="searchable ? '' : undefined"
   >
     <template v-if="frozenChunks.length">
-      <Suspense v-for="(chunk, index) in frozenChunks" :key="index">
-        <MarkdownDocument
-          :data-ends="chunk.ends"
-          :value="chunk.ast"
-          :streaming="false"
-          :components="markdownComponents"
-        />
-      </Suspense>
+      <MarkdownTree
+        v-for="(chunk, index) in frozenChunks"
+        :key="index"
+        :data-ends="chunk.ends"
+        :value="chunk.ast"
+        :components="markdownComponents"
+      />
     </template>
 
-    <Suspense v-if="tree">
-      <MarkdownDocument :value="tree" :streaming="streaming" :components="markdownComponents" />
+    <MarkdownTree v-if="tree" :value="tree" :components="markdownComponents" />
 
-      <template #fallback>
-        <span v-if="!frozenChunks.length" class="whitespace-pre-wrap">{{ shown }}</span>
-      </template>
-    </Suspense>
-
-    <span v-else class="whitespace-pre-wrap">{{ shown }}</span>
+    <span v-else-if="!frozenChunks.length" class="whitespace-pre-wrap">{{ shown }}</span>
   </div>
 </template>
 

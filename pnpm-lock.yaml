@@ -51,9 +51,6 @@ catalogs:
     '@codemirror/view':
       specifier: ^6.44.5
       version: 6.44.5
-    '@comark/vue':
-      specifier: ^0.10.1
-      version: 0.10.1
     '@earendil-works/pi-agent-core':
       specifier: ^1.12.0
       version: 1.12.0
@@ -105,6 +102,9 @@ catalogs:
     '@vscode/ripgrep':
       specifier: ^1.18.0
       version: 1.18.0
+    comark:
+      specifier: ^0.10.1
+      version: 0.10.1
     commander:
       specifier: ^15.1.0
       version: 15.1.0
@@ -240,9 +240,6 @@ importers:
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.44.5
-      '@comark/vue':
-        specifier: 'catalog:'
-        version: 0.10.1(vue@3.5.48(typescript@6.0.3))
       '@earendil-works/pi-agent-core':
         specifier: 'catalog:'
         version: 1.12.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)
@@ -285,6 +282,9 @@ importers:
       '@vitejs/plugin-vue':
         specifier: 'catalog:'
         version: 6.1.2(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.12)(@volar/typescript@2.4.35(typescript@6.0.3))(@vue/language-core@3.4.5)(jiti@2.7.0)(typescript@6.0.3)(vue-tsc@3.4.5(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
+      comark:
+        specifier: 'catalog:'
+        version: 0.10.1
       commander:
         specifier: 'catalog:'
         version: 15.1.0
@@ -537,18 +537,6 @@ packages:
 
   '@codemirror/view@6.44.5':
     resolution: {integrity: sha512-mFVeR1A4126S6l/N6kaCLENrbXu3JhLRC1ClR62l1vG8YtS8ACL5YM3WGvIM7SBezmFcrNvBVB+rnThHNM5iJQ==}
-
-  '@comark/vue@0.10.1':
-    resolution: {integrity: sha512-ttvKo8Jr5GkrwhlRuMUTu1BBr9ze2RbnNB/elkN3FWf+4rBPtEwMMX9eRdqbN4WgoPUSyJBOpxSZV/M/+u2TvA==}
-    peerDependencies:
-      '@nuxt/kit': ^4.6.3
-      '@nuxt/schema': ^4.6.3
-      vue: ^3.5.43
-    peerDependenciesMeta:
-      '@nuxt/kit':
-        optional: true
-      '@nuxt/schema':
-        optional: true
 
   '@earendil-works/pi-agent-core@1.12.0':
     resolution: {integrity: sha512-lOE6giImdk6Wi4WIPCSqBVJMtSuUhl7ws+eJRfskunHcZQ0bbWCXqRYEdMj0e01iJNZ+4O/pSUa3MLXSdug9ow==}
@@ -4169,11 +4157,6 @@ snapshots:
       crelt: 1.0.7
       style-mod: 4.1.4
       w3c-keyname: 2.2.8
-
-  '@comark/vue@0.10.1(vue@3.5.48(typescript@6.0.3))':
-    dependencies:
-      comark: 0.10.1
-      vue: 3.5.48(typescript@6.0.3)
 
   '@earendil-works/pi-agent-core@1.12.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(undici@8.12.4)(ws@8.23.1)(zod@4.6.7)':
     dependencies:
