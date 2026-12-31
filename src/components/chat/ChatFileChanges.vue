@@ -57,9 +57,9 @@ const mark: Record<ChatFileChange['status'], string> = {
 }
 
 const markClass: Record<ChatFileChange['status'], string> = {
-  created: 'text-green-700',
-  modified: 'text-amber-700',
-  deleted: 'text-red-700',
+  created: 'text-green-900',
+  modified: 'text-amber-900',
+  deleted: 'text-red-900',
 }
 
 const open = (file: ChatFileChange) => {
@@ -92,7 +92,7 @@ const open = (file: ChatFileChange) => {
 
     <template #toggle="{ isOpen }">
       <ITablerChevronRight
-        class="size-em shrink-0 motion-safe:transition-transform"
+        class="size-em shrink-0 transition-transform motion-reduced:transition-none"
         :class="{ 'rotate-90': isOpen }"
       />
     </template>
@@ -126,7 +126,7 @@ const open = (file: ChatFileChange) => {
             </template>
           </button>
 
-          <div class="border-t mbs-1 -mx-1 px-2 py-1 text-[11px] text-foreground-secondary">
+          <div class="border-t mbs-1 -mx-1 px-2 py-1 text-xs text-foreground-secondary">
             {{ t('chat.changes.scope') }}
           </div>
         </div>

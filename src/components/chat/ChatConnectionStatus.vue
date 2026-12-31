@@ -105,13 +105,13 @@ const statusIcon = computed(() => {
 const statusIconClass = computed(() => {
   switch (statusKey.value) {
     case 'ready':
-      return 'text-green-700'
+      return 'text-green-900'
     case 'stopped':
-      return 'text-amber-700'
+      return 'text-amber-900'
     case 'unavailable':
-      return 'text-red-700'
+      return 'text-red-900'
     case 'connecting':
-      return 'text-foreground-secondary motion-safe:animate-spin'
+      return 'text-foreground-secondary animate-spin motion-reduced:animate-none!'
     default:
       return 'text-foreground-secondary'
   }

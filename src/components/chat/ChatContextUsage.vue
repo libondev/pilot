@@ -117,7 +117,7 @@ const openDetails = () => {
     @show="onPopoverShow"
     @hide="popoverOpen = false"
   >
-    <PButton variant="ghost" icon-only data-press-ok>
+    <PButton variant="ghost" icon-only data-press-ok :aria-label="contextText" :title="contextText">
       <PGauge :model-value="percent" size="xs" :colors="contextGaugeColors" />
     </PButton>
 

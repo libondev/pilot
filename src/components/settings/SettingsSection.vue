@@ -36,8 +36,7 @@ defineProps<{
   content: '';
   position: absolute;
   top: -50%;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   height: 100%;
   background-color: inherit;
   z-index: -1;

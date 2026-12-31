@@ -96,7 +96,7 @@ watch(
     :suffix-icon="false"
     :match-width="false"
     class="chat-model-select w-max"
-    trigger-class="text-[0.8125rem]"
+    trigger-class="text-ui-sm"
     :search-placeholder="$t('chat.mention.search')"
     :model-value="modelValueOf(modelValue)"
     :options="chatModelOptions"

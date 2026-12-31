@@ -424,12 +424,23 @@ onBeforeUnmount(() => {
 }
 
 .code-editor .pxd-editor .cm-line {
-  padding: 0 12px 0 9px;
-  border-left: 3px solid transparent;
+  padding-block: 0;
+  padding-inline: 9px 12px;
+  border-inline-start: 3px solid transparent;
 }
 
 .code-editor[data-highlighted] .pxd-editor .cm-line {
   transition: background-color 0.2s ease-out;
+}
+
+:root[data-motion-reduced] .code-editor[data-highlighted] .pxd-editor .cm-line {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-editor[data-highlighted] .pxd-editor .cm-line {
+    transition: none;
+  }
 }
 
 .code-editor .pxd-editor .cm-placeholder {
@@ -535,7 +546,7 @@ onBeforeUnmount(() => {
 .code-editor .pxd-editor .cm-panel.cm-search [name='close'] {
   position: absolute;
   top: 11px;
-  right: 6px;
+  inset-inline-end: 6px;
   padding: 2px 4px;
   border: none;
   border-radius: var(--radius-sm);

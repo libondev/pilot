@@ -90,13 +90,13 @@ onUnmounted(() => pendingMeasures.delete(measure))
       v-if="overflowing"
       type="button"
       :aria-expanded="expanded"
-      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
+      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground transition-colors motion-reduced:transition-none"
       @click="toggle"
     >
       <span>{{ expanded ? t('chat.prompt.less') : t('chat.prompt.more') }}</span>
       <ITablerChevronDown
         aria-hidden="true"
-        class="size-3 transition-transform"
+        class="size-3 transition-transform motion-reduced:transition-none"
         :class="{ 'rotate-180': expanded }"
       />
     </button>
@@ -117,7 +117,7 @@ onUnmounted(() => pendingMeasures.delete(measure))
   content: '';
   position: absolute;
   z-index: -1;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   width: 100%;
   height: 200%;

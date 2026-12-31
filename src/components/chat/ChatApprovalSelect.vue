@@ -44,7 +44,7 @@ const change = (value: unknown) => {
     :suffix-icon="false"
     position="top-start"
     class="chat-approval-select w-max"
-    trigger-class="text-[0.8125rem]"
+    trigger-class="text-ui-sm"
     :model-value="appSettings.toolApprovalMode"
     :options="options"
     :placeholder="t('chat.approvalMode.label')"

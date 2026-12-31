@@ -173,7 +173,7 @@ const change = (value: unknown) => {
     :match-width="false"
     :max-width="320"
     class="chat-agent-select w-max max-w-48 min-w-0"
-    trigger-class="text-[0.8125rem]"
+    trigger-class="text-ui-sm"
     :search-placeholder="t('chat.mention.search')"
     :model-value="selectedValue"
     :options="options"

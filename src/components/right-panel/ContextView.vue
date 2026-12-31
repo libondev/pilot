@@ -655,7 +655,7 @@ onBeforeUnmount(() => {
             readonly
             :rows="8"
             :value="promptInfo.systemPrompt"
-            class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
+            class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-ui-sm border rounded-lg"
             :aria-label="t('rightPanel.context.systemPrompt')"
             :placeholder="t('rightPanel.context.systemPromptEmpty')"
           />

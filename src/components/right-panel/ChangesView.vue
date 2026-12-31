@@ -42,10 +42,10 @@ const statusMark: Record<GitChangeStatus, string> = {
 }
 
 const statusClass: Record<GitChangeStatus, string> = {
-  added: 'text-green-700',
-  modified: 'text-amber-700',
-  deleted: 'text-red-700',
-  renamed: 'text-blue-700',
+  added: 'text-green-900',
+  modified: 'text-amber-900',
+  deleted: 'text-red-900',
+  renamed: 'text-blue-900',
 }
 
 const changes = shallowRef<GitWorkspaceChanges>({ projects: [], truncated: false })
@@ -118,7 +118,7 @@ const markClass = (file?: GitFileChange) => {
     return ''
   }
 
-  return file.conflict ? 'text-purple-700' : statusClass[file.status]
+  return file.conflict ? 'text-purple-900' : statusClass[file.status]
 }
 
 const titleOf = (file?: GitFileChange) => {

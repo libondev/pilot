@@ -407,7 +407,7 @@ watch([() => props.series, locale], () => build())
       <span
         v-for="row in shown?.rows"
         :key="row.label"
-        class="inline-flex min-w-0 items-center gap-1 min-w-20 me-1"
+        class="inline-flex items-center gap-1 min-w-20 me-1"
       >
         <span class="size-2 shrink-0 rounded-full" :style="{ background: row.color }" />
         <span class="truncate text-foreground-secondary">{{ row.label }}</span>

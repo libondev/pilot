@@ -918,6 +918,7 @@
       },
       "notes": {
         "new": "New doc",
+        "rename": "Rename doc",
         "delete": "Delete doc",
         "deleteDescription": "Delete {name}? This cannot be undone.",
         "deleteConfirm": "Delete",
@@ -1636,6 +1637,8 @@
       "notice": "Hook {kind}: {message}",
       "recordsEmpty": "No hook has run yet.",
       "recordsTitle": "Recent runs",
+      "recordsClear": "Clear run history",
+      "recordsClearDescription": "Deletes all recorded hook run history.",
       "refresh": "Refresh",
       "test": "Test",
       "title": "Hooks",

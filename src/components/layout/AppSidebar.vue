@@ -751,7 +751,7 @@ const confirmMenu = () => {
     </div>
 
     <div class="flex items-center gap-0.5 px-2">
-      <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
+      <span class="text-ui-sm flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
       <PDropdown
         :options="addOptions"
@@ -932,7 +932,7 @@ const confirmMenu = () => {
 
     <div
       v-if="dragActive"
-      class="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background-200/95 p-3 text-center text-[13px] text-foreground-secondary"
+      class="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background-200/95 p-3 text-center text-ui-sm text-foreground-secondary"
     >
       {{ t('chat.dropWorkspace') }}
     </div>

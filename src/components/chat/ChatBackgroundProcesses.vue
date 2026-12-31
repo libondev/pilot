@@ -110,7 +110,7 @@ const onExpandChange = (open: boolean) => {
       <ul class="m-0 list-none" :class="contentClass">
         <li v-for="process in running" :key="process.id" class="not-first:border-t">
           <div class="flex min-h-8 items-center gap-2 ps-3 pe-2 py-1.5 text-sm">
-            <span class="size-2 shrink-0 rounded-full bg-green-700" />
+            <span class="size-2 shrink-0 rounded-full bg-green-900" />
             <code class="min-w-0 flex-1 truncate font-mono text-xs" :title="process.command">
               {{ process.command }}
             </code>
@@ -139,7 +139,7 @@ const onExpandChange = (open: boolean) => {
         </li>
       </ul>
 
-      <p v-if="failure" class="m-0 border-t px-2.5 py-1 text-xs text-red-700">{{ failure }}</p>
+      <p v-if="failure" class="m-0 border-t px-2.5 py-1 text-xs text-red-900">{{ failure }}</p>
     </template>
   </PDisclosure>
 </template>

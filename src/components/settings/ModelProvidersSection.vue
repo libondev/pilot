@@ -239,7 +239,10 @@ onMounted(() => {
                   :class="testClass(provider)"
                   @click="testProvider(provider)"
                 >
-                  <ITablerLoader v-if="testing.has(provider.id)" class="motion-safe:animate-spin" />
+                  <ITablerLoader
+                    v-if="testing.has(provider.id)"
+                    class="animate-spin motion-reduced:animate-none!"
+                  />
                   <ITablerPlugConnectedX v-else-if="testOutcome(provider)?.ok === false" />
                   <ITablerPlugConnected v-else />
                 </PButton>

@@ -455,14 +455,14 @@ onBeforeUnmount(() => {
                     @click.stop="toggleExpanded(entry.session.id)"
                   >
                     <ITablerChevronRight
-                      class="size-3 transition-transform"
+                      class="size-3 transition-transform motion-reduced:transition-none"
                       :class="{ 'rotate-90': expanded.has(entry.session.id) }"
                     />
                   </button>
 
                   <button
                     type="button"
-                    class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
+                    class="min-w-0 flex-1 flex flex-col text-start outline-none self-focus-ring cursor-pointer"
                     :title="entry.session.title"
                     @click.stop="openSession(entry.session.id, entry.session.title)"
                   >
@@ -503,7 +503,7 @@ onBeforeUnmount(() => {
                   <li v-for="child in entry.subagents" :key="child.session.id" class="min-w-0">
                     <button
                       type="button"
-                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left outline-none self-focus-ring hover:bg-background-hover"
+                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-start outline-none self-focus-ring hover:bg-background-hover"
                       :title="child.session.title"
                       @click="openSession(child.session.id, child.session.title)"
                     >

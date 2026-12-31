@@ -918,6 +918,7 @@
       },
       "notes": {
         "new": "新建文档",
+        "rename": "重命名文档",
         "delete": "删除文档",
         "deleteDescription": "删除 {name}？此操作无法撤销。",
         "deleteConfirm": "删除",
@@ -1636,6 +1637,8 @@
       "notice": "Hook {kind}：{message}",
       "recordsEmpty": "还没有 hook 执行记录",
       "recordsTitle": "最近执行",
+      "recordsClear": "清空执行记录",
+      "recordsClearDescription": "删除已保存的全部 hook 执行记录。",
       "refresh": "刷新",
       "test": "试运行",
       "title": "钩子",

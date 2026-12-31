@@ -757,7 +757,7 @@ const revoke = (rule: ApprovalRule) => {
 
       <div
         v-else
-        class="rounded-lg border bg-background-100 p-3 text-[13px] text-foreground-secondary"
+        class="rounded-lg border bg-background-100 p-3 text-ui-sm text-foreground-secondary"
       >
         {{ t('settings.tools.approvals.empty') }}
       </div>

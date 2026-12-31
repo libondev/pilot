@@ -1,6 +1,11 @@
 @import 'tailwindcss';
 @import 'pxd/tw.css';
 
+@theme {
+  /* Shared 13px UI text between text-xs and text-sm, for dense controls and notes. */
+  --text-ui-sm: 0.8125rem;
+}
+
 @utility peer-checked-ring {
   outline-offset: 2px;
 
@@ -71,7 +76,7 @@ pre,
   content: '';
   position: absolute;
   top: -0.45rem;
-  left: -0.5rem;
+  inset-inline-start: -0.5rem;
   width: var(--container-max-width, 50rem);
   height: calc(100% + 0.75rem);
   z-index: -1;

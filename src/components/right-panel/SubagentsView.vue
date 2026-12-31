@@ -5,6 +5,7 @@ import { useMessage } from 'pxd/composables/use-message'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerFileText from '~icons/tabler/file-text'
 import ITablerListCheck from '~icons/tabler/list-check'
+import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlus from '~icons/tabler/plus'
 import ITablerTimeline from '~icons/tabler/timeline'
 import ITablerX from '~icons/tabler/x'
@@ -474,6 +475,18 @@ const handleDeleteNote = async () => {
               <ITablerPlus />
             </PButton>
 
+            <PButton
+              size="xs"
+              icon-only
+              variant="ghost"
+              :disabled="!activeNoteName || Boolean(renaming)"
+              :title="t('rightPanel.shared.notes.rename')"
+              :aria-label="t('rightPanel.shared.notes.rename')"
+              @click="beginRename(activeNoteName)"
+            >
+              <ITablerPencil />
+            </PButton>
+
             <PToggleButtonGroup
               :model-value="activeNoteName"
               :multiple="false"
@@ -502,21 +515,22 @@ const handleDeleteNote = async () => {
                   @keydown.escape.prevent="abortRename"
                   @keydown.enter="commitNoteRenameOnEnter"
                 />
-                <PToggleButton
-                  v-else
-                  :value="note.name"
-                  :title="note.name"
-                  class="group/note min-w-0 max-w-full shrink gap-1 ps-1.5 pe-0.5"
-                  @dblclick="beginRename(note.name)"
-                >
-                  <span class="min-w-0 truncate">{{ note.name }}</span>
+                <div v-else class="group/note min-w-0 max-w-full flex items-center">
+                  <PToggleButton
+                    :value="note.name"
+                    :title="note.name"
+                    class="min-w-0 max-w-full shrink gap-1 ps-1.5 pe-0.5"
+                    @dblclick="beginRename(note.name)"
+                  >
+                    <span class="min-w-0 truncate">{{ note.name }}</span>
+                  </PToggleButton>
                   <button
                     type="button"
                     class="h-full w-4 shrink-0 cursor-pointer flex items-center justify-center rounded-sm outline-none self-focus-ring"
                     :class="
                       activeNoteName === note.name
                         ? 'opacity-100'
-                        : 'opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100'
+                        : 'opacity-0 group-hover/note:opacity-100 group-focus-within/note:opacity-100 focus-visible:opacity-100'
                     "
                     data-remove-note
                     :data-agent-confirm="t('rightPanel.shared.notes.deleteConfirm')"
@@ -526,7 +540,7 @@ const handleDeleteNote = async () => {
                   >
                     <ITablerX class="size-3" />
                   </button>
-                </PToggleButton>
+                </div>
               </template>
             </PToggleButtonGroup>
 

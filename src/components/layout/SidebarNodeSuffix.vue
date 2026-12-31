@@ -28,11 +28,11 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
   <template v-if="session">
     <PTimeAgo
       :value="session.updatedAt"
-      class="text-xs text-foreground-secondary min-w-12 text-right text-trim-both group-hover:opacity-0 group-focus-within:opacity-0"
+      class="text-xs text-foreground-secondary min-w-12 text-end text-trim-both group-hover:opacity-0 group-focus-within:opacity-0"
     />
 
     <div
-      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      class="shrink-0 flex items-center gap-0.5 p-1 absolute end-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
     >
       <PButton
         icon-only
@@ -64,7 +64,7 @@ const newSession = (target: Pick<ChatContainer, 'id'>) => {
 
   <template v-else-if="container && !archivedView">
     <div
-      class="shrink-0 flex items-center gap-0.5 p-1 absolute right-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      class="shrink-0 flex items-center gap-0.5 p-1 absolute end-0 inset-y-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
     >
       <template v-if="container.kind !== 'default'">
         <PButton

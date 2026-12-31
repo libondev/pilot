@@ -105,7 +105,7 @@ const apply = async () => {
 
         <div class="max-h-64 overflow-auto rounded-lg border bg-background-100">
           <div v-for="project in projects" :key="project.path">
-            <div class="px-2 py-1 text-[11px] font-medium text-foreground-secondary">
+            <div class="px-2 py-1 text-xs font-medium text-foreground-secondary">
               {{ project.label }}
             </div>
 

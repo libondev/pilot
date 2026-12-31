@@ -585,7 +585,7 @@ watch(chartData, () => {
           <span class="min-w-0 flex-1 truncate text-foreground-secondary">{{ item.label }}</span>
           <template v-if="item.value !== undefined">
             <span class="tabular-nums text-foreground">{{ item.value }}</span>
-            <span class="w-10 text-right tabular-nums text-foreground-secondary">{{
+            <span class="w-10 text-end tabular-nums text-foreground-secondary">{{
               item.percent
             }}</span>
           </template>

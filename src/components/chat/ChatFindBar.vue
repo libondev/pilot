@@ -109,7 +109,7 @@ defineExpose({ focusInput })
       <template #prefix>
         <ITablerLoader2
           v-if="searchingEarlier"
-          class="ms-2.5 size-3.5 shrink-0 text-foreground-secondary motion-safe:animate-spin"
+          class="ms-2.5 size-3.5 shrink-0 text-foreground-secondary animate-spin motion-reduced:animate-none!"
           aria-hidden="true"
         />
         <ITablerSearch

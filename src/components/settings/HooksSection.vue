@@ -454,9 +454,26 @@ onMounted(() => {
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
         <div class="mbe-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
-          <PButton icon-only size="xs" variant="ghost" @click="clearHookRecords">
-            <ITablerTrash />
-          </PButton>
+          <PPopconfirm
+            :heading="t('settings.hooks.recordsClear')"
+            :description="t('settings.hooks.recordsClearDescription')"
+            :confirm-text="t('settings.hooks.recordsClear')"
+            :cancel-text="t('settings.hooks.form.cancel')"
+            confirm-variant="error"
+            position="bottom-end"
+            @confirm="clearHookRecords"
+          >
+            <PButton
+              icon-only
+              size="xs"
+              variant="ghost"
+              class="text-red-900"
+              :title="t('settings.hooks.recordsClear')"
+              :aria-label="t('settings.hooks.recordsClear')"
+            >
+              <ITablerTrash />
+            </PButton>
+          </PPopconfirm>
         </div>
 
         <div
