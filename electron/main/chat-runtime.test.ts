@@ -114,13 +114,11 @@ describe('chat runtime', () => {
     const runtime = runtimeOf('s-drop')
 
     runtime.error = 'boom'
-    runtime.suggestion = new AbortController()
     runtime.title = new AbortController()
 
     dropRuntime('s-drop')
 
     expect(run.controller.signal.aborted).toBe(true)
-    expect(runtime.suggestion.signal.aborted).toBe(true)
     expect(runtime.title.signal.aborted).toBe(true)
     expect(isBusy('s-drop')).toBe(false)
     expect(findRuntime('s-drop')).toBeUndefined()

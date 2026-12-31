@@ -2,7 +2,6 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { Api, AssistantMessage, Model, Models } from '@earendil-works/pi-ai'
 import { describe, expect, it } from 'vite-plus/test'
 import { runAdvisor } from './advisor.js'
-import { suggestReplies } from './chat-suggestions.js'
 import { suggestChatTitle } from './chat-title.js'
 
 const provider: ModelProvider = {
@@ -46,43 +45,6 @@ const reply = (text: string): AssistantMessage => ({
 })
 
 describe('side request sessionId isolation', () => {
-  it('uses an isolated sessionId for follow-up suggestions', async () => {
-    let seenSessionId: string | undefined
-    const models = {
-      completeSimple: async (
-        _model: Model<Api>,
-        _context: unknown,
-        options?: { sessionId?: string },
-      ) => {
-        seenSessionId = options?.sessionId
-
-        return reply('[{"label": "Next", "text": "Do the next step"}]')
-      },
-    } as unknown as Models
-
-    const { items, requests } = await suggestReplies({
-      prompt: 'hi',
-      answer: 'hello',
-      models,
-      model,
-      provider,
-    })
-
-    expect(items).toHaveLength(1)
-    expect(requests).toEqual([
-      {
-        input: 10,
-        cacheRead: 0,
-        cacheWrite: 0,
-        output: 10,
-        model: { providerId: 'anthropic', modelId: 'claude-sonnet-4-5' },
-        totalTokens: 20,
-      },
-    ])
-    expect(seenSessionId).toBeTruthy()
-    expect(seenSessionId).not.toBe('main-session-1')
-  })
-
   it('returns the title request usage for session-level billing', async () => {
     const completeSimple = async () => reply('Fix login')
     const models = { completeSimple } as unknown as Models

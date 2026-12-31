@@ -124,7 +124,12 @@ import {
   type CompactionResult,
 } from './chat-compaction.js'
 import { finishTurn, failureOf, forModel } from './chat-finish.js'
-import { firstPromptOf, maybeTitle, scheduleFollowUps, titleRequestOf } from './chat-follow-ups.js'
+import {
+  firstPromptOf,
+  maybeTitle,
+  schedulePostTurnTitle,
+  titleRequestOf,
+} from './chat-follow-ups.js'
 import { createCallGate } from './chat-gate.js'
 import { createToolHost } from './chat-host.js'
 import { instanceId } from './chat-instance.js'
@@ -2165,13 +2170,9 @@ const executeRun = async (
     settle,
   })
 
-  // Chips are proposed after the reply is on screen, outside its transcript and tool budget
   if (!session.parentSessionId) {
-    scheduleFollowUps({
+    schedulePostTurnTitle({
       session,
-      runId,
-      run,
-      reply,
       providers,
       provider,
       runtime: opened,
@@ -2204,8 +2205,6 @@ export const beginTurn = (
   const runtime = runtimeOf(session.id)
 
   runtime.error = undefined
-  // The user moved on; a proposal for the previous reply is no longer wanted
-  runtime.suggestion?.abort()
   run.startedAt = Date.now()
   run.startedPerf = performance.now()
 

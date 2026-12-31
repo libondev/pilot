@@ -49,8 +49,6 @@ type SessionRuntime = {
   revision: number
   /** Forces this reply's parts to disk on quit, so a lost window does not lose the text. */
   flusher?: () => void
-  /** The follow-up suggestion job of the last finished reply. */
-  suggestion?: AbortController
   /** The automatic title request in flight. */
   title?: AbortController
   /** Background pre-compaction job running independently of blocking UI state. */
@@ -261,7 +259,6 @@ export const dropRuntime = (id: string) => {
     runtime.claim?.controller.abort()
   }
 
-  runtime.suggestion?.abort()
   runtime.title?.abort()
   runtime.backgroundCompaction?.abort()
   runtimes.delete(id)

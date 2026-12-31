@@ -1,21 +1,16 @@
 import type { ChatSession } from '../../shared/chat/chat.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { FinishTurnResult } from './chat-finish.js'
-import type { ReplyWriter } from './chat-reply.js'
-import type { ChatRun } from './chat-runtime.js'
 import type { Api, Model, Models } from '@earendil-works/pi-ai'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   addSessionUsage,
   autoTitleChatSession,
-  readChatSession,
   readSessionTitleAuto,
-  saveReplyParts,
 } from '../../shared/chat/chat-store.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
-import { emitMessages, emitState, messageRefOf, refreshSession } from './chat-broadcast.js'
-import { findRuntime, isBusy, runtimeOf } from './chat-runtime.js'
-import { suggestReplies } from './chat-suggestions.js'
+import { refreshSession } from './chat-broadcast.js'
+import { findRuntime, runtimeOf } from './chat-runtime.js'
 import { isThinTitlePrompt, suggestChatTitle } from './chat-title.js'
 import { logError } from './log.js'
 import { currentSettings } from './settings-store.js'
@@ -148,11 +143,8 @@ export const maybeTitle = (
     })
 }
 
-type FollowUpInput = {
+type PostTurnTitleInput = {
   session: ChatSession
-  runId: string
-  run: ChatRun
-  reply: ReplyWriter
   providers: ModelProvider[]
   provider: ModelProvider
   runtime: { models: Models; model: Model<Api> } | undefined
@@ -161,109 +153,15 @@ type FollowUpInput = {
   content: string
 }
 
-/** Title and follow-up chips are proposed after the reply is on screen, outside its budget. */
-export const scheduleFollowUps = (input: FollowUpInput) => {
+/** Proposes an automatic title after a thin first prompt finishes answering, outside the turn budget. */
+export const schedulePostTurnTitle = (input: PostTurnTitleInput) => {
   const { session, providers, provider, runtime, outcome, error, content } = input
 
   if (outcome !== 'done' || error || !content || !runtime) {
     return
   }
 
-  const settings = currentSettings()
-
   if (isThinTitlePrompt(firstPromptOf(session))) {
     maybeTitle(session, providers, runtime.models, runtime.model, provider, { reply: content })
   }
-
-  if (settings[settingsKeys.tools.followUpSuggestions] !== true) {
-    return
-  }
-
-  const answer = content
-  const prompt =
-    [...session.messages].reverse().find((message) => message.role === 'user')?.content ?? ''
-  // Same rule as the sub-agent: a stored model wins while it resolves, else the conversation's
-  const model = configuredModelOf({
-    providers,
-    models: runtime.models,
-    fallback: runtime.model,
-    stored: settings[settingsKeys.tools.suggestionModel],
-  })
-  const controller = new AbortController()
-  const sessionRuntime = runtimeOf(session.id)
-
-  sessionRuntime.suggestion?.abort()
-  sessionRuntime.suggestion = controller
-
-  void suggestReplies({
-    prompt,
-    answer,
-    models: runtime.models,
-    model,
-    provider: providers.find((entry) => entry.id === model.provider) ?? provider,
-    signal: controller.signal,
-  }).then(({ items, requests }) => {
-    for (const request of requests) {
-      addSessionUsage(session.id, request)
-    }
-
-    const current = findRuntime(session.id)
-
-    if (current?.suggestion === controller) {
-      current.suggestion = undefined
-    }
-
-    if (controller.signal.aborted || !items.length || isBusy(session.id)) {
-      if (requests.length) {
-        refreshSession(session.id)
-      }
-
-      return
-    }
-
-    const latestBefore = readChatSession(session.id)
-    const currentReply = input.run.replyId
-      ? latestBefore?.messages.find((message) => message.id === input.run.replyId)
-      : undefined
-
-    if (!latestBefore || !currentReply) {
-      if (requests.length) {
-        refreshSession(session.id)
-      }
-
-      return
-    }
-
-    const baseParts = (currentReply.parts ?? input.reply.parts()).filter(
-      (part) => part.type !== 'suggestions',
-    )
-
-    try {
-      saveReplyParts(input.runId, [...baseParts, { id: 'suggestions', type: 'suggestions', items }])
-    } catch (writeError) {
-      logError('chat', 'failed to store the suggested replies', writeError)
-
-      if (requests.length) {
-        refreshSession(session.id)
-      }
-
-      return
-    }
-
-    const latest = readChatSession(session.id)
-
-    if (latest) {
-      const reply = input.run.replyId
-        ? latest.messages.find((message) => message.id === input.run.replyId)
-        : undefined
-
-      if (reply) {
-        emitMessages(session.id, [{ op: 'replace', message: messageRefOf(reply) }])
-      }
-
-      emitState(latest)
-    } else if (requests.length) {
-      refreshSession(session.id)
-    }
-  })
 }

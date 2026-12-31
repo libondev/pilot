@@ -1500,13 +1500,6 @@
       "titleModel": {
         "label": "标题模型"
       },
-      "followUpSuggestions": {
-        "label": "后续建议",
-        "hint": "每条回复会多一次很短的模型请求",
-        "model": {
-          "label": "建议生成模型"
-        }
-      },
       "effort": {
         "auto": "自动"
       },

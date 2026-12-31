@@ -295,8 +295,8 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
     logError('chat', 'failed to store the checkpoint', checkpointError)
   }
 
-  // The next reader should not reconstruct this from the tool calls. Stored like the follow-ups: a
-  // part of the reply, written after it ended.
+  // The next reader should not reconstruct this from the tool calls. Stored as a part of the reply,
+  // written after it ended.
   if (changed.length > 0) {
     const earlier = reply.parts().find((part) => part.type === 'changes')
     const files = mergeChanges(earlier?.type === 'changes' ? earlier.files : [], changed)

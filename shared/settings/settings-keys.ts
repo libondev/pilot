@@ -69,10 +69,6 @@ export const settingsKeys = {
     // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
     approvals: 'tools.approvals',
-    // Chips under a finished reply; each reply costs one short extra request when on
-    followUpSuggestions: 'tools.followUpSuggestions',
-    // The model that writes reply suggestions; empty follows the conversation's own model
-    suggestionModel: 'tools.suggestionModel',
     // The first message gets a model-written title; a title the user renamed is kept
     autoTitles: 'tools.autoTitles',
     // The model that writes titles; empty follows the conversation's own model

@@ -1500,13 +1500,6 @@
       "titleModel": {
         "label": "Title model"
       },
-      "followUpSuggestions": {
-        "label": "Follow-up suggestions",
-        "hint": "Each reply costs one short extra model request.",
-        "model": {
-          "label": "Suggestion model"
-        }
-      },
       "effort": {
         "auto": "Automatic"
       },

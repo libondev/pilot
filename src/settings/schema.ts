@@ -273,10 +273,6 @@ export const settings = {
     defaultApprovalMode,
   ),
   toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
-  // Chips under a finished reply; each reply costs one short extra request when on
-  toolsFollowUpSuggestions: define(settingsKeys.tools.followUpSuggestions, z.boolean(), false),
-  // The model that writes reply suggestions; empty follows the conversation's own model
-  toolsSuggestionModel: define(settingsKeys.tools.suggestionModel, z.string().max(200), ''),
   // The first message gets a model-written title; a title the user renamed is kept
   toolsAutoTitles: define(settingsKeys.tools.autoTitles, z.boolean(), true),
   // The model that writes titles; empty follows the conversation's own model

@@ -341,7 +341,6 @@ const setSideEffort = (key: 'toolsAdvisorEffort', value: unknown) => {
   }
 }
 const titleModelValue = computed(() => knownModel(appSettings.value.toolsTitleModel))
-const suggestionModelValue = computed(() => knownModel(appSettings.value.toolsSuggestionModel))
 
 const imageModelOptions = computed(() => [
   { value: '', label: t('settings.tools.imageModel.auto') },
@@ -376,12 +375,7 @@ const decisionModelValue = computed(() =>
 )
 
 const setModelSetting = (
-  key:
-    | 'toolsTitleModel'
-    | 'toolsSuggestionModel'
-    | 'toolsAdvisorModel'
-    | 'toolsImageModel'
-    | 'toolsDecisionModel',
+  key: 'toolsTitleModel' | 'toolsAdvisorModel' | 'toolsImageModel' | 'toolsDecisionModel',
   value: unknown,
 ) => {
   if (typeof value === 'string') {
@@ -391,10 +385,6 @@ const setModelSetting = (
 
 const setAutoTitles = (value: unknown) => {
   void setSetting('toolsAutoTitles', Boolean(value))
-}
-
-const setFollowUpSuggestions = (value: unknown) => {
-  void setSetting('toolsFollowUpSuggestions', Boolean(value))
 }
 
 const setToolLimitsEnabled = (value: unknown) => {
@@ -521,32 +511,6 @@ const revoke = (rule: ApprovalRule) => {
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          :label="t('settings.tools.followUpSuggestions.label')"
-          :hint="t('settings.tools.followUpSuggestions.hint')"
-        >
-          <template #default="{ labelId }">
-            <div class="flex items-center gap-2">
-              <PSwitch
-                :model-value="appSettings.toolsFollowUpSuggestions"
-                :aria-labelledby="labelId"
-                @change="setFollowUpSuggestions"
-              />
-
-              <PSelect
-                class="w-40"
-                filterable
-                position="bottom-end"
-                :disabled="!appSettings.toolsFollowUpSuggestions"
-                :aria-label="t('settings.tools.followUpSuggestions.model.label')"
-                :model-value="suggestionModelValue"
-                :options="modelOptions"
-                @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
-              />
-            </div>
-          </template>
-        </SettingRow>
-
         <SettingRow
           :label="t('settings.tools.autoTitles.label')"
           :hint="t('settings.tools.autoTitles.hint')"

@@ -46,7 +46,7 @@ export const runCompaction = async (input: {
 
   const result = await compactContext({
     ...(await input.request()),
-    // A summary belongs to no reply: it is recorded on the session beside the title and chip calls
+    // A summary belongs to no reply: it is recorded on the session beside the title calls
     onUsage: (requests) => {
       for (const request of requests) {
         addSessionUsage(input.before.sessionId, request)

@@ -158,9 +158,8 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
         begin: (runId) => {
           const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
 
-          // The row is already on screen, so the run appends to its parts; follow-ups of the answer that
-          // just ended are dropped before the new text lands.
-          run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+          // The row is already on screen, so the run appends to its parts.
+          run.parts = begun.parts
           run.continuing = true
 
           if (begun.usage) {
