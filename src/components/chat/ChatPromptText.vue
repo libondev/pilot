@@ -20,7 +20,7 @@ const scheduleMeasure = (measure: () => void) => {
 
 <script setup lang="ts">
 import { useResizeObserver } from 'pxd/composables/use-resize-observer'
-import { nextTick, onMounted, shallowRef, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
 import ChatMarkdown from './ChatMarkdown.vue'
 
@@ -64,7 +64,9 @@ watch(
 
 useResizeObserver(clipRef, () => scheduleMeasure(measure))
 
-onMounted(() => scheduleMeasure(measure))
+onMounted(measure)
+
+onUnmounted(() => pendingMeasures.delete(measure))
 </script>
 
 <template>

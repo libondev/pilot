@@ -5,6 +5,7 @@ import { computed, shallowRef, watch } from 'vue'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerSend from '~icons/tabler/send'
 import ITablerX from '~icons/tabler/x'
+import { useDurationText } from '../../composables/use-message-time.js'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatPromptMessage from './ChatPromptMessage.vue'
 import ChatReplySegments from './ChatReplySegments.vue'
@@ -36,21 +37,7 @@ const waitingText = computed(() => {
     : t('chat.waiting')
 })
 
-const durationText = (ms: number) => {
-  const total = Math.floor(ms / 1000)
-
-  if (total < 60) {
-    return t('chat.duration', { seconds: total })
-  }
-
-  const seconds = total % 60
-  const minutes = Math.floor(total / 60) % 60
-  const hours = Math.floor(total / 3600)
-
-  return hours
-    ? t('chat.durationHours', { hours, minutes, seconds })
-    : t('chat.durationMinutes', { minutes, seconds })
-}
+const durationText = useDurationText()
 
 const elapsedText = (times: { dd: string; hh: string; mm: string; ss: string }) => {
   const hours = Number(times.dd) * 24 + Number(times.hh)
@@ -137,21 +124,7 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => queuedPromptLabel(prompt
       :streaming="true"
       :waiting="!compacting ? waitingText : undefined"
       :subagents="subagents"
-    >
-      <template v-if="showElapsed" #footer>
-        <PCountdown
-          v-if="!isNil(liveStartAt)"
-          count-up
-          :enabled="isNil(finishedAt)"
-          :start-at="finishedAt ?? liveStartAt"
-          class="text-foreground-secondary leading-6 flex! ps-0.5 min-h-6 items-center"
-        >
-          <template #default="{ times }">
-            {{ t('chat.streamingElapsed', { duration: elapsedText(times) }) }}
-          </template>
-        </PCountdown>
-      </template>
-    </ChatReplySegments>
+    />
   </div>
 
   <div
@@ -181,7 +154,7 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => queuedPromptLabel(prompt
           :title="t('chat.queueSendNow')"
           @click="chat.sendQueuedNow(prompt.id)"
         >
-          <ITablerSend />
+          <ITablerSend class="text-gray-900" />
         </PButton>
         <PButton
           icon-only
@@ -190,7 +163,7 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => queuedPromptLabel(prompt
           :title="t('chat.queueEdit')"
           @click="chat.editQueued(prompt.id)"
         >
-          <ITablerPencil />
+          <ITablerPencil class="text-gray-900" />
         </PButton>
         <PButton
           icon-only
@@ -199,9 +172,20 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => queuedPromptLabel(prompt
           :title="t('chat.queueRemove')"
           @click="chat.removeQueued(prompt.id)"
         >
-          <ITablerX />
+          <ITablerX class="text-gray-900" />
         </PButton>
       </template>
     </PBubble>
+  </div>
+
+  <div
+    v-if="liveId && !isNil(liveStartAt)"
+    class="w-full mbs-1 ps-2.5 flex min-h-6 items-center text-xs text-foreground-secondary leading-6"
+  >
+    <PCountdown count-up :enabled="isNil(finishedAt)" :start-at="finishedAt ?? liveStartAt">
+      <template #default="{ times }">
+        {{ t('chat.streamingElapsed', { duration: elapsedText(times) }) }}
+      </template>
+    </PCountdown>
   </div>
 </template>

@@ -1,7 +1,13 @@
 import type { ChatMessage } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { ref } from 'vue'
-import { createMessageCapabilities } from './message-capabilities.js'
+import {
+  canContinueReply,
+  canCopyReply,
+  canRegenerateReply,
+  hasReplyText,
+  hasVariants,
+  lastReplyIdOf,
+} from './message-capabilities.js'
 
 const prompt = (id: string): ChatMessage => ({
   id,
@@ -20,16 +26,7 @@ const reply = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
   ...extra,
 })
 
-const capabilitiesOf = (items: ChatMessage[]) =>
-  createMessageCapabilities({
-    items: ref(items),
-    streaming: ref(false),
-    writable: ref(true),
-    editing: ref(false),
-    followUps: ref(false),
-  })
-
-describe('canContinue and canRegenerate', () => {
+describe('message capabilities', () => {
   it('offers continue and not regenerate for a stopped, interrupted, failed or truncated reply', () => {
     for (const extra of [
       { stopped: true },
@@ -42,80 +39,43 @@ describe('canContinue and canRegenerate', () => {
       { truncated: true, content: '' },
     ] satisfies Partial<ChatMessage>[]) {
       const incomplete = reply('r1', extra)
-      const capabilities = capabilitiesOf([prompt('p1'), incomplete])
 
-      expect(capabilities.canContinue(incomplete)).toBe(true)
-      expect(capabilities.canRegenerate(incomplete)).toBe(false)
+      expect(canContinueReply(incomplete)).toBe(true)
+      expect(canRegenerateReply(incomplete)).toBe(false)
     }
   })
 
   it('offers regenerate and not continue for a reply that finished normally', () => {
     const plain = reply('r1')
-    const capabilities = capabilitiesOf([prompt('p1'), plain])
 
-    expect(capabilities.canRegenerate(plain)).toBe(true)
-    expect(capabilities.canContinue(plain)).toBe(false)
+    expect(canRegenerateReply(plain)).toBe(true)
+    expect(canContinueReply(plain)).toBe(false)
   })
 
-  it('offers neither for a reply that is not the last or while the chat is read-only', () => {
-    const interrupted = reply('r1', { interrupted: true })
-    const plain = reply('r2')
-    const earlier = capabilitiesOf([prompt('p1'), interrupted, prompt('p2'), plain])
+  it('identifies the last reply only when idle and ending with an assistant message', () => {
+    const p1 = prompt('p1')
+    const r1 = reply('r1', { interrupted: true })
+    const p2 = prompt('p2')
+    const r2 = reply('r2')
 
-    expect(earlier.canContinue(interrupted)).toBe(false)
-    expect(earlier.canRegenerate(plain)).toBe(true)
-
-    const readOnlyPlain = createMessageCapabilities({
-      items: ref([prompt('p1'), plain]),
-      streaming: ref(false),
-      writable: ref(false),
-      editing: ref(false),
-      followUps: ref(false),
-    })
-    const readOnlyIncomplete = createMessageCapabilities({
-      items: ref([prompt('p1'), interrupted]),
-      streaming: ref(false),
-      writable: ref(false),
-      editing: ref(false),
-      followUps: ref(false),
-    })
-
-    expect(readOnlyPlain.canRegenerate(plain)).toBe(false)
-    expect(readOnlyIncomplete.canContinue(interrupted)).toBe(false)
+    expect(lastReplyIdOf([p1, r1, p2, r2], false)).toBe('r2')
+    expect(lastReplyIdOf([p1, r1, p2, r2], true)).toBeUndefined()
+    expect(lastReplyIdOf([p1, r1, p2], false)).toBeUndefined()
   })
 
-  it('keeps fork available while the chat is read-only', () => {
-    const plain = reply('r1')
-    const readOnly = createMessageCapabilities({
-      items: ref([prompt('p1'), plain]),
-      streaming: ref(false),
-      writable: ref(false),
-      editing: ref(false),
-      followUps: ref(false),
-    })
+  it('gates reply text, copy and variants', () => {
+    const plain = reply('r1', { variantCount: 2 })
+    const failed = reply('r2', { error: 'chat.requestFailed', content: 'partial' })
+    const interrupted = reply('r3', { interrupted: true })
 
-    expect(readOnly.canForkReply(plain)).toBe(true)
-  })
+    expect(hasReplyText(plain)).toBe(true)
+    expect(canCopyReply(plain)).toBe(true)
+    expect(hasVariants(plain)).toBe(true)
 
-  it('offers neither while a reply is still streaming', () => {
-    const plain = reply('r1')
-    const streaming = createMessageCapabilities({
-      items: ref([prompt('p1'), plain]),
-      streaming: ref(true),
-      writable: ref(true),
-      editing: ref(false),
-      followUps: ref(false),
-    })
-    const interrupted = reply('r2', { interrupted: true })
-    const streamingIncomplete = createMessageCapabilities({
-      items: ref([prompt('p1'), interrupted]),
-      streaming: ref(true),
-      writable: ref(true),
-      editing: ref(false),
-      followUps: ref(false),
-    })
-
-    expect(streaming.canRegenerate(plain)).toBe(false)
-    expect(streamingIncomplete.canContinue(interrupted)).toBe(false)
+    expect(hasReplyText(failed)).toBe(false)
+    expect(canCopyReply(failed)).toBe(false)
+    expect(hasReplyText(interrupted)).toBe(true)
+    expect(canCopyReply(interrupted)).toBe(false)
+    expect(hasVariants(interrupted)).toBe(false)
   })
 })

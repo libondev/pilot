@@ -221,7 +221,7 @@ export const useChatContext = (
       parts.tools += reply.tools
     }
 
-    // Session-level calls (auto titles, follow-up suggestions) are model calls no reply made.
+    // Session-level calls (e.g. automatic titles) are model calls no reply made.
     const sideUsage = source.sideUsage
 
     if (sideUsage) {

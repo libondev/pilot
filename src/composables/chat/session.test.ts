@@ -399,6 +399,74 @@ describe('opening and events', () => {
     expect(chat.loadingEarlier.value).toBe(false)
     chat.release()
   })
+
+  it('invokes beforeCommit synchronously right before state updates and skips it when superseded', async () => {
+    stubDocument()
+    const first: ChatMessage = {
+      id: 'm5',
+      role: 'user',
+      seq: 5,
+      content: 'five',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    }
+    const earlier: ChatMessage = {
+      id: 'm4',
+      role: 'user',
+      seq: 4,
+      content: 'four',
+      createdAt: '2026-12-19T00:00:00.000Z',
+    }
+
+    h.api.get.mockResolvedValueOnce(sessionState('s1', { messages: [first], hasEarlier: true }))
+    h.api.earlier.mockResolvedValueOnce({ messages: [earlier], hasEarlier: false })
+
+    const chat = createChatSession()
+    await chat.open('s1')
+
+    let countBeforeCommit = -1
+    await chat.loadEarlier({
+      beforeCommit: () => {
+        countBeforeCommit = chat.chat.value?.session.messages.length ?? -1
+      },
+    })
+
+    expect(countBeforeCommit).toBe(1)
+    expect(chat.chat.value?.session.messages.map((message) => message.seq)).toEqual([4, 5])
+
+    // Superseded load must never invoke beforeCommit.
+    h.api.get.mockResolvedValueOnce(sessionState('s2', { messages: [first], hasEarlier: true }))
+    const slow = deferred<{ messages: ChatMessage[]; hasEarlier: boolean }>()
+    h.api.earlier.mockImplementationOnce(() => slow.promise)
+    await chat.open('s2')
+
+    const beforeCommit = vi.fn()
+    const pending = chat.loadEarlier({ beforeCommit })
+    chat.handleEvent({
+      type: 'messages',
+      sessionId: 's2',
+      revision: 2,
+      ops: [
+        {
+          op: 'reset',
+          messages: [
+            {
+              id: 'm9',
+              role: 'user',
+              seq: 9,
+              content: 'nine',
+              createdAt: '2026-12-19T00:00:00.000Z',
+            } as ChatMessage,
+          ],
+          history: { hasEarlier: false, entries: [] },
+        },
+      ],
+    })
+    slow.resolve({ messages: [earlier], hasEarlier: false })
+    await pending
+
+    expect(beforeCommit).not.toHaveBeenCalled()
+    chat.release()
+  })
 })
 
 describe('draft saving and sending', () => {

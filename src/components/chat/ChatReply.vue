@@ -21,7 +21,7 @@ const transcript = useChatTranscript()
 const isShown = (part: ChatPart) =>
   part.type === 'text'
     ? part.text.trim().length > 0
-    : !['tools', 'suggestions', 'changes', 'prompt'].includes(part.type)
+    : !['tools', 'changes', 'prompt'].includes(part.type)
 
 const shown = computed(() => (props.parts ?? []).filter(isShown))
 

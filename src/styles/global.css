@@ -72,13 +72,8 @@ pre,
   position: absolute;
   top: -0.45rem;
   left: -0.5rem;
-  width: calc(var(--container-max-width, 58rem) - 2rem);
+  width: var(--container-max-width, 50rem);
   height: calc(100% + 0.75rem);
   z-index: -1;
   background-color: var(--color-background-100);
-}
-
-.pxd-bubble-group--items > .pxd-bubble-group--item {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 120px;
 }

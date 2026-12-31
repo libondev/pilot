@@ -16,15 +16,6 @@ const props = defineProps<{
 
 const { t } = useI18n()
 
-const running = computed(() => {
-  const { live, parts, streaming } = props
-
-  return (
-    (live === true && parts.at(-1)?.type === 'thinking') ||
-    parts.some((part) => part.type === 'tool' && toolStatus(part, streaming) === 'running')
-  )
-})
-
 const hasMedia = computed(() => (props.media ?? []).some((group) => group.images.length > 0))
 
 const title = computed(() => t('chat.steps.count', { count: props.parts.length }))
@@ -33,17 +24,13 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 <template>
   <PDisclosure variant="simple" :expand="false" unmount>
     <template #header>
-      <ITablerLoader
-        v-if="running"
-        class="size-em shrink-0 text-blue-900 motion-safe:animate-spin"
-      />
-      <ITablerTool v-else class="size-em shrink-0" />
+      <ITablerTool class="size-em shrink-0" />
 
       <span class="min-w-0 truncate">{{ title }}</span>
     </template>
 
     <template #default>
-      <div class="min-w-0 flex flex-col gap-1 items-start pbs-1">
+      <div class="min-w-0 flex flex-col gap-1.5 items-start pbs-1.5">
         <slot />
       </div>
     </template>

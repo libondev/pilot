@@ -1,15 +1,18 @@
 <script setup lang="ts">
-import type { ChatAgentRef, ChatMessage, ChatSessionRef } from '../../../shared/chat/chat.js'
+import type { ChatAgentRef, ChatSessionRef } from '../../../shared/chat/chat.js'
+import type { BubbleGroup } from 'pxd'
 import { useMessage } from 'pxd/composables/use-message'
-import { computed, watch } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import ITablerPlayerPlay from '~icons/tabler/player-play'
 import { isIncompleteReply } from '../../../shared/chat/chat.js'
+import { useHistoryMessages } from '../../composables/chat/use-history-messages.js'
 import { provideChatSession } from '../../contexts/chat-session.js'
 import { provideChatTranscript } from '../../contexts/chat-transcript.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from '../chat/ChatComposer.vue'
 import ChatHistoryMessage from '../chat/ChatHistoryMessage.vue'
 import ChatLiveTail from '../chat/ChatLiveTail.vue'
+import ChatOverlayLayout from '../chat/ChatOverlayLayout.vue'
 import ChatRunPanels from '../chat/ChatRunPanels.vue'
 
 /** One subagent's conversation: the main chat's transcript and composer on a secondary session. */
@@ -39,15 +42,19 @@ watch(error, (message) => {
   }
 })
 
+const bubbleGroupRef = shallowRef<InstanceType<typeof BubbleGroup>>()
+
+const onInitialComposerSync = () => {
+  bubbleGroupRef.value?.forceStickToBottom()
+}
+
 const hasEarlier = computed(() => activeChat.value?.session.history.hasEarlier === true)
 
-// Only persisted messages live in `:data`; the streaming reply and pending steers live in `#footer`.
-const historyMessages = computed<(ChatMessage & { viewKey: string })[]>(() => {
-  const messages = activeChat.value?.session.messages ?? []
-  const live = streaming.value && replyId.value ? replyId.value : undefined
-  const filtered = live ? messages.filter((message) => message.id !== live) : messages
-
-  return filtered.map((message) => ({ ...message, viewKey: chat.rowKeyOf(message) }))
+const historyMessages = useHistoryMessages({
+  messages: () => activeChat.value?.session.messages ?? [],
+  streaming: () => streaming.value,
+  replyId: () => replyId.value,
+  rowKeyOf: chat.rowKeyOf,
 })
 
 // Only the newest reply can be resumed, and only once the run is not holding it
@@ -71,15 +78,16 @@ const send = (
 </script>
 
 <template>
-  <div class="relative flex h-full min-h-0 flex-col">
+  <ChatOverlayLayout @initial-sync="onInitialComposerSync">
     <PBubbleGroup
       :key="sessionId"
-      class="min-h-0 flex-1 scrollbar-gutter-stable"
+      ref="bubbleGroupRef"
+      class="min-h-0 flex-1 h-full scrollbar-gutter-stable"
       data-key="viewKey"
       :data="historyMessages"
     >
       <template #header>
-        <div v-if="hasEarlier" class="flex justify-center py-2">
+        <div v-if="hasEarlier" class="flex justify-center py-2 [overflow-anchor:none]">
           <PButton variant="ghost" :loading="loadingEarlier" @click="chat.loadEarlier()">
             {{ t('chat.loadEarlier') }}
           </PButton>
@@ -104,14 +112,20 @@ const send = (
       </template>
     </PBubbleGroup>
 
-    <div v-if="loading && !activeChat" class="absolute inset-0 flex items-center justify-center">
-      <PSpinner />
-    </div>
-
-    <div class="flex shrink-0 flex-col gap-1 px-2 pbe-2">
+    <template #composer>
       <ChatRunPanels />
 
       <ChatComposer variant="subagent" @send="send" />
-    </div>
-  </div>
+    </template>
+
+    <template #overlay>
+      <div
+        v-if="loading && !activeChat"
+        class="absolute inset-0 flex items-center justify-center"
+        style="padding-block-end: var(--composer-clearance)"
+      >
+        <PSpinner />
+      </div>
+    </template>
+  </ChatOverlayLayout>
 </template>

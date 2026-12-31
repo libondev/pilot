@@ -37,11 +37,16 @@ import {
   sessionRefsOf,
 } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
-import { warmSessionMarkdown } from '../../components/chat/markdown/parser.js'
+import {
+  initialWarmMaxChars,
+  warmMessagesMarkdown,
+  warmSessionMarkdown,
+} from '../../components/chat/markdown/parser.js'
 import { errorText } from '../../i18n/errors.js'
 import { withApi } from '../../ipc/action.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import { appSettings, setSetting } from '../use-app-settings.js'
+import { whenIdle } from '../when-idle.js'
 import { sendApproval } from './approvals.js'
 import { availableModels, modelEffortLabelsOf, modelEffortLevelsOf } from './catalog.js'
 import { applyChatEvent, keepLoadedEarlier } from './chat-reduce.js'
@@ -844,8 +849,19 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       focus(id)
 
       if (next) {
+        await warmMessagesMarkdown(next.session.messages, { maxChars: initialWarmMaxChars })
+
+        if (!openEpoch.isCurrent(generation)) {
+          return
+        }
+
         state.value = next
         draft.value = false
+        whenIdle(() => {
+          if (openEpoch.isCurrent(generation) && state.value?.session.id === id) {
+            void warmMessagesMarkdown(next.session.messages)
+          }
+        })
         // Being on screen is the read receipt, cleared now rather than on the next open
         if (sessionById.value.get(id)?.unread === true) {
           void api.chat.markRead(id).catch(() => undefined)
@@ -903,7 +919,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
   }
 
   /** Loads the page immediately before the loaded window, keeping the current view intact. */
-  const loadEarlier = async () => {
+  const loadEarlier = async (options?: { beforeCommit?: () => void }) => {
     const current = state.value
     const first = current?.session.messages[0]
 
@@ -930,12 +946,28 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
         return
       }
 
+      // Pre-parse the entire prepended page before sampling the anchor and committing DOM.
+      await warmMessagesMarkdown(page.messages)
+
+      const committed = state.value
+
+      if (
+        !earlierEpoch.isCurrent(request) ||
+        !committed ||
+        committed.session.id !== id ||
+        committed.session.messages[0]?.seq !== beforeSeq
+      ) {
+        return
+      }
+
+      options?.beforeCommit?.()
+
       state.value = {
-        ...latest,
+        ...committed,
         session: {
-          ...latest.session,
-          messages: [...page.messages, ...latest.session.messages],
-          history: { ...latest.session.history, hasEarlier: page.hasEarlier },
+          ...committed.session,
+          messages: [...page.messages, ...committed.session.messages],
+          history: { ...committed.session.history, hasEarlier: page.hasEarlier },
         },
       }
     } catch (cause) {
@@ -976,7 +1008,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     let next: ChatSessionState | null
 
     try {
-      next = fromSeq !== undefined ? await api.chat.get(id, fromSeq) : await api.chat.get(id)
+      next = await api.chat.get(id, fromSeq)
     } catch {
       return
     }
@@ -1010,14 +1042,10 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
   }
 
   /** Another window turned this draft into a conversation: stop calling it one and read it. */
-  const handleSessionsChanged = (summaries: readonly ChatSessionSummary[]) => {
+  const handleSessionsChanged = (_summaries: readonly ChatSessionSummary[]) => {
     const current = state.value
 
-    if (!draft.value || !current) {
-      return
-    }
-
-    if (!summaries.some((entry) => entry.id === current.session.id)) {
+    if (!draft.value || !current || !sessionById.value.has(current.session.id)) {
       return
     }
 
@@ -1059,13 +1087,12 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
     value: string,
     html = '',
     options: {
-      fromSuggestion?: boolean
       immediate?: boolean
       sessionRefs?: readonly ChatSessionRef[]
       agentRefs?: readonly ChatAgentRef[]
     } = {},
   ): Promise<string | null> => {
-    const { fromSuggestion = false, immediate = false } = options
+    const { immediate = false } = options
     // An edit reads the prompt's images back before it starts; sending first would drop them
     if (composerEdit.value) {
       await editImagesReady
@@ -1078,11 +1105,10 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
     const current = state.value
     const model = current?.session.model
-    // A chip is not the box, so it leaves the draft and pictures alone.
-    const images = fromSuggestion ? [] : payloadImages(composerImages.value)
-    const refs = fromSuggestion ? [] : payloadSessionRefs(options.sessionRefs)
+    const images = payloadImages(composerImages.value)
+    const refs = payloadSessionRefs(options.sessionRefs)
     const refsArg = refs.length ? refs : undefined
-    const agentRefs = fromSuggestion ? [] : payloadAgentRefs(options.agentRefs)
+    const agentRefs = payloadAgentRefs(options.agentRefs)
     const agentRefsArg = agentRefs.length ? agentRefs : undefined
     // The model reads the expanded `value`; the reader's shorthand rides along for the bubble.
     const shown = html ? mentionHtmlToText(html).trim() : ''
@@ -1100,9 +1126,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
       // The box hands over before the call: a second click must not queue the same prompt twice, and
       // the stored draft must not keep text that now lives in the queue
-      if (!fromSuggestion) {
-        handOverBox(current)
-      }
+      handOverBox(current)
 
       try {
         if (steer) {
@@ -1128,7 +1152,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
         fail(cause)
 
         // The box was cleared for this prompt; a keystroke since then keeps the newer text
-        if (!fromSuggestion && !composerHtml.value && !composerImages.value.length) {
+        if (!composerHtml.value && !composerImages.value.length) {
           setComposer(html ? mentionHtmlToText(html) : value, html)
           addAttachments(images)
         }
@@ -1167,11 +1191,9 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
 
     const wasDraft = draft.value
 
-    if (!fromSuggestion) {
-      // The box clears as the message leaves, and the stored copy has to go with it: a queued save
-      // would write the sent text back.
-      handOverBox(current)
-    }
+    // The box clears as the message leaves, and the stored copy has to go with it: a queued save
+    // would write the sent text back.
+    handOverBox(current)
     state.value = {
       ...current,
       streaming: true,
@@ -1220,12 +1242,9 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
       fail(cause)
       state.value = current
       draft.value = wasDraft
-      // The text left the box before the call, so a failed send must not lose it; a chip never took
-      // the box, so it is not put back here.
-      if (!fromSuggestion) {
-        setComposer(html ? mentionHtmlToText(html) : value, html)
-        addAttachments(images)
-      }
+      // The text left the box before the call, so a failed send must not lose it.
+      setComposer(html ? mentionHtmlToText(html) : value, html)
+      addAttachments(images)
 
       return null
     }
@@ -1906,6 +1925,7 @@ export const createChatSession = (options: { primary?: boolean } = {}) => {
   )
 
   const release = () => {
+    openEpoch.next()
     earlierEpoch.next()
     loadingEarlier.value = false
     instances.delete(session)
