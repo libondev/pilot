@@ -122,8 +122,10 @@ export const sessionComposition = (input: CompositionInput): SessionComposition 
   }
 
   // The summary replaced every folded message, and its declarations keep the tools those had loaded.
+  const lastSegment = compaction?.segments.at(-1)
   const summaryTokens = compaction
-    ? chainTokensOf(compaction) + declarationsTokens(compaction.segments.at(-1)?.tools)
+    ? chainTokensOf(compaction) +
+      (lastSegment?.toolsTokens ?? declarationsTokens(lastSegment?.tools))
     : 0
   const boundary = compaction
     ? messages.findIndex((message) => message.seq > compaction.compactedSeq)

@@ -17,7 +17,7 @@ import {
   listChildSessions,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
+import { wireCompactionOf, wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
 import { listSharedNotes, listSharedTasks } from '../../shared/chat/shared-store.js'
@@ -115,7 +115,7 @@ export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSumm
     return []
   }
 
-  const pauses = storedPauseKinds()
+  const pauses = storedPauseKinds(children.map((child) => child.id))
 
   return children.map((child) => ({
     ...child,
@@ -191,13 +191,18 @@ export const broadcastContainers = () => {
 export const messageRefOf = (message: ChatMessage): ChatMessage => wireMessageOf(message)
 
 const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
+  let base: ChatSessionMeta
+
   if ('messages' in session) {
     const { messages: _messages, ...meta } = session
-
-    return meta
+    base = meta
+  } else {
+    base = session
   }
 
-  return session
+  const compaction = wireCompactionOf(base.compaction)
+
+  return compaction ? { ...base, compaction } : base
 }
 
 const runStateOf = (sessionId: string): ChatRunState => {
@@ -246,9 +251,15 @@ const stateWith = (
   history: ChatHistory,
 ): ChatSessionState => {
   flushRunDeltas(session.id)
+  const compaction = wireCompactionOf(session.compaction)
 
   return {
-    session: { ...session, messages, history },
+    session: {
+      ...session,
+      ...(compaction ? { compaction } : {}),
+      messages,
+      history,
+    },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }

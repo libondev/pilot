@@ -518,9 +518,6 @@ vi.mock('./chat-title.js', () => ({
   suggestChatTitle: async () => ({ title: '', requests: [] }),
 }))
 
-vi.mock('./chat-suggestions.js', () => ({
-  suggestReplies: async () => ({ items: [], requests: [] }),
-}))
 vi.mock('./agents.js', () => {
   const mockAgents = [
     {
@@ -3700,17 +3697,39 @@ describe('chat run flow', () => {
     expect(regenerateOps[0]).toEqual({ op: 'remove', id: initialReplyId })
     expect(regenerateOps.some((op) => op.op === 'reset')).toBe(false)
 
-    const { chatHistoryPageChars } = await import('../../shared/chat/chat.js')
+    const { chatHistoryPageChars, messageMetaOf } = await import('../../shared/chat/chat.js')
     const insert = chatDatabase().prepare(
-      `insert into messages (id, session_id, seq, role, created_at, parts)
-       values (?, ?, ?, 'user', ?, ?)`,
+      `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+       values (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)`,
     )
-    const big = JSON.stringify([
-      { id: 'big-text', type: 'text', text: 'x'.repeat(chatHistoryPageChars + 10) },
-    ])
+    const bigParts = [
+      { id: 'big-text', type: 'text' as const, text: 'x'.repeat(chatHistoryPageChars + 10) },
+    ]
+    const bigMeta = messageMetaOf('user', bigParts)
+    const big = JSON.stringify(bigParts)
 
-    insert.run('33333333-3333-4333-8333-333333333301', id, 3, new Date().toISOString(), big)
-    insert.run('33333333-3333-4333-8333-333333333302', id, 4, new Date().toISOString(), big)
+    insert.run(
+      '33333333-3333-4333-8333-333333333301',
+      id,
+      3,
+      new Date().toISOString(),
+      big,
+      bigMeta.shownLen,
+      bigMeta.tocPreview,
+      bigMeta.imageCount,
+      bigMeta.toolCallCount,
+    )
+    insert.run(
+      '33333333-3333-4333-8333-333333333302',
+      id,
+      4,
+      new Date().toISOString(),
+      big,
+      bigMeta.shownLen,
+      bigMeta.tocPreview,
+      bigMeta.imageCount,
+      bigMeta.toolCallCount,
+    )
 
     const paged = (await invoke('chat:get', id)) as ChatSessionState
     expect(paged.session.messages.map((message) => message.seq)).toEqual([4])

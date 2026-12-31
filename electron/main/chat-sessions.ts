@@ -1677,7 +1677,7 @@ export const registerChatSessions = () => {
     return container
   })
 
-  ipcMain.handle(ipcChannels.chat.get, (_event, value: unknown, fromSeq: unknown) => {
+  ipcMain.handle(ipcChannels.chat.get, async (_event, value: unknown, fromSeq: unknown) => {
     try {
       const id = asId(value)
 
@@ -1688,6 +1688,7 @@ export const registerChatSessions = () => {
         throw invalidRequest('message seq')
       }
 
+      const draftImages = await hasDraftImages(id)
       const view = readChatSessionView(id, fromSeq !== undefined ? { fromSeq } : undefined)
 
       if (!view) {
@@ -1697,7 +1698,7 @@ export const registerChatSessions = () => {
       return {
         ...stateOfWindow(view.session, view.history),
         draft: readChatDraft(id) ?? null,
-        hasDraftImages: hasDraftImages(id),
+        hasDraftImages: draftImages,
         subagents: listSubagentSummaries(id),
       }
     } catch (error) {

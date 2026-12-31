@@ -13,9 +13,10 @@ const home = mkdtempSync(join(tmpdir(), 'pilot-chat-store-'))
 const owner = 'test-instance'
 setDataDirForTest(home)
 
-const { readDraftImages, writeDraftImages } = await import('./draft-images.js')
+const { hasDraftImages, readDraftImages, writeDraftImages } = await import('./draft-images.js')
+const { wireCompactionOf } = await import('./chat-wire.js')
 const { chatDatabase, closeChatDatabase } = await import('./chat-db.js')
-const { chatHistoryPageChars, chatHistoryPageRawChars, defaultChatContainerId } =
+const { chatHistoryPageChars, chatHistoryPageRawChars, defaultChatContainerId, messageMetaOf } =
   await import('./chat.js')
 const { switchReplyVariant } = await import('./chat-variant-store.js')
 const { updateSessionCompaction } = await import('./chat-compaction-store.js')
@@ -116,8 +117,8 @@ it('pages finished messages older than the loaded window', () => {
     totalTokens: 2,
   })
   const insert = chatDatabase().prepare(
-    `insert into messages (id, session_id, seq, role, created_at, parts)
-     values (?, ?, ?, 'user', ?, ?)`,
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)`,
   )
   const fill = 'x'.repeat(chatHistoryPageChars + 10)
 
@@ -131,7 +132,19 @@ it('pages finished messages older than the loaded window', () => {
       parts.push({ id: randomUUID(), type: 'tool', name: 'read', input: '{}' })
     }
 
-    insert.run(randomUUID(), id, seq, new Date().toISOString(), JSON.stringify(parts))
+    const meta = messageMetaOf('user', parts)
+
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      new Date().toISOString(),
+      JSON.stringify(parts),
+      meta.shownLen,
+      meta.tocPreview,
+      meta.imageCount,
+      meta.toolCallCount,
+    )
   }
 
   const newest = readChatMessagesBefore(id, 5)
@@ -162,17 +175,22 @@ it('pages finished messages older than the loaded window', () => {
 it('keeps enough messages in a page when folded tool output is large', () => {
   const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
   const insert = chatDatabase().prepare(
-    `insert into messages (id, session_id, seq, role, created_at, parts)
-     values (?, ?, ?, ?, ?, ?)`,
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-  const heavy = JSON.stringify([
+  const heavyParts: ChatPart[] = [
     { id: 't', type: 'text', text: 'ok' },
     { id: 'o', type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(200_000) },
-  ])
-  const question = JSON.stringify([{ id: 'u', type: 'text', text: 'next' }])
+  ]
+  const questionParts: ChatPart[] = [{ id: 'u', type: 'text', text: 'next' }]
+  const heavy = JSON.stringify(heavyParts)
+  const question = JSON.stringify(questionParts)
+  const heavyMeta = messageMetaOf('assistant', heavyParts)
+  const questionMeta = messageMetaOf('user', questionParts)
 
   for (const seq of [3, 4, 5, 6]) {
     const role = seq % 2 === 1 ? 'user' : 'assistant'
+    const meta = role === 'user' ? questionMeta : heavyMeta
 
     insert.run(
       randomUUID(),
@@ -181,6 +199,10 @@ it('keeps enough messages in a page when folded tool output is large', () => {
       role,
       new Date().toISOString(),
       role === 'user' ? question : heavy,
+      meta.shownLen,
+      meta.tocPreview,
+      meta.imageCount,
+      meta.toolCallCount,
     )
   }
 
@@ -192,17 +214,29 @@ it('keeps enough messages in a page when folded tool output is large', () => {
 it('caps pages by raw payload size while keeping history entries and paging cleanly', () => {
   const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
   const insert = chatDatabase().prepare(
-    `insert into messages (id, session_id, seq, role, created_at, parts)
-     values (?, ?, ?, 'assistant', ?, ?)`,
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, 'assistant', ?, ?, ?, ?, ?, ?)`,
   )
   const outputSize = Math.floor(chatHistoryPageRawChars / 2) + 10_000
-  const heavy = JSON.stringify([
+  const heavyParts: ChatPart[] = [
     { id: 't', type: 'text', text: 'ok' },
     { id: 'o', type: 'tool', name: 'bash', input: '{}', output: 'x'.repeat(outputSize) },
-  ])
+  ]
+  const heavy = JSON.stringify(heavyParts)
+  const meta = messageMetaOf('assistant', heavyParts)
 
   for (const seq of [3, 4, 5]) {
-    insert.run(randomUUID(), id, seq, new Date().toISOString(), heavy)
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      new Date().toISOString(),
+      heavy,
+      meta.shownLen,
+      meta.tocPreview,
+      meta.imageCount,
+      meta.toolCallCount,
+    )
   }
 
   const view = readChatSessionView(id)
@@ -222,18 +256,25 @@ it('caps pages by raw payload size while keeping history entries and paging clea
 it('preserves messages from fromSeq onward while keeping default view paged', () => {
   const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
   const insert = chatDatabase().prepare(
-    `insert into messages (id, session_id, seq, role, created_at, parts)
-     values (?, ?, ?, 'user', ?, ?)`,
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)`,
   )
   const fill = 'x'.repeat(chatHistoryPageChars + 10)
 
   for (const seq of [3, 4, 5]) {
+    const parts: ChatPart[] = [{ id: randomUUID(), type: 'text', text: fill }]
+    const meta = messageMetaOf('user', parts)
+
     insert.run(
       randomUUID(),
       id,
       seq,
       new Date().toISOString(),
-      JSON.stringify([{ id: randomUUID(), type: 'text', text: fill }]),
+      JSON.stringify(parts),
+      meta.shownLen,
+      meta.tocPreview,
+      meta.imageCount,
+      meta.toolCallCount,
     )
   }
 
@@ -257,10 +298,10 @@ it('preserves messages from fromSeq onward while keeping default view paged', ()
 it('includes the oversized reply before a short trailing prompt on initial load', () => {
   const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
   const insert = chatDatabase().prepare(
-    `insert into messages (id, session_id, seq, role, created_at, parts)
-     values (?, ?, ?, ?, ?, ?)`,
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-  const oversized = JSON.stringify([
+  const oversizedParts: ChatPart[] = [
     { id: 't', type: 'text', text: 'done' },
     {
       id: 'o',
@@ -269,15 +310,78 @@ it('includes the oversized reply before a short trailing prompt on initial load'
       input: '{}',
       output: 'x'.repeat(chatHistoryPageRawChars + 100_000),
     },
-  ])
-  const shortPrompt = JSON.stringify([{ id: 'u', type: 'text', text: '继续' }])
+  ]
+  const shortParts: ChatPart[] = [{ id: 'u', type: 'text', text: '继续' }]
+  const oversizedMeta = messageMetaOf('assistant', oversizedParts)
+  const shortMeta = messageMetaOf('user', shortParts)
 
-  insert.run(randomUUID(), id, 3, 'assistant', new Date().toISOString(), oversized)
-  insert.run(randomUUID(), id, 4, 'user', new Date().toISOString(), shortPrompt)
+  insert.run(
+    randomUUID(),
+    id,
+    3,
+    'assistant',
+    new Date().toISOString(),
+    JSON.stringify(oversizedParts),
+    oversizedMeta.shownLen,
+    oversizedMeta.tocPreview,
+    oversizedMeta.imageCount,
+    oversizedMeta.toolCallCount,
+  )
+  insert.run(
+    randomUUID(),
+    id,
+    4,
+    'user',
+    new Date().toISOString(),
+    JSON.stringify(shortParts),
+    shortMeta.shownLen,
+    shortMeta.tocPreview,
+    shortMeta.imageCount,
+    shortMeta.toolCallCount,
+  )
 
   const view = readChatSessionView(id)
   expect(view?.session.messages.map((message) => message.seq)).toEqual([3, 4])
   expect(view?.history.hasEarlier).toBe(true)
+})
+
+it('pages backward across multiple cursor batches and sets hasEarlier accurately', () => {
+  const { id } = usageSession({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 })
+  const insert = chatDatabase().prepare(
+    `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+     values (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)`,
+  )
+  const text = 'x'.repeat(500)
+  const fillParts = (textValue: string): ChatPart[] => [
+    { id: randomUUID(), type: 'text', text: textValue },
+  ]
+  const fillMeta = messageMetaOf('user', fillParts(text))
+
+  for (let seq = 3; seq <= 140; seq += 1) {
+    const parts = fillParts(text)
+
+    insert.run(
+      randomUUID(),
+      id,
+      seq,
+      new Date().toISOString(),
+      JSON.stringify(parts),
+      fillMeta.shownLen,
+      fillMeta.tocPreview,
+      fillMeta.imageCount,
+      fillMeta.toolCallCount,
+    )
+  }
+
+  const page1 = readChatMessagesBefore(id, 141)
+  expect(page1.hasEarlier).toBe(true)
+  expect(page1.messages.at(-1)?.seq).toBe(140)
+  expect(page1.messages.length).toBeGreaterThan(64)
+
+  const page2 = readChatMessagesBefore(id, page1.messages[0]!.seq)
+  expect(page2.hasEarlier).toBe(false)
+  expect(page2.messages[0]?.seq).toBe(1)
+  expect(page2.messages.at(-1)?.seq).toBe(page1.messages[0]!.seq - 1)
 })
 
 it('prices replies from their complete totals', () => {
@@ -1503,4 +1607,42 @@ it('keeps the prompt update position in a fork and drops it with the turn a cut 
   rollbackToPrompt({ sessionId: id, messageId: messages[0]!.id })
 
   expect(readPromptUpdate(id)).toBeNull()
+})
+
+it('strips compaction segment tool declarations and keeps toolsTokens', () => {
+  const wired = wireCompactionOf({
+    compactedSeq: 4,
+    compactedAt: '2026-12-01T00:00:00.000Z',
+    estimatedTokens: 1200,
+    segments: [
+      {
+        summary: 'older facts',
+        coveredSeq: 4,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        tools: [
+          {
+            name: 'read',
+            description: 'Read a file from disk',
+            parameters: { type: 'object', properties: { path: { type: 'string' } } } as never,
+          },
+        ],
+      },
+    ],
+  })
+
+  expect(wired?.segments[0]?.tools).toBeUndefined()
+  expect(wired?.segments[0]?.toolsTokens).toBeGreaterThan(0)
+  expect(wireCompactionOf(undefined)).toBeUndefined()
+})
+
+it('checks draft images asynchronously', async () => {
+  const id = randomUUID()
+
+  expect(await hasDraftImages(id)).toBe(false)
+  writeDraftImages(id, [
+    { id: 'img-1', mimeType: 'image/png', data: Buffer.from('png').toString('base64') },
+  ])
+  expect(await hasDraftImages(id)).toBe(true)
+  writeDraftImages(id, [])
+  expect(await hasDraftImages(id)).toBe(false)
 })

@@ -8,7 +8,9 @@ import { setDataDirForTest } from '../storage/json-file.js'
 const home = mkdtempSync(join(tmpdir(), 'pilot-chat-db-'))
 setDataDirForTest(home)
 
-const { chatDatabase, closeChatDatabase, transaction } = await import('./chat-db.js')
+const { chatDatabase, closeChatDatabase, schemaFingerprint, transaction } =
+  await import('./chat-db.js')
+const { readChatSessionView } = await import('./chat-store.js')
 
 afterAll(() => {
   closeChatDatabase()
@@ -16,15 +18,57 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-it('creates the schema on a fresh database', () => {
+const withTempDb = (setup: (raw: DatabaseSync) => void, verify: () => void) => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-sync-'))
+  const raw = new DatabaseSync(join(tempHome, 'sessions.db'))
+
+  try {
+    setup(raw)
+    raw.close()
+
+    closeChatDatabase()
+    setDataDirForTest(tempHome)
+    verify()
+  } finally {
+    if (raw.isOpen) {
+      raw.close()
+    }
+
+    closeChatDatabase()
+    setDataDirForTest(home)
+    rmSync(tempHome, { recursive: true, force: true })
+  }
+}
+
+it('creates the full schema and stores the fingerprint on a fresh database', () => {
   const db = chatDatabase()
   const tables = db
     .prepare("select name from sqlite_master where type = 'table' order by name")
     .all() as { name: string }[]
+  const indexes = db
+    .prepare("select name from sqlite_master where type = 'index' and sql is not null")
+    .all() as { name: string }[]
+  const triggers = db.prepare("select name from sqlite_master where type = 'trigger'").all() as {
+    name: string
+  }[]
+  const version = (db.prepare('pragma user_version').get() as { user_version: number }).user_version
 
   expect(tables.map((row) => row.name)).toEqual(
     expect.arrayContaining(['sessions', 'messages', 'containers', 'checkpoints', 'snapshot_blobs']),
   )
+  expect(indexes.map((row) => row.name)).toEqual(
+    expect.arrayContaining(['sessions_by_parent', 'sessions_root_by_updated']),
+  )
+  expect(triggers.map((row) => row.name)).toEqual(
+    expect.arrayContaining([
+      'messages_parts_len_after_insert',
+      'messages_parts_len_after_update',
+      'snapshot_blob_kept',
+      'snapshot_blob_released',
+    ]),
+  )
+  expect(version).toBe(schemaFingerprint)
+  expect(schemaFingerprint).toBeGreaterThanOrEqual(1000)
 })
 
 const containerCount = () =>
@@ -95,359 +139,520 @@ it('refuses to open a transaction on a connection someone else already opened on
 })
 
 it('migrates legacy checkpoint_files without double-counting snapshot blob refs', () => {
-  const legacyHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-legacy-'))
-  const legacyFile = join(legacyHome, 'sessions.db')
-  const raw = new DatabaseSync(legacyFile)
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        pragma foreign_keys = on;
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          archived_at text,
+          run_status text,
+          unread integer not null default 0,
+          provider_id text not null,
+          model_id text not null,
+          effort text not null default 'off',
+          container_id text,
+          agent_id text,
+          todos text,
+          system_prompt text,
+          prompt_stamp text,
+          tool_names text,
+          agent_tools text,
+          context_summary text,
+          context_compacted_seq integer,
+          context_compacted_at text,
+          context_estimated_tokens integer,
+          prune_before_seq integer
+        ) strict;
+        create table checkpoints (
+          id text primary key,
+          session_id text not null references sessions (id) on delete cascade,
+          seq integer not null,
+          created_at text not null
+        ) strict;
+        create table checkpoint_files (
+          checkpoint_id text not null references checkpoints (id) on delete cascade,
+          path text not null,
+          before_hash text,
+          after_hash text,
+          primary key (checkpoint_id, path)
+        ) strict;
+        create table snapshot_blobs (
+          hash text primary key,
+          size integer not null,
+          refs integer not null default 0,
+          created_at text not null
+        ) strict;
+        create trigger snapshot_blob_kept after insert on checkpoint_files
+        when new.before_hash is not null
+        begin
+          update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
+        end;
+        create trigger snapshot_blob_released after delete on checkpoint_files
+        when old.before_hash is not null
+        begin
+          update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
+        end;
+      `)
+      raw
+        .prepare(
+          "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values ('s1', 't', 't', 't', 'p', 'm')",
+        )
+        .run()
+      raw
+        .prepare(
+          "insert into checkpoints (id, session_id, seq, created_at) values ('c1', 's1', 1, 't')",
+        )
+        .run()
+      raw
+        .prepare(
+          "insert into snapshot_blobs (hash, size, refs, created_at) values ('h1', 10, 0, 't')",
+        )
+        .run()
+      raw
+        .prepare(
+          "insert into checkpoint_files (checkpoint_id, path, before_hash, after_hash) values ('c1', '/a.ts', 'h1', 'h2')",
+        )
+        .run()
+      expect(
+        (raw.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
+          .refs,
+      ).toBe(1)
+    },
+    () => {
+      const db = chatDatabase()
+      const columns = db.prepare('pragma table_info(checkpoint_files)').all() as {
+        name: string
+        pk: number
+      }[]
 
-  try {
-    raw.exec(`
-      pragma foreign_keys = on;
-      create table sessions (
-        id text primary key,
-        title text not null,
-        title_auto integer not null default 0,
-        created_at text not null,
-        updated_at text not null,
-        archived_at text,
-        run_status text,
-        unread integer not null default 0,
-        provider_id text not null,
-        model_id text not null,
-        effort text not null default 'off',
-        container_id text,
-        agent_id text,
-        todos text,
-        system_prompt text,
-        prompt_stamp text,
-        tool_names text,
-        agent_tools text,
-        context_summary text,
-        context_compacted_seq integer,
-        context_compacted_at text,
-        context_estimated_tokens integer,
-        prune_before_seq integer
-      ) strict;
-      create table checkpoints (
-        id text primary key,
-        session_id text not null references sessions (id) on delete cascade,
-        seq integer not null,
-        created_at text not null
-      ) strict;
-      create table checkpoint_files (
-        checkpoint_id text not null references checkpoints (id) on delete cascade,
-        path text not null,
-        before_hash text,
-        after_hash text,
-        primary key (checkpoint_id, path)
-      ) strict;
-      create table snapshot_blobs (
-        hash text primary key,
-        size integer not null,
-        refs integer not null default 0,
-        created_at text not null
-      ) strict;
-      create trigger snapshot_blob_kept after insert on checkpoint_files
-      when new.before_hash is not null
-      begin
-        update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
-      end;
-      create trigger snapshot_blob_released after delete on checkpoint_files
-      when old.before_hash is not null
-      begin
-        update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
-      end;
-    `)
-    raw
-      .prepare(
-        "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values ('s1', 't', 't', 't', 'p', 'm')",
-      )
-      .run()
-    raw
-      .prepare(
-        "insert into checkpoints (id, session_id, seq, created_at) values ('c1', 's1', 1, 't')",
-      )
-      .run()
-    raw
-      .prepare(
-        "insert into snapshot_blobs (hash, size, refs, created_at) values ('h1', 10, 0, 't')",
-      )
-      .run()
-    raw
-      .prepare(
-        "insert into checkpoint_files (checkpoint_id, path, before_hash, after_hash) values ('c1', '/a.ts', 'h1', 'h2')",
-      )
-      .run()
-    expect(
-      (raw.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
-        .refs,
-    ).toBe(1)
-    raw.close()
+      expect(columns.map((column) => column.name)).toEqual([
+        'checkpoint_id',
+        'connection_id',
+        'path',
+        'mode',
+        'before_hash',
+        'after_hash',
+      ])
+      expect(
+        columns
+          .filter((column) => column.pk > 0)
+          .sort((a, b) => a.pk - b.pk)
+          .map((column) => column.name),
+      ).toEqual(['checkpoint_id', 'connection_id', 'path'])
 
-    closeChatDatabase()
-    setDataDirForTest(legacyHome)
+      expect(db.prepare('select * from checkpoint_files').all()).toEqual([
+        {
+          checkpoint_id: 'c1',
+          connection_id: 'local',
+          path: '/a.ts',
+          mode: null,
+          before_hash: 'h1',
+          after_hash: 'h2',
+        },
+      ])
+      expect(
+        (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
+          .refs,
+      ).toBe(1)
 
-    const db = chatDatabase()
-    const columns = db.prepare('pragma table_info(checkpoint_files)').all() as {
-      name: string
-      pk: number
-    }[]
+      db.prepare(
+        "insert into checkpoint_files (checkpoint_id, connection_id, path, mode, before_hash, after_hash) values ('c1', 'wsl-ubuntu', '/a.ts', ?, 'h1', 'h3')",
+      ).run(0o644)
+      expect(
+        (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
+          .refs,
+      ).toBe(2)
 
-    expect(columns.map((column) => column.name)).toEqual([
-      'checkpoint_id',
-      'connection_id',
-      'path',
-      'mode',
-      'before_hash',
-      'after_hash',
-    ])
-    expect(
-      columns
-        .filter((column) => column.pk > 0)
-        .sort((a, b) => a.pk - b.pk)
-        .map((column) => column.name),
-    ).toEqual(['checkpoint_id', 'connection_id', 'path'])
-
-    expect(db.prepare('select * from checkpoint_files').all()).toEqual([
-      {
-        checkpoint_id: 'c1',
-        connection_id: 'local',
-        path: '/a.ts',
-        mode: null,
-        before_hash: 'h1',
-        after_hash: 'h2',
-      },
-    ])
-    expect(
-      (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
-        .refs,
-    ).toBe(1)
-
-    db.prepare(
-      "insert into checkpoint_files (checkpoint_id, connection_id, path, mode, before_hash, after_hash) values ('c1', 'wsl-ubuntu', '/a.ts', ?, 'h1', 'h3')",
-    ).run(0o644)
-    expect(
-      (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
-        .refs,
-    ).toBe(2)
-
-    db.prepare("delete from checkpoints where id = 'c1'").run()
-    expect(
-      (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
-        .refs,
-    ).toBe(0)
-  } finally {
-    if (raw.isOpen) {
-      raw.close()
-    }
-
-    closeChatDatabase()
-    setDataDirForTest(home)
-    rmSync(legacyHome, { recursive: true, force: true })
-  }
+      db.prepare("delete from checkpoints where id = 'c1'").run()
+      expect(
+        (db.prepare("select refs from snapshot_blobs where hash = 'h1'").get() as { refs: number })
+          .refs,
+      ).toBe(0)
+    },
+  )
 })
 
-it('adds queued_prompts.agent_refs when a version 2 database is opened', () => {
-  const oldHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-v2-'))
-  const raw = new DatabaseSync(join(oldHome, 'sessions.db'))
+it('syncs missing columns, indexes and triggers even when user_version is an old integer', () => {
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          provider_id text not null,
+          model_id text not null
+        ) strict;
+        create table queued_prompts (
+          session_id   text    not null,
+          id           text    not null,
+          position     integer not null,
+          text         text    not null,
+          display      text,
+          session_refs text,
+          mode         text    not null default 'followUp',
+          primary key (session_id, id)
+        ) strict;
+        create table prompt_state (
+          session_id text not null primary key,
+          inputs     text not null,
+          updates    text
+        ) strict;
+        create table shared_board (
+          id                text    primary key,
+          session_id        text    not null,
+          seq               integer not null,
+          author_session_id text,
+          author_agent_id   text,
+          author_name       text    not null default '',
+          kind              text    not null check (kind in ('dispatch', 'update', 'result', 'error', 'note')),
+          body              text    not null,
+          mentions          text,
+          thread_id         text,
+          target_agent_id   text,
+          reply_to_seq      integer,
+          created_at        text    not null,
+          unique (session_id, seq)
+        ) strict;
+        create index messages_by_session on sessions (id);
+        create trigger stale_trigger after insert on sessions begin select 1; end;
+        pragma user_version = 11;
+      `)
+    },
+    () => {
+      const db = chatDatabase()
+      const columnNames = (table: string) =>
+        (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).map(
+          (column) => column.name,
+        )
+      const indexes = (
+        db
+          .prepare("select name from sqlite_master where type = 'index' and sql is not null")
+          .all() as { name: string }[]
+      ).map((row) => row.name)
+      const triggers = (
+        db.prepare("select name from sqlite_master where type = 'trigger'").all() as {
+          name: string
+        }[]
+      ).map((row) => row.name)
+      const version = (db.prepare('pragma user_version').get() as { user_version: number })
+        .user_version
 
-  try {
-    raw.exec(`
-      create table queued_prompts (
-        session_id   text    not null,
-        id           text    not null,
-        position     integer not null,
-        text         text    not null,
-        display      text,
-        session_refs text,
-        mode         text    not null default 'followUp',
-        primary key (session_id, id)
-      ) strict;
-      pragma user_version = 2;
-    `)
-    raw.close()
-
-    closeChatDatabase()
-    setDataDirForTest(oldHome)
-
-    const columns = chatDatabase().prepare('pragma table_info(queued_prompts)').all() as {
-      name: string
-    }[]
-
-    expect(columns.map((column) => column.name)).toContain('agent_refs')
-    expect(columns.map((column) => column.name)).toContain('internal')
-  } finally {
-    if (raw.isOpen) {
-      raw.close()
-    }
-
-    closeChatDatabase()
-    setDataDirForTest(home)
-    rmSync(oldHome, { recursive: true, force: true })
-  }
+      expect(columnNames('sessions')).toEqual(
+        expect.arrayContaining(['parent_session_id', 'side_usage_totals', 'squad_id']),
+      )
+      expect(columnNames('queued_prompts')).toEqual(
+        expect.arrayContaining(['agent_refs', 'internal']),
+      )
+      expect(columnNames('prompt_state')).toContain('update_seq')
+      expect(columnNames('shared_board')).toEqual(expect.arrayContaining(['files', 'outcome']))
+      expect(indexes).toEqual(
+        expect.arrayContaining(['sessions_by_parent', 'sessions_root_by_updated']),
+      )
+      expect(indexes).not.toContain('messages_by_session')
+      expect(triggers).not.toContain('stale_trigger')
+      expect(version).toBe(schemaFingerprint)
+    },
+  )
 })
 
-it('adds prompt_state.update_seq when a version 6 database is opened', () => {
-  const oldHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-v6-'))
-  const raw = new DatabaseSync(join(oldHome, 'sessions.db'))
+it('rebuilds legacy messages column order while keeping child foreign keys and triggers intact', () => {
+  const sessionId = '11111111-1111-4111-8111-111111111111'
+  const m1Parts = '[{"id":"p1","type":"text","text":"hello"}]'
+  const m2Parts = '[{"id":"p2","type":"text","text":"world"}]'
 
-  try {
-    raw.exec(`
-      create table prompt_state (
-        session_id text not null primary key,
-        inputs     text not null,
-        updates    text
-      ) strict;
-      pragma user_version = 6;
-    `)
-    raw.close()
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        pragma foreign_keys = on;
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          provider_id text not null,
+          model_id text not null
+        ) strict;
+        create table messages (
+          id text primary key,
+          session_id text not null references sessions (id) on delete cascade,
+          seq integer not null,
+          role text not null check (role in ('user', 'assistant')),
+          provider_id text,
+          model_id text,
+          parts text,
+          created_at text not null,
+          error text,
+          interrupted integer not null default 0,
+          stopped integer not null default 0,
+          input_tokens integer,
+          output_tokens integer,
+          cache_read_tokens integer,
+          cache_write_tokens integer,
+          total_tokens integer,
+          context_breakdown text,
+          usage_totals text,
+          duration_ms integer,
+          response_ms integer,
+          ttft_ms integer,
+          finished integer not null default 1,
+          variant_index integer not null default 0,
+          variant_count integer not null default 1,
+          transcript text,
+          display text,
+          truncated integer not null default 0,
+          parts_len integer,
+          shown_len integer not null default 0,
+          toc_preview text,
+          image_count integer not null default 0,
+          tool_call_count integer not null default 0,
+          unique (session_id, seq)
+        ) strict;
+        create table message_images (
+          message_id text not null references messages (id) on delete cascade,
+          part_id text not null,
+          mime_type text not null,
+          bytes blob not null,
+          primary key (message_id, part_id)
+        ) strict;
+        create table pauses (
+          request_id text not null primary key,
+          session_id text not null references sessions (id) on delete cascade,
+          message_id text not null references messages (id) on delete cascade,
+          kind text not null check (kind in ('question', 'approval')),
+          call_id text,
+          payload text not null,
+          scope text,
+          created_at text not null
+        ) strict;
+        create table reply_variants (
+          session_id text not null references sessions (id) on delete cascade,
+          prompt_id text not null references messages (id) on delete cascade,
+          variant_index integer not null,
+          variant_count integer not null,
+          archived_at text not null,
+          snapshot text not null,
+          provider_id text,
+          model_id text,
+          used_at text,
+          usage_totals text,
+          primary key (session_id, prompt_id, variant_index)
+        ) strict;
+      `)
+      raw
+        .prepare(
+          "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values (?, 't', 't', 't', 'p', 'm')",
+        )
+        .run(sessionId)
+      raw
+        .prepare(
+          `insert into messages (id, session_id, seq, role, parts, created_at, transcript, parts_len, shown_len, toc_preview, image_count, tool_call_count)
+           values ('m1', ?, 1, 'user', ?, 't', 'tr', ?, 5, 'hello', 1, 2)`,
+        )
+        .run(sessionId, m1Parts, m1Parts.length)
+      raw
+        .prepare(
+          `insert into messages (id, session_id, seq, role, parts, created_at, transcript, parts_len, shown_len, toc_preview, image_count, tool_call_count)
+           values ('m2', ?, 2, 'assistant', ?, 't', 'tr2', null, 5, null, 0, 0)`,
+        )
+        .run(sessionId, m2Parts)
+      raw
+        .prepare(
+          "insert into message_images (message_id, part_id, mime_type, bytes) values ('m1', 'p1', 'image/png', ?)",
+        )
+        .run(new Uint8Array([1, 2, 3]))
+      raw
+        .prepare(
+          "insert into pauses (request_id, session_id, message_id, kind, payload, created_at) values ('r1', ?, 'm1', 'question', '{}', 't')",
+        )
+        .run(sessionId)
+      raw
+        .prepare(
+          "insert into reply_variants (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot) values (?, 'm1', 0, 1, 't', '{}')",
+        )
+        .run(sessionId)
+    },
+    () => {
+      const db = chatDatabase()
+      const columns = (db.prepare('pragma table_info(messages)').all() as { name: string }[]).map(
+        (column) => column.name,
+      )
 
-    closeChatDatabase()
-    setDataDirForTest(oldHome)
+      expect(columns.slice(-2)).toEqual(['parts', 'transcript'])
+      expect(columns.indexOf('parts_len')).toBeLessThan(columns.indexOf('parts'))
+      expect(columns.indexOf('shown_len')).toBeLessThan(columns.indexOf('parts'))
+      expect(
+        (db.prepare('pragma foreign_keys').get() as { foreign_keys: number }).foreign_keys,
+      ).toBe(1)
+      expect(
+        db
+          .prepare(
+            'select id, parts, transcript, parts_len, shown_len, toc_preview, image_count, tool_call_count from messages order by seq',
+          )
+          .all(),
+      ).toEqual([
+        {
+          id: 'm1',
+          parts: m1Parts,
+          transcript: 'tr',
+          parts_len: m1Parts.length,
+          shown_len: 5,
+          toc_preview: 'hello',
+          image_count: 1,
+          tool_call_count: 2,
+        },
+        {
+          id: 'm2',
+          parts: m2Parts,
+          transcript: 'tr2',
+          parts_len: m2Parts.length,
+          shown_len: 5,
+          toc_preview: null,
+          image_count: 0,
+          tool_call_count: 0,
+        },
+      ])
+      expect(m2Parts.length).toBeGreaterThan(4)
 
-    const db = chatDatabase()
-    const columns = db.prepare('pragma table_info(prompt_state)').all() as { name: string }[]
+      expect(db.prepare('select message_id, part_id from message_images').all()).toEqual([
+        { message_id: 'm1', part_id: 'p1' },
+      ])
+      expect(db.prepare('select request_id, message_id from pauses').all()).toEqual([
+        { request_id: 'r1', message_id: 'm1' },
+      ])
+      expect(
+        db.prepare('select session_id, prompt_id, snapshot from reply_variants').all(),
+      ).toEqual([{ session_id: sessionId, prompt_id: 'm1', snapshot: '{}' }])
 
-    expect(columns.map((column) => column.name)).toContain('update_seq')
-  } finally {
-    if (raw.isOpen) {
-      raw.close()
-    }
+      const view = readChatSessionView(sessionId)
 
-    closeChatDatabase()
-    setDataDirForTest(home)
-    rmSync(oldHome, { recursive: true, force: true })
-  }
+      expect(view?.session.messages.map((message) => message.id)).toEqual(['m1', 'm2'])
+      expect(view?.history.entries.map((entry) => entry.id)).toEqual(['m1', 'm2'])
+
+      const triggers = (
+        db.prepare("select name from sqlite_master where type = 'trigger'").all() as {
+          name: string
+        }[]
+      ).map((row) => row.name)
+
+      expect(triggers).toEqual(
+        expect.arrayContaining([
+          'messages_parts_len_after_insert',
+          'messages_parts_len_after_update',
+        ]),
+      )
+
+      db.prepare("update messages set parts = 'hello world' where id = 'm1'").run()
+      expect(
+        (
+          db.prepare("select parts_len from messages where id = 'm1'").get() as {
+            parts_len: number
+          }
+        ).parts_len,
+      ).toBe(11)
+    },
+  )
 })
 
-it('backfills reply_variants usage columns when a version 8 database is opened', () => {
-  const oldHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-v8-'))
-  const raw = new DatabaseSync(join(oldHome, 'sessions.db'))
+it('rebuilds legacy messages without parts_len from parts length', () => {
+  const sessionId = '22222222-2222-4222-8222-222222222222'
+  const parts = '[{"id":"p1","type":"text","text":"hello"}]'
 
-  try {
-    raw.exec(`
-      create table reply_variants (
-        session_id    text    not null,
-        prompt_id     text    not null,
-        variant_index integer not null,
-        variant_count integer not null,
-        archived_at   text    not null,
-        snapshot      text    not null,
-        primary key (session_id, prompt_id, variant_index)
-      ) strict;
-      pragma user_version = 8;
-    `)
-    raw
-      .prepare(
-        `insert into reply_variants
-           (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-         values ('s1', 'p1', 0, 2, '2026-01-01T00:00:00.000Z', ?)`,
-      )
-      .run(
-        JSON.stringify({
-          providerId: 'openai',
-          modelId: 'gpt-5',
-          createdAt: '2026-01-01T00:00:00.000Z',
-          usage: {
-            totals: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 },
-          },
-        }),
-      )
-    raw.close()
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          provider_id text not null,
+          model_id text not null
+        ) strict;
+        create table messages (
+          id text primary key,
+          session_id text not null references sessions (id) on delete cascade,
+          seq integer not null,
+          role text not null check (role in ('user', 'assistant')),
+          parts text,
+          created_at text not null
+        ) strict;
+      `)
+      raw
+        .prepare(
+          "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values (?, 't', 't', 't', 'p', 'm')",
+        )
+        .run(sessionId)
+      raw
+        .prepare(
+          "insert into messages (id, session_id, seq, role, parts, created_at) values ('m1', ?, 1, 'user', ?, 't')",
+        )
+        .run(sessionId, parts)
+    },
+    () => {
+      const db = chatDatabase()
+      const row = db.prepare("select parts_len from messages where id = 'm1'").get() as {
+        parts_len: number
+      }
 
-    closeChatDatabase()
-    setDataDirForTest(oldHome)
+      expect(row.parts_len).toBe(parts.length)
 
-    const db = chatDatabase()
-    const row = db
-      .prepare(
-        `select provider_id, model_id, used_at, usage_totals
-           from reply_variants where session_id = 's1' and prompt_id = 'p1' and variant_index = 0`,
-      )
-      .get() as {
-      provider_id: string | null
-      model_id: string | null
-      used_at: string | null
-      usage_totals: string | null
-    }
+      const view = readChatSessionView(sessionId)
 
-    expect(row.provider_id).toBe('openai')
-    expect(row.model_id).toBe('gpt-5')
-    expect(row.used_at).toBe('2026-01-01T00:00:00.000Z')
-    expect(JSON.parse(row.usage_totals ?? 'null')).toEqual({
-      input: 10,
-      output: 5,
-      cacheRead: 0,
-      cacheWrite: 0,
-    })
-  } finally {
-    if (raw.isOpen) {
-      raw.close()
-    }
-
-    closeChatDatabase()
-    setDataDirForTest(home)
-    rmSync(oldHome, { recursive: true, force: true })
-  }
+      expect(view?.session.messages.map((message) => message.id)).toEqual(['m1'])
+    },
+  )
 })
 
-it('adds shared_board files and outcome columns when a version 9 database is opened', () => {
-  const oldHome = mkdtempSync(join(tmpdir(), 'pilot-chat-db-v9-'))
-  const raw = new DatabaseSync(join(oldHome, 'sessions.db'))
+it('throws on incompatible primary key changes', () => {
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table containers (
+          id text not null,
+          kind text not null,
+          name text not null,
+          roots text not null,
+          file text,
+          created_at text not null,
+          updated_at text not null,
+          primary key (id, kind)
+        ) strict;
+      `)
+    },
+    () => {
+      expect(() => chatDatabase()).toThrow('primary key change on table "containers"')
+    },
+  )
+})
 
-  try {
-    raw.exec(`
-      create table shared_board (
-        id                text    primary key,
-        session_id        text    not null,
-        seq               integer not null,
-        author_session_id text,
-        author_agent_id   text,
-        author_name       text    not null default '',
-        kind              text    not null check (kind in ('dispatch', 'update', 'result', 'error', 'note')),
-        body              text    not null,
-        mentions          text,
-        thread_id         text,
-        target_agent_id   text,
-        reply_to_seq      integer,
-        created_at        text    not null,
-        unique (session_id, seq)
-      ) strict;
-      pragma user_version = 9;
-    `)
-    raw
-      .prepare(
-        `insert into shared_board (id, session_id, seq, kind, body, created_at)
-         values ('b1', 's1', 1, 'result', 'done', 't')`,
+it('throws when a missing column is NOT NULL without a default value', () => {
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table containers (
+          id text not null primary key,
+          kind text not null,
+          name text not null,
+          roots text not null,
+          file text,
+          created_at text not null
+        ) strict;
+      `)
+    },
+    () => {
+      expect(() => chatDatabase()).toThrow(
+        'NOT NULL column "containers.updated_at" without a default value',
       )
-      .run()
-    raw.close()
-
-    closeChatDatabase()
-    setDataDirForTest(oldHome)
-
-    const db = chatDatabase()
-    const columns = db.prepare('pragma table_info(shared_board)').all() as { name: string }[]
-
-    expect(columns.map((column) => column.name)).toEqual(
-      expect.arrayContaining(['files', 'outcome']),
-    )
-
-    db.prepare(
-      "insert into shared_board (id, session_id, seq, kind, body, files, outcome, created_at) values ('b2', 's1', 2, 'result', 'done', ?, 'completed', 't')",
-    ).run(JSON.stringify(['src/a.ts']))
-    expect(
-      db.prepare("select files, outcome from shared_board where id = 'b2'").get() as {
-        files: string | null
-        outcome: string | null
-      },
-    ).toEqual({ files: JSON.stringify(['src/a.ts']), outcome: 'completed' })
-  } finally {
-    if (raw.isOpen) {
-      raw.close()
-    }
-
-    closeChatDatabase()
-    setDataDirForTest(home)
-    rmSync(oldHome, { recursive: true, force: true })
-  }
+    },
+  )
 })

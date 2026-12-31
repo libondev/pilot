@@ -153,7 +153,7 @@ export const recoverInterruptedRuns = () =>
     }
 
     // Bookkeeping rows of dead instances go; a live owner keeps its settled leases because its
-    // post-finish writes (changed files, suggestions) still look them up by run id.
+    // post-finish writes (changed files) still look them up by run id.
     db.prepare(
       'delete from runs where ended_at is not null and owner not in (select id from instances)',
     ).run()

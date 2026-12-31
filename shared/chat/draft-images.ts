@@ -1,6 +1,6 @@
 import type { ChatDraftImage } from './chat.js'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { dataDir } from '../storage/json-file.js'
 import { chatImageExtensionOf, chatSessionIdPattern } from './chat.js'
@@ -58,13 +58,13 @@ const readBase64 = async (file: string): Promise<string | undefined> => {
 }
 
 /** Fast check for whether a draft has any saved images without reading image bytes. */
-export const hasDraftImages = (draftId: string): boolean => {
+export const hasDraftImages = async (draftId: string): Promise<boolean> => {
   if (!usableId(draftId)) {
     return false
   }
 
   try {
-    return statSync(indexPath(draftId)).size > 2
+    return (await stat(indexPath(draftId))).size > 2
   } catch {
     return false
   }

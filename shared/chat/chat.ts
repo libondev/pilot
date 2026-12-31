@@ -306,12 +306,6 @@ export type ChatNestedCall = {
   subject?: Record<string, unknown>
 }
 
-/** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
-export type ChatSuggestion = {
-  label: string
-  text: string
-}
-
 /** Display-only provenance of a tool call: which environment ran it and where. */
 export type ChatToolEnvironment =
   | { kind: 'local'; platform: 'win32' | 'darwin' | 'linux'; cwd: string }
@@ -447,13 +441,6 @@ export type ChatPart =
       declarations?: Tool[]
       /** Sent to the renderer in place of the declarations: the tokens they occupy. */
       tokens?: number
-      [key: string]: unknown
-    }
-  | {
-      /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
-      id: string
-      type: 'suggestions'
-      items: ChatSuggestion[]
       [key: string]: unknown
     }
   | {
@@ -634,8 +621,8 @@ export const chatHistoryPageChars = 50_000
 export const chatHistoryPageRawChars = 2_000_000
 
 /** Below both floors a short trailing prompt still pulls the message above it onto the same page. */
-const chatHistoryPageMinChars = 4_000
-const chatHistoryPageMinRawChars = 64_000
+export const chatHistoryPageMinChars = 4_000
+export const chatHistoryPageMinRawChars = 64_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
 const imagePartChars = 2048
@@ -744,6 +731,7 @@ const outlinePromptChars = 120
 /** What the metadata columns store per row so list/view reads never parse `parts` blobs. */
 type ChatMessageMeta = {
   shownLen: number
+  /** Null for non-user rows or internal wakeup prompts; empty string for image-only prompts. */
   tocPreview: string | null
   imageCount: number
   toolCallCount: number
@@ -853,7 +841,7 @@ const compactHistoryRequests = (
   return [...byModel.values()]
 }
 
-const compactHistoryUsage = (usage: ChatUsage | undefined): ChatUsage | undefined => {
+export const compactHistoryUsage = (usage: ChatUsage | undefined): ChatUsage | undefined => {
   if (!usage?.totals?.requests || usage.totals.requests.length <= 1) {
     return usage
   }
@@ -1008,8 +996,11 @@ export type ChatCompactionSegment = {
   /**
    * The tool declarations loaded by transcript events up to `coveredSeq`, replayed right after the
    * summary: a cut replaces the messages that carried them, not the machine state they left behind.
+   * Stripped over IPC and replaced by `toolsTokens`.
    */
-  tools: Tool[]
+  tools?: Tool[]
+  /** Estimated token count of `tools`, set when declarations are stripped for the renderer. */
+  toolsTokens?: number
 }
 
 /**
@@ -1222,7 +1213,7 @@ export type ChatSession = {
   compaction?: ChatContextCompaction
   /** Kept on the session so a conversation reopened after an interruption still shows the plan. */
   todos: ChatTodo[]
-  /** Request-level totals for session-level side calls (titles, follow-up suggestions). */
+  /** Request-level totals for session-level side calls (e.g. automatic titles). */
   sideUsage?: ChatUsageTotals
 }
 
@@ -1605,9 +1596,6 @@ const isValidNestedCall = (value: unknown): value is ChatNestedCall =>
   isOptionalNumber(value.durationMs) &&
   (value.subject === undefined || isRecord(value.subject))
 
-const isValidSuggestion = (value: unknown): value is ChatSuggestion =>
-  isRecord(value) && typeof value.label === 'string' && typeof value.text === 'string'
-
 const isValidToolEnvironment = (value: unknown): value is ChatToolEnvironment => {
   if (!isRecord(value) || typeof value.cwd !== 'string') {
     return false
@@ -1813,11 +1801,6 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
     case 'tools':
       return (value.declarations === undefined || Array.isArray(value.declarations)) &&
         isOptionalNumber(value.tokens)
-        ? (value as ChatPart)
-        : undefined
-
-    case 'suggestions':
-      return Array.isArray(value.items) && value.items.every(isValidSuggestion)
         ? (value as ChatPart)
         : undefined
 

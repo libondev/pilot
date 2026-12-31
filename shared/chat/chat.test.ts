@@ -42,7 +42,6 @@ describe('parseChatParts', () => {
       message: 'a hook asked for attention',
       translation: { key: 'chat.hookNotice.background', params: { reason: 'lint' } },
     },
-    { id: 'p6', type: 'suggestions', items: [{ label: 'Continue', text: 'Keep going' }] },
   ]
 
   it('keeps every stored part, including both notice kinds', () => {

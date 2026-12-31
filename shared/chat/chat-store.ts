@@ -56,15 +56,16 @@ import { wireMessageOf } from './chat-wire.js'
 import { isSharedTaskStatus } from './chat.js'
 import {
   chatHistoryPageChars,
+  chatHistoryPageMinChars,
+  chatHistoryPageMinRawChars,
   chatHistoryPageRawChars,
   chatSessionIdPattern,
+  compactHistoryUsage,
   defaultChatContainerId,
   messageMetaOf,
-  messageShownSizeOf,
   modelValueOf,
   pageStartOf,
   parseChatParts,
-  historyEntryOf,
   isIncompleteReply,
   isSharedBoardOutcome,
   parseChatTodos,
@@ -528,7 +529,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   db.prepare(
     `insert into messages (${messagesColumns}, parts_len, shown_len, toc_preview, image_count, tool_call_count)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, length(?), ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(length(?), 0), ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -670,81 +671,42 @@ export const readChatSessionView = (
       `select id, seq, role, created_at, provider_id, model_id,
               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
               total_tokens, context_breakdown, usage_totals, ttft_ms,
-              parts_len, shown_len, toc_preview, image_count,
-              case when role = 'user' and (toc_preview is null or image_count is null) then parts end as parts,
-              case when role = 'user' and toc_preview is null then display end as display
+              parts_len, shown_len, toc_preview, image_count
          from messages
         where session_id = ? and finished = 1 and ${visibleMessageCondition}
         order by seq`,
     )
     .all(sessionId) as HistoryRow[]
   const entries: ChatHistoryEntry[] = historyRows.map((entry) => {
-    const usage = usageOf(entry)
+    const usage = compactHistoryUsage(usageOf(entry))
 
-    if (
-      entry.role !== 'user' ||
-      (entry.toc_preview !== null &&
-        entry.toc_preview !== undefined &&
-        entry.image_count !== null &&
-        entry.image_count !== undefined)
-    ) {
-      const base = historyEntryOf({
-        id: entry.id,
-        seq: entry.seq,
-        role: entry.role,
-        content: '',
-        createdAt: entry.created_at,
-        ...(usage ? { usage } : {}),
-        ...(typeof entry.ttft_ms === 'number' ? { ttftMs: entry.ttft_ms } : {}),
-        ...(entry.provider_id && entry.model_id
-          ? { model: { providerId: entry.provider_id, modelId: entry.model_id } }
-          : {}),
-      })
-
-      if (entry.role === 'user') {
-        return {
-          ...base,
-          prompt: { text: entry.toc_preview ?? '', images: entry.image_count ?? 0 },
-        }
-      }
-
-      return base
-    }
-
-    const parts = parseChatParts(entry.parts)
-
-    return historyEntryOf({
+    return {
       id: entry.id,
       seq: entry.seq,
       role: entry.role,
-      content: textContentOf(parts ?? []),
-      ...(entry.display ? { display: entry.display } : {}),
       createdAt: entry.created_at,
-      ...(parts?.length ? { parts } : {}),
-      ...(usage ? { usage } : {}),
-      ...(typeof entry.ttft_ms === 'number' ? { ttftMs: entry.ttft_ms } : {}),
       ...(entry.provider_id && entry.model_id
         ? { model: { providerId: entry.provider_id, modelId: entry.model_id } }
         : {}),
-    })
+      ...(usage ? { usage } : {}),
+      ...(typeof entry.ttft_ms === 'number' ? { ttftMs: entry.ttft_ms } : {}),
+      ...(entry.role === 'user' && entry.toc_preview !== null
+        ? { prompt: { text: entry.toc_preview, images: entry.image_count } }
+        : {}),
+    }
   })
-  const hasAllShownLen = historyRows.every(
-    (entry) => entry.shown_len !== null && entry.shown_len !== undefined,
+  const pageStart = pageStartOf(
+    historyRows,
+    (entry) => entry.shown_len,
+    chatHistoryPageChars,
+    (entry) => entry.parts_len,
+    chatHistoryPageRawChars,
   )
-  const rawStart = hasAllShownLen
-    ? pageStartOf(
-        historyRows,
-        (entry) => entry.shown_len ?? 0,
-        chatHistoryPageChars,
-        pageRawSizeOf,
-        chatHistoryPageRawChars,
-      )
-    : pageStartOf(historyRows, pageRawSizeOf, chatHistoryPageRawChars)
   const requestedStart =
     options.fromSeq !== undefined
       ? historyRows.findIndex((entry) => entry.seq >= options.fromSeq!)
       : -1
-  const startIndex = requestedStart >= 0 ? Math.min(requestedStart, rawStart) : rawStart
+  const startIndex = requestedStart >= 0 ? Math.min(requestedStart, pageStart) : pageStart
   const first = historyRows[startIndex]
   const rows =
     first === undefined
@@ -757,29 +719,14 @@ export const readChatSessionView = (
               order by seq`,
           )
           .all(sessionId, first.seq) as MessageRow[])
-  const candidates = rows.map(messageOf).filter((message) => !isBlank(message))
-  let shownStart = 0
-
-  if (hasAllShownLen) {
-    shownStart = 0
-  } else {
-    const defaultShownStart = pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
-    const requestedCandidateStart =
-      options.fromSeq !== undefined
-        ? candidates.findIndex((entry) => entry.seq >= options.fromSeq!)
-        : -1
-
-    shownStart =
-      requestedCandidateStart >= 0
-        ? Math.min(requestedCandidateStart, defaultShownStart)
-        : defaultShownStart
-  }
-
-  const messages = candidates.slice(shownStart).map(wireMessageOf)
+  const messages = rows
+    .map(messageOf)
+    .filter((message) => !isBlank(message))
+    .map(wireMessageOf)
 
   return {
     session: sessionOfRow(row, messages),
-    history: { hasEarlier: startIndex > 0 || shownStart > 0, entries },
+    history: { hasEarlier: startIndex > 0, entries },
   }
 }
 
@@ -787,15 +734,9 @@ export const readChatSessionView = (
 export const readChatToolCalls = (sessionId: string): number => {
   const row = chatDatabase()
     .prepare(
-      `select coalesce(sum(
-         case when m.tool_call_count is not null then m.tool_call_count
-         else (select count(*)
-                 from json_each(case when json_valid(m.parts) then m.parts else '[]' end)
-                where json_extract(value, '$.type') = 'tool')
-         end
-       ), 0) as count
-         from messages m
-        where m.session_id = ? and m.finished = 1`,
+      `select coalesce(sum(tool_call_count), 0) as count
+         from messages
+        where session_id = ? and finished = 1`,
     )
     .get(assertSessionId(sessionId)) as { count: number }
 
@@ -803,45 +744,59 @@ export const readChatToolCalls = (sessionId: string): number => {
 }
 
 type PageRow = {
-  parts_len: number | null
-  shown_len?: number | null
-  toc_preview?: string | null
-  image_count?: number | null
+  seq: number
+  parts_len: number
+  shown_len: number
 }
 
-type HistoryRow = MessageRow & PageRow
+type HistoryRow = MessageRow & {
+  parts_len: number
+  shown_len: number
+  toc_preview: string | null
+  image_count: number
+}
 
-const pageRawSizeOf = (row: PageRow) => row.parts_len ?? 0
-
-/** The page of finished messages directly before `beforeSeq`, without reading older rows whole. */
+/** The page of finished messages directly before `beforeSeq`, scanned newest-first until full. */
 export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): ChatMessagePage => {
   const db = chatDatabase()
   const id = assertSessionId(sessionId)
-  const older = db
-    .prepare(
-      `select seq, parts_len, shown_len
-         from messages
-        where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
-        order by seq`,
-    )
-    .all(id, beforeSeq) as (PageRow & { seq: number })[]
+  const minShown = Math.min(chatHistoryPageMinChars, Math.floor(chatHistoryPageChars / 10))
+  const minRaw = Math.min(chatHistoryPageMinRawChars, Math.floor(chatHistoryPageRawChars / 10))
+  const stmt = db.prepare(
+    `select seq, parts_len, shown_len
+       from messages
+      where session_id = ? and finished = 1 and seq < ? and ${visibleMessageCondition}
+      order by seq desc`,
+  )
 
-  if (older.length === 0) {
+  let totalShown = 0
+  let totalRaw = 0
+  let taken = 0
+  let startSeq: number | undefined
+  let hasEarlier = false
+
+  for (const row of stmt.iterate(id, beforeSeq) as IterableIterator<PageRow>) {
+    const hasEnough = taken > 0 && (totalShown >= minShown || totalRaw >= minRaw)
+
+    if (
+      hasEnough &&
+      (totalShown + row.shown_len > chatHistoryPageChars ||
+        totalRaw + row.parts_len > chatHistoryPageRawChars)
+    ) {
+      hasEarlier = true
+      break
+    }
+
+    totalShown += row.shown_len
+    totalRaw += row.parts_len
+    taken += 1
+    startSeq = row.seq
+  }
+
+  if (startSeq === undefined) {
     return { messages: [], hasEarlier: false }
   }
 
-  const hasAllShownLen = older.every(
-    (entry) => entry.shown_len !== null && entry.shown_len !== undefined,
-  )
-  const rawStart = hasAllShownLen
-    ? pageStartOf(
-        older,
-        (entry) => entry.shown_len ?? 0,
-        chatHistoryPageChars,
-        pageRawSizeOf,
-        chatHistoryPageRawChars,
-      )
-    : pageStartOf(older, pageRawSizeOf, chatHistoryPageRawChars)
   const rows = db
     .prepare(
       `select ${messageColumns}
@@ -849,16 +804,13 @@ export const readChatMessagesBefore = (sessionId: string, beforeSeq: number): Ch
         where session_id = ? and finished = 1 and seq >= ? and seq < ?
         order by seq`,
     )
-    .all(id, older[rawStart]!.seq, beforeSeq) as MessageRow[]
-  const candidates = rows.map(messageOf).filter((message) => !isBlank(message))
-  const shownStart = hasAllShownLen
-    ? 0
-    : pageStartOf(candidates, messageShownSizeOf, chatHistoryPageChars)
+    .all(id, startSeq, beforeSeq) as MessageRow[]
+  const messages = rows
+    .map(messageOf)
+    .filter((message) => !isBlank(message))
+    .map(wireMessageOf)
 
-  return {
-    messages: candidates.slice(shownStart).map(wireMessageOf),
-    hasEarlier: rawStart > 0 || shownStart > 0,
-  }
+  return { messages, hasEarlier }
 }
 
 /** One finished message, for a caller that knows its id and not the whole conversation. */
@@ -1051,7 +1003,7 @@ export const replaceToolImages = (
 
     db.prepare(
       `update messages
-          set parts = ?, parts_len = length(?), transcript = ?, shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
+          set parts = ?, parts_len = coalesce(length(?), 0), transcript = ?, shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
         where id = ?`,
     ).run(
       partsJson,
@@ -1109,7 +1061,7 @@ export const addMessageUsage = (messageId: string, call: ChatUsageRequest): bool
     return true
   })
 
-/** Records one billed call on the session itself: titles and follow-up suggestions own no reply. */
+/** Records one billed call on the session itself: side calls own no reply. */
 export const addSessionUsage = (sessionId: string, call: ChatUsageRequest): boolean =>
   transaction(() => {
     const db = chatDatabase()
@@ -2142,10 +2094,10 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
         row.transcript,
         row.display,
         row.truncated,
-        row.shown_len ?? null,
+        row.shown_len ?? 0,
         row.toc_preview ?? null,
-        row.image_count ?? null,
-        row.tool_call_count ?? null,
+        row.image_count ?? 0,
+        row.tool_call_count ?? 0,
       )
       copyImages.run(copyId, row.id)
     }
@@ -2777,7 +2729,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
     const now = new Date().toISOString()
 
     db.prepare(
-      `update messages set parts = null, parts_len = null, transcript = null, error = null, interrupted = 0,
+      `update messages set parts = null, parts_len = 0, transcript = null, error = null, interrupted = 0,
            stopped = 0, truncated = 0, input_tokens = null, output_tokens = null, cache_read_tokens = null,
            cache_write_tokens = null, total_tokens = null, context_breakdown = null,
            usage_totals = null, duration_ms = null, response_ms = null, ttft_ms = null, finished = 0,
@@ -2888,7 +2840,7 @@ export const beginEditRun = (input: {
 
     db.prepare(
       `update messages
-          set parts = ?, parts_len = length(?), display = ?, transcript = null,
+          set parts = ?, parts_len = coalesce(length(?), 0), display = ?, transcript = null,
               shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
         where id = ?`,
     ).run(
@@ -3052,7 +3004,7 @@ export const saveReplyParts = (runId: string, parts: readonly ChatPart[]) =>
 
     db.prepare(
       `update messages
-          set parts = ?, parts_len = length(?), shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
+          set parts = ?, parts_len = coalesce(length(?), 0), shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
         where id = ?`,
     ).run(
       partsJson,
@@ -3144,7 +3096,7 @@ export const finishRun = (input: FinishRunInput) =>
       const partsJson = storeParts(db, run.message_id, parts, 'merge')
 
       db.prepare(
-        `update messages set parts = ?, parts_len = length(?), transcript = ?, error = ?, interrupted = 0, stopped = ?,
+        `update messages set parts = ?, parts_len = coalesce(length(?), 0), transcript = ?, error = ?, interrupted = 0, stopped = ?,
              truncated = ?,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?,

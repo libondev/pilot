@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatPart } from './chat.js'
+import type { ChatContextCompaction, ChatMessage, ChatPart } from './chat.js'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { partRefOf } from './chat.js'
 
@@ -17,6 +17,30 @@ export const wirePartOf = (part: ChatPart): ChatPart => {
     id: ref.id,
     type: 'tools',
     tokens: estimateTextTokens(JSON.stringify(ref.declarations)),
+  }
+}
+
+export const wireCompactionOf = (
+  compaction: ChatContextCompaction | undefined,
+): ChatContextCompaction | undefined => {
+  if (!compaction) {
+    return undefined
+  }
+
+  return {
+    ...compaction,
+    segments: compaction.segments.map((segment) => {
+      if (segment.tools === undefined) {
+        return segment
+      }
+
+      const { tools, ...rest } = segment
+
+      return {
+        ...rest,
+        toolsTokens: estimateTextTokens(JSON.stringify(tools)),
+      }
+    }),
   }
 }
 
