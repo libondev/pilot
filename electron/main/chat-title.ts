@@ -25,16 +25,20 @@ const replyHead = 400
 // A title is not worth a provider's full request timeout; the fallback covers a slow endpoint
 const requestTimeoutMs = 20_000
 
-const instruction = `You name a chat conversation from its first user request. When a draft title is provided, shorten it.
+export const instruction = `You name a chat conversation from its first user request. A draft title is an offline cut of the request: it may contain typos and is only a hint, so write the title from the request itself when the draft does not match what the user meant.
 
 Reply with the title only. One line, no quotes, no Markdown, no punctuation at the end.
 
 - As short as it can be while still naming the task: at most 12 characters for Chinese, Japanese or Korean, at most 4 words otherwise.
 - Name the task, not the wording.
 - Write in the language the user wrote in.
+- The request may contain typos, misspelled words, or wrong homophones picked by an input method. Name the task the user meant, and write the corrected words in the title.
+- Correct a word only when the context makes the intended word clear.
+- Keep proper nouns, library names, code identifiers and file paths exactly as written.
+- Do not mention or explain a correction.
 - When the request is too short to name a task, use the start of the assistant reply.`
 
-const retryInstruction = `Reply with only a short title for this chat, in the user's language: one line, no quotes, at most 4 words or 12 Chinese, Japanese or Korean characters. No explanation.`
+export const retryInstruction = `Reply with only a short title for this chat, in the user's language: one line, no quotes, at most 4 words or 12 Chinese, Japanese or Korean characters. Fix typos when the intended word is clear, keep names as written. No explanation.`
 
 const edgeMarks = /^[\s"'`“”‘’「」『』《》]+|[\s"'`“”‘’「」『』《》]+$/g
 const edgePunctuation = /[\s。.!！?？,，;；:：、…]+$/g

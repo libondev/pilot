@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { cleanTitle, isThinTitlePrompt } from './chat-title.js'
+import { cleanTitle, instruction, isThinTitlePrompt, retryInstruction } from './chat-title.js'
 
 describe('cleanTitle', () => {
   it('drops the wrappers a model adds', () => {
@@ -41,5 +41,21 @@ describe('isThinTitlePrompt', () => {
     expect(isThinTitlePrompt('Fix the login redirect')).toBe(false)
     expect(isThinTitlePrompt('修复登录跳转问题')).toBe(false)
     expect(isThinTitlePrompt('搜索性能优化')).toBe(false)
+  })
+})
+
+describe('title prompts', () => {
+  it('corrects typos in the request while keeping names as written', () => {
+    expect(instruction).toContain('typos')
+    expect(instruction).toContain('wrong homophones')
+    expect(instruction).toContain('context makes the intended word clear')
+    expect(instruction).toContain('Keep proper nouns')
+    expect(instruction).toContain('Do not mention or explain a correction')
+    expect(instruction).toMatch(/draft title is an offline cut/i)
+  })
+
+  it('asks the retry for corrected words too', () => {
+    expect(retryInstruction).toContain('Fix typos')
+    expect(retryInstruction).toContain('keep names as written')
   })
 })
