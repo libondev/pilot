@@ -656,3 +656,206 @@ it('throws when a missing column is NOT NULL without a default value', () => {
     },
   )
 })
+
+it('rebuilds any table when a CHECK constraint changes while preserving existing rows', () => {
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table containers (
+          id         text not null primary key,
+          kind       text not null check (kind in ('default', 'folder')),
+          name       text not null,
+          roots      text not null,
+          file       text,
+          created_at text not null,
+          updated_at text not null
+        ) strict;
+      `)
+      raw
+        .prepare(
+          "insert into containers (id, kind, name, roots, file, created_at, updated_at) values ('c1', 'folder', 'Docs', '[]', null, 't1', 't2')",
+        )
+        .run()
+    },
+    () => {
+      const db = chatDatabase()
+
+      expect(db.prepare("select id, kind, name from containers where id = 'c1'").get()).toEqual({
+        id: 'c1',
+        kind: 'folder',
+        name: 'Docs',
+      })
+
+      db.prepare(
+        "insert into containers (id, kind, name, roots, file, created_at, updated_at) values ('c2', 'workspace', 'Repo', '[]', null, 't1', 't2')",
+      ).run()
+      db.prepare(
+        "insert into containers (id, kind, name, roots, file, created_at, updated_at) values ('c3', 'group', 'Team', '[]', null, 't1', 't2')",
+      ).run()
+
+      expect(
+        db
+          .prepare("select id, kind from containers where id in ('c1', 'c2', 'c3') order by id")
+          .all(),
+      ).toEqual([
+        { id: 'c1', kind: 'folder' },
+        { id: 'c2', kind: 'workspace' },
+        { id: 'c3', kind: 'group' },
+      ])
+    },
+  )
+})
+
+it('rebuilds any table when obsolete columns are dropped or column order changes', () => {
+  const sessionId = '33333333-3333-4333-8333-333333333333'
+
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        pragma foreign_keys = on;
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          provider_id text not null,
+          model_id text not null
+        ) strict;
+        create table shared_notes (
+          session_id      text not null references sessions (id) on delete cascade,
+          name            text not null,
+          updated_at      text not null,
+          content         text not null,
+          obsolete_col    text,
+          author_agent_id text,
+          author_name     text not null default '',
+          primary key (session_id, name)
+        ) strict;
+      `)
+      raw
+        .prepare(
+          "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values (?, 't', 't', 't', 'p', 'm')",
+        )
+        .run(sessionId)
+      raw
+        .prepare(
+          "insert into shared_notes (session_id, name, updated_at, content, obsolete_col, author_agent_id, author_name) values (?, 'plan', 't2', 'body', 'drop me', 'worker', 'Worker')",
+        )
+        .run(sessionId)
+    },
+    () => {
+      const db = chatDatabase()
+      const columns = (
+        db.prepare('pragma table_info(shared_notes)').all() as { name: string }[]
+      ).map((column) => column.name)
+
+      expect(columns).toEqual([
+        'session_id',
+        'name',
+        'content',
+        'author_agent_id',
+        'author_name',
+        'updated_at',
+      ])
+      expect(db.prepare('select * from shared_notes').all()).toEqual([
+        {
+          session_id: sessionId,
+          name: 'plan',
+          content: 'body',
+          author_agent_id: 'worker',
+          author_name: 'Worker',
+          updated_at: 't2',
+        },
+      ])
+
+      db.prepare('delete from sessions where id = ?').run(sessionId)
+      expect(db.prepare('select * from shared_notes').all()).toEqual([])
+    },
+  )
+})
+
+it('uses ALTER TABLE for tail additions and stays idempotent with quoted rebuilt DDL', () => {
+  const sessionId = '44444444-4444-4444-8444-444444444444'
+
+  withTempDb(
+    (raw) => {
+      raw.exec(`
+        create table sessions (
+          id text primary key,
+          title text not null,
+          title_auto integer not null default 0,
+          created_at text not null,
+          updated_at text not null,
+          provider_id text not null,
+          model_id text not null
+        ) strict;
+        create table "prompt_state" (
+          session_id text not null primary key references sessions (id) on delete cascade,
+          inputs     text not null,
+          updates    text
+        ) strict;
+        create table "containers" (
+          id         text not null primary key,
+          kind       text not null check (kind in ('default', 'folder', 'workspace', 'group')),
+          name       text not null,
+          roots      text not null,
+          file       text,
+          created_at text not null,
+          updated_at text not null
+        ) strict;
+      `)
+      raw
+        .prepare(
+          "insert into sessions (id, title, created_at, updated_at, provider_id, model_id) values (?, 't', 't', 't', 'p', 'm')",
+        )
+        .run(sessionId)
+      raw
+        .prepare(
+          "insert into containers (id, kind, name, roots, file, created_at, updated_at) values ('c1', 'group', 'Team', '[]', null, 't1', 't2')",
+        )
+        .run()
+      raw
+        .prepare("insert into prompt_state (session_id, inputs, updates) values (?, '{}', 'u')")
+        .run(sessionId)
+      raw.exec('pragma user_version = 999')
+    },
+    () => {
+      const db = chatDatabase()
+
+      expect(db.prepare("select id, kind, name from containers where id = 'c1'").get()).toEqual({
+        id: 'c1',
+        kind: 'group',
+        name: 'Team',
+      })
+      expect(
+        db.prepare('select session_id, inputs, updates, update_seq from prompt_state').get(),
+      ).toEqual({
+        session_id: sessionId,
+        inputs: '{}',
+        updates: 'u',
+        update_seq: null,
+      })
+      expect(
+        (
+          db
+            .prepare("select sql from sqlite_master where type = 'table' and name = 'prompt_state'")
+            .get() as { sql: string }
+        ).sql,
+      ).toContain('"update_seq"')
+
+      // Re-syncing after resetting user_version should treat quoted DDL as already matching.
+      db.exec('pragma user_version = 998')
+      closeChatDatabase()
+      const reopened = chatDatabase()
+
+      expect(reopened.prepare('select session_id, updates from prompt_state').get()).toEqual({
+        session_id: sessionId,
+        updates: 'u',
+      })
+      expect(
+        (reopened.prepare('pragma user_version').get() as { user_version: number }).user_version,
+      ).toBe(schemaFingerprint)
+    },
+  )
+})

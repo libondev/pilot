@@ -13,7 +13,18 @@ import { chatEffortLevels, defaultChatContainerId } from './chat.js'
 // The level list lives in shared/chat/chat.ts and SQL cannot reference it, so the CHECK is built from it.
 const effortCheckValues = chatEffortLevels.map((level) => `'${level}'`).join(', ')
 
-const containersBody = `
+const schema = `
+-- Connections other than the built-in local one; credentials stay in the credential store.
+create table if not exists connections (
+  id         text not null primary key,
+  kind       text not null check (kind in ('local', 'wsl', 'ssh', 'codespace')),
+  name       text not null,
+  config     text not null,
+  created_at text not null,
+  updated_at text not null
+) strict;
+
+create table if not exists containers (
   id         text not null primary key,
   kind       text not null check (kind in ('default', 'folder', 'workspace', 'group')),
   name       text not null,
@@ -21,9 +32,12 @@ const containersBody = `
   file       text,
   created_at text not null,
   updated_at text not null
-`
+) strict;
 
-const sessionsBody = `
+-- The same workspace opened twice must be the same container, so the identity is the path, not the row.
+create unique index if not exists containers_by_file on containers (file) where file is not null;
+
+create table if not exists sessions (
   id          text    primary key,
   title       text    not null,
   -- 1 while the title is still the one this app generated; a rename clears it.
@@ -68,15 +82,17 @@ const sessionsBody = `
   parent_tool_call_id      text,
   subagent_name            text,
   subagent_role            text
-`
+) strict;
 
-export const sessionsColumns =
-  'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, squad_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
+create index if not exists sessions_by_parent
+  on sessions (parent_session_id, created_at, id)
+  where parent_session_id is not null;
 
-export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, ttft_ms, finished, variant_index, variant_count, transcript, display, truncated'
+create index if not exists sessions_root_by_updated
+  on sessions (updated_at desc, created_at desc, id)
+  where parent_session_id is null;
 
-const messagesBody = `
+create table if not exists messages (
   id                 text    primary key,
   session_id         text    not null references sessions (id) on delete cascade,
   seq                integer not null,
@@ -117,9 +133,9 @@ const messagesBody = `
   -- A read replays this column instead of rebuilding from the parts, so cached bytes cannot drift.
   transcript         text,
   unique (session_id, seq)
-`
+) strict;
 
-const messagesTriggers = `
+
 create trigger if not exists messages_parts_len_after_insert after insert on messages
 when new.parts_len is not coalesce(length(new.parts), 0)
 begin
@@ -131,61 +147,7 @@ when new.parts_len is not coalesce(length(new.parts), 0)
 begin
   update messages set parts_len = coalesce(length(new.parts), 0) where id = new.id;
 end;
-`
 
-const checkpointFilesBody = `
-  checkpoint_id text    not null references checkpoints (id) on delete cascade,
-  connection_id text    not null,
-  path          text    not null,
-  mode          integer,
-  before_hash   text,
-  after_hash    text,
-  primary key (checkpoint_id, connection_id, path)
-`
-
-const checkpointFilesTriggers = `
-create trigger if not exists snapshot_blob_kept after insert on checkpoint_files
-when new.before_hash is not null
-begin
-  update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
-end;
-
-create trigger if not exists snapshot_blob_released after delete on checkpoint_files
-when old.before_hash is not null
-begin
-  update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
-end;
-`
-
-const schema = `
--- Connections other than the built-in local one; credentials stay in the credential store.
-create table if not exists connections (
-  id         text not null primary key,
-  kind       text not null check (kind in ('local', 'wsl', 'ssh', 'codespace')),
-  name       text not null,
-  config     text not null,
-  created_at text not null,
-  updated_at text not null
-) strict;
-
-create table if not exists containers (${containersBody}) strict;
-
--- The same workspace opened twice must be the same container, so the identity is the path, not the row.
-create unique index if not exists containers_by_file on containers (file) where file is not null;
-
-create table if not exists sessions (${sessionsBody}) strict;
-
-create index if not exists sessions_by_parent
-  on sessions (parent_session_id, created_at, id)
-  where parent_session_id is not null;
-
-create index if not exists sessions_root_by_updated
-  on sessions (updated_at desc, created_at desc, id)
-  where parent_session_id is null;
-
-create table if not exists messages (${messagesBody}) strict;
-
-${messagesTriggers}
 
 -- The answers a regenerate or a version switch replaced.
 create table if not exists reply_variants (
@@ -346,7 +308,15 @@ create index if not exists checkpoints_by_session on checkpoints (session_id, se
 
 -- before_hash null means the file did not exist, so a rollback deletes it; after_hash decides whether
 -- something else touched it since.
-create table if not exists checkpoint_files (${checkpointFilesBody}) strict;
+create table if not exists checkpoint_files (
+  checkpoint_id text    not null references checkpoints (id) on delete cascade,
+  connection_id text    not null,
+  path          text    not null,
+  mode          integer,
+  before_hash   text,
+  after_hash    text,
+  primary key (checkpoint_id, connection_id, path)
+) strict;
 
 -- Content addressed: the triggers below keep 'refs', so dropping the last checkpoint that names a blob
 -- releases it without a sweep.
@@ -414,12 +384,29 @@ create table if not exists shared_tasks (
   primary key (session_id, id)
 ) strict;
 
-${checkpointFilesTriggers}
+create trigger if not exists snapshot_blob_kept after insert on checkpoint_files
+when new.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs + 1 where hash = new.before_hash;
+end;
+
+create trigger if not exists snapshot_blob_released after delete on checkpoint_files
+when old.before_hash is not null
+begin
+  update snapshot_blobs set refs = refs - 1 where hash = old.before_hash;
+end;
+
 `
 
 // Mapped into [1000, 0x7fffffff] so it never collides with historical small integer versions.
 export const schemaFingerprint =
   (createHash('sha256').update(schema).digest().readUInt32BE(0) % 0x7fff0000) + 1000
+
+export const sessionsColumns =
+  'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, squad_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
+
+export const messagesColumns =
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, ttft_ms, finished, variant_index, variant_count, transcript, display, truncated'
 
 let connection: DatabaseSync | undefined
 let connectionFile: string | undefined
@@ -457,6 +444,48 @@ const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`
 
 const normalizeSql = (sql: string) => sql.replace(/\s+/g, ' ').trim()
 
+const simpleIdentPattern = /^[a-z_][a-z0-9_]*$/i
+const createTableNamePattern =
+  /^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?(?:"(?:""|[^"])*"|`[^`]*`|\[[^\]]*\]|[^\s(]+)/i
+const sqlTokenPattern = /'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\/|"(?:""|[^"])*"|[A-Z]+|\s+/g
+const sqlPunctPattern = /'(?:''|[^'])*'|\s*([(),])\s*|\s+/g
+
+/**
+ * Normalizes a `CREATE TABLE` DDL string for equality checks across SQLite's rewritten forms
+ * (comments stripped, simple quoted identifiers unquoted, keywords lowercased, literals verbatim).
+ */
+const normalizeTableSql = (sql: string) =>
+  sql
+    .replace(sqlTokenPattern, (token) => {
+      if (token[0] === "'") {
+        return token
+      }
+
+      if (token[0] === '"') {
+        const name = token.slice(1, -1).replaceAll('""', '"')
+
+        return simpleIdentPattern.test(name) ? name.toLowerCase() : token
+      }
+
+      if (token[0] === '-' || token[0] === '/' || token.trim() === '') {
+        return ' '
+      }
+
+      return token.toLowerCase()
+    })
+    .replace(sqlPunctPattern, (token, punct: string | undefined) =>
+      token[0] === "'" ? token : (punct ?? ' '),
+    )
+    .trim()
+
+const rewriteCreateTableName = (sql: string, tempName: string): string => {
+  if (!createTableNamePattern.test(sql)) {
+    throw new Error(`Could not rewrite CREATE TABLE header for "${tempName}"`)
+  }
+
+  return sql.replace(createTableNamePattern, `create table ${quoteIdent(tempName)}`)
+}
+
 type ColumnInfo = {
   name: string
   type: string
@@ -468,6 +497,78 @@ type ColumnInfo = {
 type SchemaObject = {
   name: string
   sql: string
+}
+
+type TableMigration = {
+  allowPrimaryKeyChange?: boolean
+  columnExpr?: (column: ColumnInfo, dbNames: ReadonlySet<string>) => string | undefined
+}
+
+// Column renames cannot be distinguished from drop+add automatically and require an entry here.
+const tableMigrations: Record<string, TableMigration> = {
+  checkpoint_files: {
+    allowPrimaryKeyChange: true,
+    columnExpr: (column, dbNames) =>
+      column.name === 'connection_id' && !dbNames.has('connection_id') ? "'local'" : undefined,
+  },
+  messages: {
+    columnExpr: (column, dbNames) => {
+      if (column.name !== 'parts_len' || !dbNames.has('parts')) {
+        return undefined
+      }
+
+      return dbNames.has('parts_len')
+        ? 'coalesce("parts_len", length("parts"), 0)'
+        : 'coalesce(length("parts"), 0)'
+    },
+  },
+}
+
+const columnDefSql = (column: ColumnInfo) => {
+  const notNull = column.notnull ? ' not null' : ''
+  const defaultClause = column.dflt_value !== null ? ` default ${column.dflt_value}` : ''
+
+  return `${quoteIdent(column.name)} ${column.type}${notNull}${defaultClause}`
+}
+
+const alterAddColumnSql = (tableName: string, column: ColumnInfo) =>
+  `alter table ${quoteIdent(tableName)} add column ${columnDefSql(column)}`
+
+const canAlterAddColumns = (
+  normalizedDbSql: string,
+  missingColumns: readonly ColumnInfo[],
+  normalizedRefSql: string,
+): boolean => {
+  const close = normalizedDbSql.lastIndexOf(')')
+
+  if (close < 0) {
+    return false
+  }
+
+  const appended = `, ${missingColumns.map(columnDefSql).join(', ')}`
+  const candidate = `${normalizedDbSql.slice(0, close)}${appended}${normalizedDbSql.slice(close)}`
+
+  return normalizeTableSql(candidate) === normalizedRefSql
+}
+
+const assertMigratableColumns = (
+  tableName: string,
+  refColumns: readonly ColumnInfo[],
+  dbNames: ReadonlySet<string>,
+  migration: TableMigration | undefined,
+) => {
+  for (const column of refColumns) {
+    if (
+      !dbNames.has(column.name) &&
+      column.notnull === 1 &&
+      column.dflt_value === null &&
+      migration?.columnExpr?.(column, dbNames) === undefined
+    ) {
+      throw new Error(
+        `Cannot automatically add NOT NULL column "${tableName}.${column.name}" without a default value`,
+      )
+    }
+  }
 }
 
 const tableColumns = (db: DatabaseSync, name: string) =>
@@ -494,67 +595,38 @@ const schemaObjects = (db: DatabaseSync, type: 'table' | 'index' | 'trigger'): S
     .all(type) as SchemaObject[]
 }
 
-const rebuildCheckpointFiles = (db: DatabaseSync, existingNames: ReadonlySet<string>) => {
-  const connectionExpr = existingNames.has('connection_id') ? 'connection_id' : "'local'"
-  const modeExpr = existingNames.has('mode') ? 'mode' : 'null'
-
-  db.exec('begin immediate')
-
-  try {
-    // Drop triggers before copying so existing rows do not double-count snapshot_blobs.refs.
-    db.exec('drop trigger if exists snapshot_blob_kept')
-    db.exec('drop trigger if exists snapshot_blob_released')
-    db.exec(`create table checkpoint_files_new (${checkpointFilesBody}) strict`)
-    db.exec(
-      `insert into checkpoint_files_new (checkpoint_id, connection_id, path, mode, before_hash, after_hash)
-       select checkpoint_id, ${connectionExpr}, path, ${modeExpr}, before_hash, after_hash
-         from checkpoint_files`,
-    )
-    db.exec('drop table checkpoint_files')
-    db.exec('alter table checkpoint_files_new rename to checkpoint_files')
-    db.exec(checkpointFilesTriggers)
-    db.exec('commit')
-  } catch (error) {
-    db.exec('rollback')
-    throw error
-  }
-}
-
-const rebuildMessages = (
+const rebuildTable = (
   db: DatabaseSync,
-  dbColumns: readonly ColumnInfo[],
+  tableName: string,
+  refTableSql: string,
+  dbNames: ReadonlySet<string>,
   refColumns: readonly ColumnInfo[],
+  migration: TableMigration | undefined,
 ) => {
-  const dbNames = new Set(dbColumns.map((column) => column.name))
-  const hasParts = dbNames.has('parts')
-  const hasPartsLen = dbNames.has('parts_len')
   const selectColumns = refColumns.filter(
-    (column) => dbNames.has(column.name) || (column.name === 'parts_len' && hasParts),
+    (column) => dbNames.has(column.name) || migration?.columnExpr?.(column, dbNames) !== undefined,
   )
   const targetList = selectColumns.map((column) => quoteIdent(column.name)).join(', ')
   const selectList = selectColumns
     .map((column) => {
-      const ident = quoteIdent(column.name)
+      const customExpr = migration?.columnExpr?.(column, dbNames)
 
-      if (column.name === 'parts_len' && hasParts) {
-        return hasPartsLen
-          ? `coalesce(${ident}, length("parts"), 0)`
-          : 'coalesce(length("parts"), 0)'
+      if (customExpr !== undefined) {
+        return customExpr
       }
+
+      const ident = quoteIdent(column.name)
 
       return column.notnull === 1 && column.dflt_value !== null
         ? `coalesce(${ident}, ${column.dflt_value})`
         : ident
     })
     .join(', ')
-
-  for (const column of refColumns) {
-    if (!dbNames.has(column.name) && column.notnull === 1 && column.dflt_value === null) {
-      throw new Error(
-        `Cannot automatically add NOT NULL column "messages.${column.name}" without a default value`,
-      )
-    }
-  }
+  const tempName = `${tableName}__rebuild`
+  const createTempSql = rewriteCreateTableName(refTableSql, tempName)
+  const tableTriggers = db
+    .prepare("select name from sqlite_master where type = 'trigger' and tbl_name = ?")
+    .all(tableName) as { name: string }[]
 
   // foreign_keys can only be toggled outside a transaction; SQLite otherwise cascades child deletes on drop.
   db.exec('pragma foreign_keys = off')
@@ -563,21 +635,29 @@ const rebuildMessages = (
     db.exec('begin immediate')
 
     try {
-      db.exec('drop trigger if exists messages_parts_len_after_insert')
-      db.exec('drop trigger if exists messages_parts_len_after_update')
-      db.exec(`create table messages_new (${messagesBody}) strict`)
-      db.exec(
-        `insert into messages_new (${targetList})
-         select ${selectList} from messages`,
-      )
-      db.exec('drop table messages')
-      db.exec('alter table messages_new rename to messages')
-      db.exec(messagesTriggers)
+      // Drop existing triggers before copying so side effects (e.g. snapshot_blobs.refs) do not fire twice.
+      for (const trigger of tableTriggers) {
+        db.exec(`drop trigger if exists ${quoteIdent(trigger.name)}`)
+      }
+
+      db.exec(`drop table if exists ${quoteIdent(tempName)}`)
+      db.exec(createTempSql)
+
+      if (selectColumns.length > 0) {
+        db.exec(
+          `insert into ${quoteIdent(tempName)} (${targetList})
+           select ${selectList} from ${quoteIdent(tableName)}`,
+        )
+      }
+
+      db.exec(`drop table ${quoteIdent(tableName)}`)
+      db.exec(`alter table ${quoteIdent(tempName)} rename to ${quoteIdent(tableName)}`)
+
       const violations = db.prepare('pragma foreign_key_check').all()
 
       if (violations.length > 0) {
         throw new Error(
-          `Foreign key check failed after rebuilding "messages": ${violations.length}`,
+          `Foreign key check failed after rebuilding "${tableName}": ${violations.length}`,
         )
       }
 
@@ -617,61 +697,61 @@ const syncSchema = (db: DatabaseSync) => {
   try {
     ref.exec(schema)
 
-    const existingTables = new Set(schemaObjects(db, 'table').map((table) => table.name))
+    const existingTableSql = new Map(
+      schemaObjects(db, 'table').map((table) => [table.name, table.sql]),
+    )
     let rebuilt = false
 
     for (const table of schemaObjects(ref, 'table')) {
-      if (!existingTables.has(table.name)) {
+      const dbTableSql = existingTableSql.get(table.name)
+
+      if (dbTableSql === undefined) {
         db.exec(table.sql)
+        continue
+      }
+
+      const normalizedDbSql = normalizeTableSql(dbTableSql)
+      const normalizedRefSql = normalizeTableSql(table.sql)
+
+      if (normalizedDbSql === normalizedRefSql) {
         continue
       }
 
       const refColumns = tableColumns(ref, table.name)
       const dbColumns = tableColumns(db, table.name)
       const dbNames = new Set(dbColumns.map((column) => column.name))
+      const refNames = new Set(refColumns.map((column) => column.name))
       const pkChanged = !sameList(primaryKeyOf(dbColumns), primaryKeyOf(refColumns))
-      const orderChanged = !sameList(
-        dbColumns.map((column) => column.name),
-        refColumns.map((column) => column.name),
-      )
+      const migration = tableMigrations[table.name]
 
-      if (table.name === 'checkpoint_files') {
-        if (pkChanged || refColumns.some((column) => !dbNames.has(column.name))) {
-          rebuildCheckpointFiles(db, dbNames)
-          rebuilt = true
-        }
-
-        continue
-      }
-
-      if (pkChanged) {
+      if (pkChanged && !migration?.allowPrimaryKeyChange) {
         throw new Error(`Cannot automatically migrate primary key change on table "${table.name}"`)
       }
 
-      if (table.name === 'messages' && orderChanged) {
-        rebuildMessages(db, dbColumns, refColumns)
-        rebuilt = true
+      assertMigratableColumns(table.name, refColumns, dbNames, migration)
+
+      const missingColumns = refColumns.filter((column) => !dbNames.has(column.name))
+      const droppedColumns = dbColumns.filter((column) => !refNames.has(column.name))
+      const hasCustomMissingExpr = missingColumns.some(
+        (column) => migration?.columnExpr?.(column, dbNames) !== undefined,
+      )
+
+      if (
+        !pkChanged &&
+        droppedColumns.length === 0 &&
+        missingColumns.length > 0 &&
+        !hasCustomMissingExpr &&
+        canAlterAddColumns(normalizedDbSql, missingColumns, normalizedRefSql)
+      ) {
+        for (const column of missingColumns) {
+          db.exec(alterAddColumnSql(table.name, column))
+        }
+
         continue
       }
 
-      for (const column of refColumns) {
-        if (dbNames.has(column.name)) {
-          continue
-        }
-
-        if (column.notnull === 1 && column.dflt_value === null) {
-          throw new Error(
-            `Cannot automatically add NOT NULL column "${table.name}.${column.name}" without a default value`,
-          )
-        }
-
-        const notNull = column.notnull ? ' not null' : ''
-        const defaultClause = column.dflt_value !== null ? ` default ${column.dflt_value}` : ''
-
-        db.exec(
-          `alter table ${quoteIdent(table.name)} add column ${quoteIdent(column.name)} ${column.type}${notNull}${defaultClause}`,
-        )
-      }
+      rebuildTable(db, table.name, table.sql, dbNames, refColumns, migration)
+      rebuilt = true
     }
 
     syncSchemaObjects(db, ref, 'index')
