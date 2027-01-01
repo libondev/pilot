@@ -285,7 +285,7 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
             #{{ selectedActivity.seq }}
           </span>
         </div>
-        
+
         <PButton
           size="xs"
           icon-only
@@ -297,7 +297,7 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
           <ITablerX class="size-3" />
         </PButton>
       </div>
-      
+
       <div v-if="incrementalResult" class="flex flex-col gap-1.5 text-xs">
         <span class="font-medium text-foreground">{{
           t('rightPanel.timeline.resultCompleted')

@@ -96,7 +96,11 @@ const apply = async (restore: ChatRollbackRestore) => {
           <code>{{ file.path }}</code>
         </li>
       </ul>
-      <PCheckbox v-model="confirmed" :disabled="rollingBack" :label="t('chat.rollbackConfirm.confirm')" />
+      <PCheckbox
+        v-model="confirmed"
+        :disabled="rollingBack"
+        :label="t('chat.rollbackConfirm.confirm')"
+      />
     </div>
 
     <template #footer>
