@@ -2,6 +2,8 @@
 
 This is a brand-new project in rapid iteration: do not write any compatibility code for historical behavior or data, and breaking changes are allowed.
 
+Prioritize performance and minimal code: avoid over-engineering, speculative abstractions, redundant parallel state, and unnecessary allocations or temporary instances. Pick the fastest, simplest solution that directly solves the requirement, and keep code concise.
+
 ## Checks
 
 Run these before finishing an edit; each exits non-zero on failure.
