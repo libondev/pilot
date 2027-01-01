@@ -46,7 +46,7 @@ catalog:
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
   lru-cache: ^11.6.8
-  pxd: ^0.7.0
+  pxd: ^0.7.1
   skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5

@@ -80,7 +80,7 @@
     "jsonc-parser": "catalog:",
     "linkedom": "catalog:",
     "lru-cache": "catalog:",
-    "pxd": "link:../pxd",
+    "pxd": "catalog:",
     "skills": "catalog:",
     "tailwindcss": "catalog:",
     "turndown": "catalog:",
