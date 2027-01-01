@@ -1,6 +1,6 @@
 import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
-import type { AppAction } from '../../actions/types.js'
+import type { AppAction } from '../../actions/index.js'
 import { parseMentionHtml } from 'pxd/utils/mention-html'
 import { parseCommandArgs, substituteArgs } from '../../../shared/commands/commands.js'
 import { AppError } from '../../../shared/core/app-error.js'

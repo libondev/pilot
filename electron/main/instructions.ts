@@ -29,8 +29,7 @@ import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/c
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
-import { currentSettings } from './settings-store.js'
-import { writeSettings } from './settings-write.js'
+import { currentSettings, writeSettings } from './settings-store.js'
 import {
   addGatePath,
   basenameLocationPath,

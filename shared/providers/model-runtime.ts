@@ -15,6 +15,7 @@ import type {
   Models,
   ProviderClassifier,
   ProviderHeaders,
+  ProviderImages,
   ProviderStreams,
   ThinkingLevel,
   ThinkingLevelMap,
@@ -27,14 +28,59 @@ import { llamaCppClassifyApi } from '@earendil-works/pi-ai/api/llama-cpp-classif
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import { openAIDecisionsApi } from '@earendil-works/pi-ai/api/openai-decisions.lazy'
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
+import { openrouterChatImagesApi } from '@earendil-works/pi-ai/api/openrouter-chat-images.lazy'
+import { openrouterImagesApi } from '@earendil-works/pi-ai/api/openrouter-images.lazy'
 import { piDecisionApi } from '@earendil-works/pi-ai/api/pi-decision.lazy'
+import { piImageApi } from '@earendil-works/pi-ai/api/pi-image.lazy'
 import { typesafeSystemOneApi } from '@earendil-works/pi-ai/api/typesafe-system-one.lazy'
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models'
 import { clampEffortLevel } from '../chat/chat.js'
-import { omitUndefined } from '../core/guards.js'
+import { isRecord, omitUndefined } from '../core/guards.js'
 import { googleDecisionsApi } from './google-decisions.js'
-import { createImageApiProviders } from './image-apis.js'
+import { googleImagesApi } from './google-images.js'
+import { openRouterChatReasoning } from './image-thinking.js'
 import { spellingOf, zeroModelCost } from './model-catalog.js'
+import { openaiImagesApi } from './openai-images.js'
+import { sdWebuiImagesApi } from './sd-webui-images.js'
+
+/** OpenRouter's chat-image adapter ignores reasoning, so its payload gets the model's effort here. */
+const withOpenRouterChatReasoning = (api: ProviderImages): ProviderImages => ({
+  generateImages: (model, context, options) => {
+    const reasoning = openRouterChatReasoning(model)
+
+    if (!reasoning) {
+      return api.generateImages(model, context, options)
+    }
+
+    const onPayload = options?.onPayload
+
+    return api.generateImages(model, context, {
+      ...options,
+      onPayload: async (payload, target) => {
+        const next = isRecord(payload) ? { ...payload, reasoning } : payload
+
+        return (await onPayload?.(next, target)) ?? next
+      },
+    })
+  },
+})
+
+/** Exhaustive strategy table mapping every `ModelImageApi` to its `ProviderImages` factory. */
+const imageApiFactories: Record<ModelImageApi, () => ProviderImages> = {
+  'openai-images': openaiImagesApi,
+  'google-images': googleImagesApi,
+  'openrouter-chat-images': () => withOpenRouterChatReasoning(openrouterChatImagesApi()),
+  'openrouter-images': openrouterImagesApi,
+  'pi-image': piImageApi,
+  'sd-webui': sdWebuiImagesApi,
+}
+
+const createImageApiProviders = (): Record<ModelImageApi, ProviderImages> =>
+  Object.fromEntries(
+    (Object.entries(imageApiFactories) as [ModelImageApi, () => ProviderImages][]).map(
+      ([api, create]) => [api, create()],
+    ),
+  ) as Record<ModelImageApi, ProviderImages>
 import {
   defaultDecisionApiFor,
   defaultImageApiFor,

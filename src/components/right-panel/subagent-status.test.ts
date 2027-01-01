@@ -1,4 +1,4 @@
-import type { ChatSubagentSummary } from './chat.js'
+import type { ChatSubagentSummary } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
 import { subagentStatusOf } from './subagent-status.js'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test'
-import { invalidatePromptInputs, onPromptInputsInvalidated } from './prompt-invalidation.js'
+import { invalidatePromptInputs, onPromptInputsInvalidated } from './workspace/locations.js'
 
 describe('prompt-invalidation', () => {
   it('passes changed setting keys to every listener', () => {

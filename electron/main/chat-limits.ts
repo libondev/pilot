@@ -2,7 +2,7 @@ import type { ChatLimitDecision, ChatLimitPause } from '../../shared/chat/chat.j
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { logError } from './log.js'
 import { createPauseRegistry } from './pause-registry.js'
-import { writeSettings } from './settings-write.js'
+import { writeSettings } from './settings-store.js'
 
 /**
  * An aborted run resolves with `stop` rather than staying parked on a prompt nobody can answer.

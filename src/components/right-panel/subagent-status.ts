@@ -1,4 +1,4 @@
-import type { ChatSubagentSummary } from './chat.js'
+import type { ChatSubagentSummary } from '../../../shared/chat/chat.js'
 
 export type SubagentStatus = 'running' | 'waiting' | 'interrupted' | 'error' | 'done'
 

@@ -2,8 +2,17 @@ import type { ToolGroup, ToolMode } from '../../../shared/tools/tool-catalog.js'
 import type { ToolCaller, ToolHost, ToolModule, ToolResultControl, ToolSubjectFn } from './types.js'
 import type { AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { Tool } from '@earendil-works/pi-ai'
+import type { ZodError } from 'zod'
 import * as z from 'zod'
-import { issuesText } from '../../../shared/core/schema.js'
+
+/**
+ * "path: message; path: message", one line for a log or a tool error. `fallback` names the value when
+ * the failure was the value itself rather than one of its fields.
+ */
+const issuesText = (error: ZodError, fallback = 'arguments'): string =>
+  error.issues
+    .map((issue: z.core.$ZodIssue) => `${issue.path.join('.') || fallback}: ${issue.message}`)
+    .join('; ')
 
 /**
  * The one place zod and pi meet. A tool declares a zod schema and an `execute` that receives the

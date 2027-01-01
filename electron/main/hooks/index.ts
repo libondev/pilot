@@ -9,8 +9,7 @@ import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { dispatch } from './dispatch.js'
 import { emitConfigChange } from './emit.js'
 import { capHookOutput } from './output.js'
-import { hookRunRecordOf } from './record.js'
-import { clearHookRecords, recordHook } from './records.js'
+import { clearHookRecords, hookRunRecordOf, recordHook } from './records.js'
 import { killHookChildren, runHookHandler } from './runner.js'
 import {
   broadcastState,

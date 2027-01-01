@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { GitUnstaged } from '../../../shared/git/changes.js'
-import type { ActionContext } from '../../actions/types.js'
+import type { ActionContext } from '../../actions/index.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, onMounted, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'

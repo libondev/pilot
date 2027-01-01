@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import type { ChatSubagentSummary } from '../../../shared/chat/chat.js'
-import type { SubagentStatus } from '../../../shared/chat/subagent-status.js'
+import type { SubagentStatus } from './subagent-status.js'
 import { computed } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
 import ITablerHistory from '~icons/tabler/history'
-import { subagentStatusOf } from '../../../shared/chat/subagent-status.js'
 import { partitionSubagentHeader } from './subagent-header.js'
+import { subagentStatusOf } from './subagent-status.js'
 
 const props = defineProps<{ items: readonly ChatSubagentSummary[]; selectedId: string }>()
 

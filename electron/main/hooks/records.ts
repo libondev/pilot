@@ -1,5 +1,6 @@
-import type { HookRunRecord } from '../../../shared/hooks/types.js'
+import type { HookEvent, HookResult, HookRunRecord } from '../../../shared/hooks/types.js'
 import { redactSecrets } from '../../../shared/core/redact.js'
+import { capOutput } from '../../../shared/hooks/protocol.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { broadcastToWindows } from '../broadcast.js'
 import { logError, logInfo, logWarn } from '../log.js'
@@ -24,6 +25,28 @@ const flushRecords = () => {
 }
 
 const clean = (text: string | undefined) => (text ? redactSecrets(text) : undefined)
+
+/** One projection for execution records, shared by dispatch and saved-hook tests. */
+export const hookRunRecordOf = (result: HookResult, event: HookEvent): HookRunRecord => {
+  const stdout = capOutput(result.stdout ?? '')
+  const stderr = capOutput(result.stderr ?? '')
+
+  return {
+    id: result.id,
+    at: Date.now(),
+    event,
+    source: result.source,
+    handler: result.handler,
+    status: result.status,
+    durationMs: result.durationMs,
+    ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+    stdout: stdout.text,
+    stderr: stderr.text,
+    decision: result.output?.decision ?? result.output?.hookSpecificOutput?.permissionDecision,
+    reason: result.output?.reason ?? result.output?.hookSpecificOutput?.permissionDecisionReason,
+    ...(result.error ? { error: result.error } : {}),
+  }
+}
 
 export const recordHook = (record: HookRunRecord) => {
   const stored: HookRunRecord = {

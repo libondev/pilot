@@ -4,9 +4,21 @@ import { basename, dirname, join, posix } from 'node:path'
 import { listChatContainers } from '../../../shared/chat/chat-store.js'
 import { canonicalPath } from '../../../shared/chat/workspace-file.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
-import { onPromptInputsInvalidated } from '../prompt-invalidation.js'
 import { RemoteError } from './protocol.js'
 import { workspaceBackend } from './registry.js'
+
+/** In-process notification that prompt inputs changed, so gate caches skip the next stat check. */
+const promptInputListeners = new Set<(keys?: readonly string[]) => void>()
+
+export const onPromptInputsInvalidated = (listener: (keys?: readonly string[]) => void) => {
+  promptInputListeners.add(listener)
+}
+
+export const invalidatePromptInputs = (keys?: readonly string[]) => {
+  for (const listener of promptInputListeners) {
+    listener(keys)
+  }
+}
 
 /** POSIX for remote connections, host-native for local ones. */
 export const joinLocationPath = (connectionId: ConnectionId, base: string, ...parts: string[]) =>

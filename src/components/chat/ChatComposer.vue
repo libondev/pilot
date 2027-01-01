@@ -11,7 +11,7 @@ import type { CommandTemplate } from '../../../shared/commands/commands.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { WorkspaceLocation } from '../../../shared/workspace/connections.js'
-import type { ActionContext, ActionMessage, AppAction } from '../../actions/types.js'
+import type { ActionContext, ActionMessage, AppAction } from '../../actions/index.js'
 import type { ClipboardImages } from '../../composables/chat/attachments.js'
 import type { ChatAttachment } from '../../composables/chat/session.js'
 import type { ListOption, ListOptions } from 'pxd'
@@ -52,7 +52,6 @@ import { actionDescription, appActions } from '../../actions/index.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
-import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
@@ -68,6 +67,10 @@ import {
   sessions,
 } from '../../composables/chat/state.js'
 import { useContainerName } from '../../composables/layout/use-sidebar-tree.js'
+import {
+  isActionEnabled,
+  isBuiltinEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
 import {
   isBuiltinAgentEnabled,
   isBuiltinSquadEnabled,

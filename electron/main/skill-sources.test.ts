@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { resolvedSkillsAsync, isSkillFolder, skillTrashTarget } from './skill-sources.js'
+import { invalidatePromptInputs } from './workspace/locations.js'
 
 const skillDoc = (description: string) =>
   ['---', 'description: ' + description, '---', '', '# Body'].join('\n')

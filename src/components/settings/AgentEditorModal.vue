@@ -5,6 +5,7 @@ import type {
   AgentOverride,
   AgentProfile,
   AgentRow,
+  StoredAgentOverride,
 } from '../../../shared/agents/profile.js'
 import type { SkillRow } from '../../../shared/settings/skills.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
@@ -12,7 +13,11 @@ import type { ToolGroup, ToolInfo } from '../../../shared/tools/tool-catalog.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { isNil } from 'pxd/utils/is'
 import { computed, shallowRef, watch } from 'vue'
-import { agentToolModeValues, emptyAgentProfile } from '../../../shared/agents/profile.js'
+import {
+  agentToolModeValues,
+  emptyAgentProfile,
+  storedAgentOverride,
+} from '../../../shared/agents/profile.js'
 import {
   chatThinkingLevels,
   isChatEffortLevel,
@@ -27,13 +32,25 @@ import {
   toolPatternMatches,
 } from '../../../shared/tools/tool-catalog.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
-import { setAgentOverride } from '../../composables/settings/agent-overrides.js'
 import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
+import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import InfoHint from '../common/InfoHint.vue'
 import SettingRow from './SettingRow.vue'
+
+const setAgentOverride = async (id: string, override: AgentOverride | null) => {
+  const next: Record<string, StoredAgentOverride> = { ...appSettings.value.agentOverrides }
+
+  if (override) {
+    next[id] = storedAgentOverride(override)
+  } else {
+    delete next[id]
+  }
+
+  await setSetting('agentOverrides', next)
+}
 
 const props = defineProps<{
   agent: AgentRow | null

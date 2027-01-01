@@ -16,9 +16,12 @@ import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { logWarn } from './log.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { globalSkillsDir } from './skill-roots.js'
-import { isMissingFsError, normalizeLocationPath } from './workspace/locations.js'
+import {
+  invalidatePromptInputs,
+  isMissingFsError,
+  normalizeLocationPath,
+} from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
 type SkillsSdk = typeof import('skills')

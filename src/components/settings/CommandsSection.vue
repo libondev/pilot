@@ -5,7 +5,10 @@ import ITablerRefresh from '~icons/tabler/refresh'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { actionDescription, appActions } from '../../actions/index.js'
-import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
+import {
+  isActionEnabled,
+  isBuiltinEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
 import { setBuiltinResourceEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'

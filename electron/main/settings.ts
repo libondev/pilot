@@ -16,9 +16,8 @@ import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
 import { syncSleepBlocker } from './power-save.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
-import { bindSettingsStore } from './settings-store.js'
-import { writeSettings } from './settings-write.js'
+import { bindSettingsStore, writeSettings } from './settings-store.js'
+import { invalidatePromptInputs } from './workspace/locations.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
 // settings.json cannot hold would be written in a form the next read cannot parse. Exported because

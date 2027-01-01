@@ -8,6 +8,7 @@ import type {
   SquadModelDefaults,
   SquadOverride,
   SquadRow,
+  StoredSquadOverride,
 } from '../../../shared/squads/squad.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
@@ -26,18 +27,31 @@ import {
   defaultSquadMaxWakeups,
   squadDelegateMembers,
   squadMaxWakeupsBounds,
+  storedSquadOverride,
 } from '../../../shared/squads/squad.js'
 import { delegateName } from '../../../shared/tools/delegate.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
 import { isBuiltinAgentEnabled } from '../../composables/settings/builtin-resource-toggles.js'
-import { setSquadOverride } from '../../composables/settings/squad-overrides.js'
 import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
+import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import InfoHint from '../common/InfoHint.vue'
 import SettingRow from './SettingRow.vue'
+
+const setSquadOverride = async (id: string, override: SquadOverride | null) => {
+  const next: Record<string, StoredSquadOverride> = { ...appSettings.value.squadOverrides }
+
+  if (override) {
+    next[id] = storedSquadOverride(override)
+  } else {
+    delete next[id]
+  }
+
+  await setSetting('squadOverrides', next)
+}
 
 const props = defineProps<{
   squad: SquadRow | null

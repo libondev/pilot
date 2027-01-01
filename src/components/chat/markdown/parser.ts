@@ -4,10 +4,43 @@ import {
   createMarkdownParser,
   createSerializedMarkdownParser,
   type ComarkParseFn,
+  type ComarkPlugin,
   type MarkdownDocument,
+  type MarkdownExitPlugin,
+  type ParserOptions,
 } from 'comark'
+import html from 'comark/plugins/html'
+import linkify from 'comark/plugins/linkify'
+import security from 'comark/plugins/security'
+import taskList from 'comark/plugins/task-list'
 import { isWakeupMessage, promptTextOf } from '../../../../shared/chat/chat.js'
-import { markdownParserOptions } from './options.js'
+import { cjkEmphasis } from './cjk-emphasis.js'
+
+const fileUrlPattern = /^file:\/\//i
+
+/**
+ * markdown-exit blocks `file:` by default; allow `file://` URLs through so `MarkdownLink`
+ * can open them in Pilot's preview panel while keeping `javascript:`, `vbscript:` and `data:` blocked.
+ */
+const fileProtocolPlugin: MarkdownExitPlugin = (md) => {
+  const previous = md.validateLink.bind(md)
+
+  md.validateLink = (url: string) => fileUrlPattern.test(url.trim()) || previous(url)
+}
+
+const fileProtocol: ComarkPlugin = {
+  name: 'file-protocol',
+  markdownItPlugins: [fileProtocolPlugin],
+}
+
+// Comark's default security() leaves blockedTags empty, letting raw tags into the renderer DOM.
+const blockedTags = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'meta', 'link', 'base']
+
+const markdownParserOptions: ParserOptions = {
+  registerDefaultPlugins: false,
+  headingIds: false,
+  plugins: [linkify(), html(), taskList(), cjkEmphasis, fileProtocol, security({ blockedTags })],
+}
 
 const maxCacheEntries = 512
 const maxCachedLength = 100_000

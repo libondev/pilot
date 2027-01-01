@@ -18,13 +18,13 @@ import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/c
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
 import { globalSkillsDir } from './skill-roots.js'
 import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import {
+  invalidatePromptInputs,
   isMissingFsError,
   joinLocationPath,
   locationOfPathInContainers,

@@ -41,8 +41,7 @@ import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore } from '../file-store.js'
 import { emitConfigChange } from '../hooks/emit.js'
 import { logError } from '../log.js'
-import { currentSettings } from '../settings-store.js'
-import { writeSettings } from '../settings-write.js'
+import { currentSettings, writeSettings } from '../settings-store.js'
 import { authorizeServer, NeedsAuthorizationError, silentProvider } from './oauth.js'
 
 /** MCP servers are child processes, so this file owns their lifecycle; the registry reads a snapshot. */

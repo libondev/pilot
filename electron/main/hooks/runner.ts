@@ -17,8 +17,40 @@ import process from 'node:process'
 import { addSessionUsage } from '../../../shared/chat/chat-store.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
-import { expandPlaceholders, hookVarsOf, type HookVars } from '../../../shared/hooks/paths.js'
 import { capOutput, parseStdout } from '../../../shared/hooks/protocol.js'
+import { dataDir, dataPath } from '../../../shared/storage/json-file.js'
+
+/** The paths a hook config may reference without knowing where Pilot or the workspace lives. */
+type HookVars = {
+  PILOT_PROJECT_DIR: string
+  PILOT_HOOKS_ROOT: string
+  PILOT_HOOKS_DATA: string
+  PILOT_EFFORT: string
+  PILOT_REMOTE: string
+}
+
+const placeholder = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g
+
+const hookVarsOf = (input: HookInput, cwd: string): HookVars => ({
+  PILOT_PROJECT_DIR: cwd,
+  PILOT_HOOKS_ROOT: dataDir(),
+  PILOT_HOOKS_DATA: dataPath('hook-data'),
+  PILOT_EFFORT:
+    typeof input.effort === 'object' && input.effort && typeof input.effort.level === 'string'
+      ? input.effort.level
+      : '',
+  PILOT_REMOTE: '',
+})
+
+/**
+ * An unknown name is left as written: an emptied path is harder to diagnose than a literal in the
+ * error.
+ */
+const expandPlaceholders = (text: string, vars: HookVars): string =>
+  text.replace(
+    placeholder,
+    (match, name: string) => (vars as Record<string, string>)[name] ?? match,
+  )
 import { isWindows } from '../../../shared/platform.js'
 import {
   modelRetryOptions,
