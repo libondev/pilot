@@ -169,7 +169,7 @@ const compactionOpen = computed(() =>
           :title="t('chat.continue')"
           @click="ctx.continueReply(message.id)"
         >
-          <ITablerPlayerPlay class="text-gray-900 -ms-px" />
+          <ITablerPlayerPlay class="text-gray-900 -ms-0.5" />
         </PButton>
 
         <PCopyButton

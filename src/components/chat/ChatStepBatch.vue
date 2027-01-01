@@ -27,7 +27,7 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
     </template>
 
     <template #default>
-      <div class="min-w-0 flex flex-col gap-1.5 items-start pbs-1.5">
+      <div class="min-w-0 flex flex-col gap-1 items-start pbs-1">
         <slot />
       </div>
     </template>

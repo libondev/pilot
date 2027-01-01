@@ -180,7 +180,7 @@ const pendingPromptText = (prompt: ChatQueuedPrompt) => queuedPromptLabel(prompt
 
   <div
     v-if="liveId && !isNil(liveStartAt)"
-    class="w-full -mbs-0.5 ps-2.5 flex min-h-6 items-center text-xs text-foreground-secondary leading-6"
+    class="w-full ps-2.5 flex min-h-6 items-center text-xs text-foreground-secondary leading-6"
   >
     <PCountdown count-up :enabled="isNil(finishedAt)" :start-at="finishedAt ?? liveStartAt">
       <template #default="{ times }">

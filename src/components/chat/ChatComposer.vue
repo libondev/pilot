@@ -1423,11 +1423,11 @@ defineExpose({ addDroppedPaths, addDroppedImages: attachImages, focus })
         <PButton
           icon-only
           size="xxs"
-          class="absolute -top-0.5 -end-0.5 size-5 rounded-full ring-offset-0 bg-background-100 border"
+          class="absolute -top-0.5 -end-0.5 size-4 rounded-full ring-offset-0 bg-background-100 border"
           :title="t('chat.removeImage')"
           @click="removeAttachment(image)"
         >
-          <ITablerX />
+          <ITablerX class="size-em" />
         </PButton>
       </div>
 
