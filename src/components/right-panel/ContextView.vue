@@ -580,7 +580,7 @@ onBeforeUnmount(() => {
       </template>
 
       <div v-if="budget" class="mbs-4 space-y-2.5">
-        <dl class="grid grid-cols-2 gap-3 text-xs">
+        <dl class="grid grid-cols-3 gap-3 text-xs">
           <div>
             <dt class="text-foreground-secondary">{{ t('rightPanel.context.compactionAuto') }}</dt>
             <dd class="text-sm text-foreground">
@@ -597,18 +597,6 @@ onBeforeUnmount(() => {
             </dt>
             <dd class="text-sm tabular-nums text-foreground">
               {{ countText(budget.trigger) }}
-            </dd>
-          </div>
-          <div>
-            <dt class="text-foreground-secondary">
-              {{ t('rightPanel.context.compactionBackground') }}
-            </dt>
-            <dd class="text-sm tabular-nums text-foreground">
-              {{
-                budget.backgroundTrigger && budget.backgroundTrigger > 0
-                  ? countText(budget.backgroundTrigger)
-                  : t('rightPanel.context.compactionOff')
-              }}
             </dd>
           </div>
           <div>

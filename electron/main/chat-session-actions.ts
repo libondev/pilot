@@ -15,7 +15,7 @@ import {
 } from '../../shared/chat/chat-store.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { instanceId } from './chat-instance.js'
-import { abortBackgroundCompaction, isBusy } from './chat-runtime.js'
+import { isBusy } from './chat-runtime.js'
 import { workspaceRootsOf } from './default-workspace.js'
 
 type ChatSessionActionsDeps = {
@@ -129,7 +129,6 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     }
 
     const session = deps.load(id)
-    abortBackgroundCompaction(id)
 
     await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
@@ -199,7 +198,6 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const session = deps.load(id)
 
     await queue.assertWorkspaceConnection(session.containerId)
-    abortBackgroundCompaction(id)
     const prepared = await queue.fitAttached(attached, body, session.model)
 
     await queue.withRunClaim(id, async (run) =>

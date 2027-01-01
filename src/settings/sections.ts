@@ -51,7 +51,6 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.steeringMode.label',
     'settings.followUpMode.label',
     'settings.compaction.enabled.label',
-    'settings.compaction.background.label',
   ],
   appearance: [
     'settings.motion.label',

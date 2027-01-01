@@ -147,13 +147,7 @@ import {
   configureChatRunHooks,
   regenerateChatTitle,
 } from './chat-run.js'
-import {
-  abortBackgroundCompaction,
-  abortRun,
-  dropRuntime,
-  isBusy,
-  setCascadeAbort,
-} from './chat-runtime.js'
+import { abortRun, dropRuntime, isBusy, setCascadeAbort } from './chat-runtime.js'
 import { createChatSessionActions } from './chat-session-actions.js'
 import { createSubagentManager } from './chat-subagents.js'
 import { usageOverview } from './chat-usage.js'
@@ -1175,8 +1169,6 @@ const rollback = async (
   const cutConversation = mode !== 'code' && applied.failed.length === 0
 
   if (cutConversation) {
-    abortBackgroundCompaction(id)
-
     try {
       rollbackToPrompt({ sessionId: id, messageId })
     } catch (error) {

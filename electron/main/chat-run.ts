@@ -154,16 +154,13 @@ import { createContextRoom, runCompaction } from './chat-room.js'
 import { createRunBudget } from './chat-run-budget.js'
 import {
   allRuntimes,
-  abortBackgroundCompaction,
   bumpRevision,
   claimCompaction,
-  clearBackgroundCompaction,
   findRuntime,
   isClaimedBy,
   releaseCompaction,
   releaseRun,
   runtimeOf,
-  setBackgroundCompaction,
   setRunRetry,
 } from './chat-runtime.js'
 import { createModelRound, type ModelRoundResult } from './chat-stream.js'
@@ -1574,8 +1571,6 @@ const executeRun = async (
     /** One line per reply is enough: a prefix that moved stays moved for the rounds after it. */
     let cacheMissReported = false
 
-    let activeBackgroundController: AbortController | undefined
-
     const room = createContextRoom({
       session,
       provider,
@@ -1600,15 +1595,6 @@ const executeRun = async (
       setCompacting: (compacting) => {
         run.compacting = compacting
         emitState(session)
-      },
-      onBackgroundCompaction: (bgController) => {
-        if (bgController) {
-          activeBackgroundController = bgController
-          setBackgroundCompaction(id, bgController)
-        } else if (activeBackgroundController) {
-          clearBackgroundCompaction(id, activeBackgroundController)
-          activeBackgroundController = undefined
-        }
       },
       runCompaction,
     })
@@ -2076,7 +2062,6 @@ const executeRun = async (
       }
 
       room.reestimate()
-      room.maybeStartBackground()
 
       // A steer queued during this round takes over here: the reply continues with it before the
       // next request instead of ending at this boundary
@@ -2098,10 +2083,7 @@ const executeRun = async (
         }
       }
     }
-
-    room.flushBackground()
   } catch (error) {
-    abortBackgroundCompaction(id)
     // A failed request still keeps the pictures it returned before it failed
     await appendOutputImages()
     detail = messageOf(error)

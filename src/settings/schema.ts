@@ -189,7 +189,6 @@ const chatEffortsCodec = z.codec(
 
 const compactionConfigSchema = z.object({
   enabled: z.boolean().optional(),
-  background: z.boolean().optional(),
 })
 
 const compactionConfigCodec = z.codec(z.record(z.string(), z.any()), compactionConfigSchema, {

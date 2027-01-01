@@ -28,22 +28,6 @@ const updateEnabled = (value: unknown) => {
 
   commit(next)
 }
-
-const updateBackground = (value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  const next: CompactionConfig = { ...config.value }
-
-  if (value) {
-    delete next.background
-  } else {
-    next.background = false
-  }
-
-  commit(next)
-}
 </script>
 
 <template>
@@ -62,20 +46,6 @@ const updateBackground = (value: unknown) => {
             :model-value="config.enabled !== false"
             :aria-labelledby="labelId"
             @change="updateEnabled"
-          />
-        </template>
-      </SettingRow>
-
-      <SettingRow
-        :label="$t('settings.compaction.background.label')"
-        :hint="$t('settings.compaction.background.hint')"
-      >
-        <template #default="{ labelId }">
-          <PSwitch
-            :model-value="config.enabled !== false && config.background !== false"
-            :disabled="config.enabled === false"
-            :aria-labelledby="labelId"
-            @change="updateBackground"
           />
         </template>
       </SettingRow>

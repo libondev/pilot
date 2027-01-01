@@ -15,8 +15,7 @@ setDataDirForTest(home)
 
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
 const { closeChatDatabase } = await import('../../shared/chat/chat-db.js')
-const { readSessionPruneBefore, updateSessionCompaction } =
-  await import('../../shared/chat/chat-compaction-store.js')
+const { readSessionPruneBefore } = await import('../../shared/chat/chat-compaction-store.js')
 const { deleteChatSession, readChatSession, startSession } =
   await import('../../shared/chat/chat-store.js')
 const { createContextRoom } = await import('./chat-room.js')
@@ -257,156 +256,13 @@ describe('context room', () => {
     expect(events.filter((entry) => entry === 'snapshot')).toHaveLength(snapshots)
   })
 
-  it('starts background compaction in the lead band without setting compacting and applies on next makeRoom', async () => {
-    const session = seedSession()
-    const inputs: CompactionInput[] = []
-    const events: string[] = []
-    let release = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const bgBudget: ContextBudget = {
-      ...budget,
-      trigger: 2000,
-      backgroundTrigger: 500,
-      minReduction: 20,
-      autoEnabled: true,
-    }
-    const { room } = makeRoom(session, {
-      events,
-      inputs,
-      messages: [bigMessage('x'.repeat(4000))], // ~1000 tokens: between 500 and 2000
-      deps: {
-        budget: bgBudget,
-        runCompaction: (async (input: {
-          request: () => CompactionInput | Promise<CompactionInput>
-        }) => {
-          inputs.push(await input.request())
-          await gate
-
-          return {
-            kind: 'done' as const,
-            additionalContext: [],
-            result: { status: 'compacted' as const, compaction, persisted: false },
-          }
-        }) as ContextRoomDeps['runCompaction'],
-      },
-    })
-
-    await room.makeRoom()
-    expect(inputs).toHaveLength(1)
-    expect(inputs[0]).toMatchObject({ persist: false, automatic: true })
-    expect(events.some((event) => event.startsWith('compacting:'))).toBe(false)
-
-    release()
-    await new Promise((resolve) => setImmediate(resolve))
-    await room.makeRoom()
-
-    expect(session.compaction).toEqual(compaction)
-    expect(room.takeCompactionFresh()).toBe(true)
-    expect(events.some((event) => event.startsWith('compacting:'))).toBe(false)
-  })
-
-  it('reuses an in-flight background compaction when estimate crosses trigger', async () => {
-    const session = seedSession()
-    const inputs: CompactionInput[] = []
-    const events: string[] = []
-    const messages = [bigMessage('x'.repeat(4000))]
-    let release = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const bgBudget: ContextBudget = {
-      ...budget,
-      trigger: 1500,
-      backgroundTrigger: 500,
-      minReduction: 20,
-      autoEnabled: true,
-    }
-    const { room } = makeRoom(session, {
-      events,
-      inputs,
-      messages,
-      deps: {
-        budget: bgBudget,
-        runCompaction: (async (input: {
-          request: () => CompactionInput | Promise<CompactionInput>
-        }) => {
-          inputs.push(await input.request())
-          await gate
-
-          return {
-            kind: 'done' as const,
-            additionalContext: [],
-            result: { status: 'compacted' as const, compaction, persisted: false },
-          }
-        }) as ContextRoomDeps['runCompaction'],
-      },
-    })
-
-    await room.makeRoom()
-    expect(inputs).toHaveLength(1)
-
-    messages.push(bigMessage('y'.repeat(4000)))
-    room.reestimate()
-    const blocked = room.makeRoom()
-
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(inputs).toHaveLength(1)
-    expect(events).toContain('compacting:true')
-
-    release()
-    await blocked
-
-    expect(inputs).toHaveLength(1)
-    expect(session.compaction).toEqual(compaction)
-    expect(events).toContain('compacting:false')
-  })
-
-  it('drops a stale background compaction superseded by a newer compactedSeq', async () => {
-    const session = seedSession()
-    const inputs: CompactionInput[] = []
-    const bgBudget: ContextBudget = {
-      ...budget,
-      trigger: 2000,
-      backgroundTrigger: 500,
-      minReduction: 20,
-      autoEnabled: true,
-    }
-    const { room } = makeRoom(session, {
-      inputs,
-      messages: [bigMessage('x'.repeat(4000))],
-      deps: {
-        budget: bgBudget,
-        runCompaction: fakeCompaction(
-          { status: 'compacted', compaction, persisted: false },
-          inputs,
-        ),
-      },
-    })
-
-    await room.makeRoom()
-    await new Promise((resolve) => setImmediate(resolve))
-
-    const newer = {
-      ...compaction,
-      compactedSeq: 5,
-      segments: [{ ...compaction.segments[0], summary: 'newer', coveredSeq: 5 }],
-    }
-    updateSessionCompaction(sessionId, newer)
-
-    await room.makeRoom()
-    expect(readChatSession(sessionId)?.compaction?.compactedSeq).toBe(5)
-    expect(session.compaction).toBeUndefined()
-  })
-
   it('skips automatic compaction when autoEnabled is false while compactNow still runs', async () => {
     const session = seedSession()
     const inputs: CompactionInput[] = []
     const { room } = makeRoom(session, {
       inputs,
       deps: {
-        budget: { ...budget, autoEnabled: false, backgroundTrigger: 0 },
+        budget: { ...budget, autoEnabled: false },
         runCompaction: fakeCompaction({ status: 'compacted', compaction, persisted: true }, inputs),
       },
     })

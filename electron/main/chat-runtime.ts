@@ -49,8 +49,6 @@ type SessionRuntime = {
   flusher?: () => void
   /** The automatic title request in flight. */
   title?: AbortController
-  /** Background pre-compaction job running independently of blocking UI state. */
-  backgroundCompaction?: AbortController
   /** Set once the automatic title ran, or a rename took the title over. */
   titleTried: boolean
   /** The cwd the session hooks last saw, so a move emits `CwdChanged` once. */
@@ -88,29 +86,6 @@ export const busySessionIds = (): string[] =>
 
 /** Whether a live run holds the slot and can absorb a steered prompt at its next boundary. */
 export const runInFlight = (id: string) => runOf(id) !== undefined
-
-export const setBackgroundCompaction = (id: string, controller: AbortController) => {
-  runtimeOf(id).backgroundCompaction = controller
-}
-
-export const clearBackgroundCompaction = (id: string, controller: AbortController) => {
-  const runtime = runtimes.get(id)
-
-  if (runtime?.backgroundCompaction === controller) {
-    runtime.backgroundCompaction = undefined
-  }
-}
-
-export const abortBackgroundCompaction = (id: string) => {
-  const runtime = runtimes.get(id)
-
-  if (!runtime?.backgroundCompaction) {
-    return
-  }
-
-  runtime.backgroundCompaction.abort()
-  runtime.backgroundCompaction = undefined
-}
 
 let cascadeAbort: ((id: string) => void) | undefined
 
@@ -164,11 +139,9 @@ export const abortRun = (id: string, mode: ChatAbortMode = 'now') => {
         return true
       }
 
-      abortBackgroundCompaction(id)
       // An automatic compaction runs under the run's controller, so this aborts it too
       claim.run.controller.abort()
     } else {
-      abortBackgroundCompaction(id)
       claim.controller.abort()
     }
 
@@ -205,8 +178,6 @@ export const claimCompaction = (id: string): AbortController => {
   }
 
   const wasBusy = hasBusySessions()
-
-  abortBackgroundCompaction(id)
 
   const controller = new AbortController()
 
@@ -258,7 +229,6 @@ export const dropRuntime = (id: string) => {
   }
 
   runtime.title?.abort()
-  runtime.backgroundCompaction?.abort()
   runtimes.delete(id)
   notifyBusyChange(wasBusy)
 }

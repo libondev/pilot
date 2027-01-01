@@ -54,81 +54,44 @@ describe('contextBudgetOf', () => {
   })
 })
 
-describe('compaction switches and background trigger', () => {
-  it('parses only boolean enabled and background flags', () => {
+describe('compaction switches', () => {
+  it('parses only the boolean enabled flag', () => {
     expect(
       parseCompactionConfig({
         enabled: false,
-        background: false,
         reserveTokens: 4096,
         ignored: 'x',
       }),
-    ).toEqual({
-      enabled: false,
-      background: false,
-    })
-    expect(parseCompactionConfig({ enabled: 'no', background: 0 })).toBeUndefined()
+    ).toEqual({ enabled: false })
+    expect(parseCompactionConfig({ enabled: 'no' })).toBeUndefined()
     expect(parseCompactionConfig({})).toBeUndefined()
   })
 
-  it('resolves policy defaults and couples background to auto compaction', () => {
-    expect(resolveCompactionPolicy()).toEqual({ enabled: true, background: true })
-    expect(resolveCompactionPolicy({ background: false })).toEqual({
-      enabled: true,
-      background: false,
-    })
-    expect(resolveCompactionPolicy({ enabled: false })).toEqual({
-      enabled: false,
-      background: false,
-    })
-    expect(resolveCompactionPolicy({ enabled: false, background: true })).toEqual({
-      enabled: false,
-      background: false,
-    })
+  it('resolves policy defaults from the enabled switch', () => {
+    expect(resolveCompactionPolicy()).toEqual({ enabled: true })
+    expect(resolveCompactionPolicy({ enabled: false })).toEqual({ enabled: false })
   })
 
-  it('derives backgroundTrigger from default ratios and honors the switches', () => {
-    const base = contextBudgetOf(1_000_000, 16_384)
-    const largeDefault = resolveContextBudget({
-      contextWindow: 1_000_000,
-      maxTokens: 16_384,
-    })
-    expect(largeDefault.autoEnabled).toBe(true)
-    expect(largeDefault.backgroundTrigger).toBe(base.trigger - 32_768)
-
-    const disabledBg = resolveContextBudget({
+  it('turns automatic compaction off when enabled is false', () => {
+    const enabled = resolveContextBudget({
       contextWindow: 128_000,
       maxTokens: 8_192,
-      settings: { background: false },
     })
-    expect(disabledBg.autoEnabled).toBe(true)
-    expect(disabledBg.backgroundTrigger).toBe(0)
+    expect(enabled.autoEnabled).toBe(true)
 
-    const disabledAll = resolveContextBudget({
+    const disabled = resolveContextBudget({
       contextWindow: 128_000,
       maxTokens: 8_192,
       settings: { enabled: false },
     })
-    expect(disabledAll.autoEnabled).toBe(false)
-    expect(disabledAll.backgroundTrigger).toBe(0)
-
-    const disabledWithBgTrue = resolveContextBudget({
-      contextWindow: 128_000,
-      maxTokens: 8_192,
-      settings: { enabled: false, background: true },
-    })
-    expect(disabledWithBgTrue.autoEnabled).toBe(false)
-    expect(disabledWithBgTrue.backgroundTrigger).toBe(0)
+    expect(disabled.autoEnabled).toBe(false)
   })
 
   it('strictly validates untrusted compaction config payloads', () => {
     expect(validateCompactionConfig(null)).toBeNull()
     expect(validateCompactionConfig(undefined)).toBeNull()
     expect(validateCompactionConfig({})).toBeNull()
-    expect(validateCompactionConfig({ enabled: true, background: false })).toEqual({
-      enabled: true,
-      background: false,
-    })
+    expect(validateCompactionConfig({ enabled: true })).toEqual({ enabled: true })
 
     expect(() => validateCompactionConfig([])).toThrow(RangeError)
     expect(() => validateCompactionConfig('bad')).toThrow(RangeError)
@@ -138,6 +101,6 @@ describe('compaction switches and background trigger', () => {
     expect(() => validateCompactionConfig({ keepRecentTokens: 8000 })).toThrow(RangeError)
     expect(() => validateCompactionConfig({ backgroundTokens: 0 })).toThrow(RangeError)
     expect(() => validateCompactionConfig({ enabled: 'yes' })).toThrow(RangeError)
-    expect(() => validateCompactionConfig({ background: 0 })).toThrow(RangeError)
+    expect(() => validateCompactionConfig({ background: false })).toThrow(RangeError)
   })
 })

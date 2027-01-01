@@ -46,7 +46,7 @@ export const settingsKeys = {
     drafts: 'chat.drafts',
     // The workspaces the user pinned, in the order they were pinned in
     pinnedWorkspaces: 'chat.pinnedWorkspaces',
-    // Global compaction thresholds, background lead, and per-model overrides
+    // Global compaction switch
     compaction: 'chat.compaction',
     // What happens to queued prompts when a run fails: keep, continue, or withdraw
     afterFailedRun: 'chat.afterFailedRun',

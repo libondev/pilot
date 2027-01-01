@@ -863,7 +863,6 @@
       "compactionOn": "开启",
       "compactionOff": "关闭",
       "compactionTrigger": "阻塞阈值",
-      "compactionBackground": "后台阈值",
       "compactionTarget": "压缩后目标"
     },
     "subagent": {
@@ -982,10 +981,6 @@
       "enabled": {
         "label": "自动压缩",
         "hint": "关闭后仍可手动执行压缩"
-      },
-      "background": {
-        "label": "提前后台压缩",
-        "hint": "触达阻塞阈值前先在后台压缩，需开启自动压缩"
       }
     },
     "cli": {

@@ -863,7 +863,6 @@
       "compactionOn": "On",
       "compactionOff": "Off",
       "compactionTrigger": "Blocking trigger",
-      "compactionBackground": "Background trigger",
       "compactionTarget": "Target after cut"
     },
     "subagent": {
@@ -982,10 +981,6 @@
       "enabled": {
         "label": "Auto compaction",
         "hint": "Manual compact still works when auto compaction is off."
-      },
-      "background": {
-        "label": "Background pre-compaction",
-        "hint": "Compacts in the background before hitting the blocking limit; requires auto compaction."
       }
     },
     "cli": {

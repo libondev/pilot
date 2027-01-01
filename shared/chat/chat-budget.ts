@@ -12,13 +12,10 @@ import { isRecord } from '../core/guards.js'
  */
 export type CompactionConfig = {
   enabled?: boolean
-  /** False disables background pre-compaction while keeping blocking auto compaction on. */
-  background?: boolean
 }
 
 type ResolvedCompactionPolicy = {
   enabled: boolean
-  background: boolean
 }
 
 export type ContextBudget = {
@@ -34,9 +31,7 @@ export type ContextBudget = {
   target: number
   /** A cut that does not lower the estimate this much is not worth a summary request. */
   minReduction: number
-  /** Estimated input at which background compaction starts; 0 or absent disables it. */
-  backgroundTrigger?: number
-  /** False switches automatic blocking and background compaction off; manual compact still works. */
+  /** False switches automatic blocking compaction off; manual compact still works. */
   autoEnabled?: boolean
 }
 
@@ -52,10 +47,8 @@ const minReductionRatio = 0.1
 const summaryRatio = 0.05
 /** A chain may hold several segments; past this share of the trigger it is folded back into one. */
 const summaryChainRatio = 0.15
-const defaultBackgroundCap = 32_768
-const defaultBackgroundRatio = 0.15
 
-const configKeys = new Set(['enabled', 'background'])
+const configKeys = new Set(['enabled'])
 
 /** Validates untrusted compaction config input strictly; null/undefined/empty normalize to null. */
 export const validateCompactionConfig = (raw: unknown): CompactionConfig | null => {
@@ -77,10 +70,6 @@ export const validateCompactionConfig = (raw: unknown): CompactionConfig | null 
     throw new RangeError('compaction.enabled must be a boolean')
   }
 
-  if (raw.background !== undefined && typeof raw.background !== 'boolean') {
-    throw new RangeError('compaction.background must be a boolean')
-  }
-
   return parseCompactionConfig(raw) ?? null
 }
 
@@ -95,20 +84,11 @@ export const parseCompactionConfig = (raw: unknown): CompactionConfig | undefine
     out.enabled = raw.enabled
   }
 
-  if (typeof raw.background === 'boolean') {
-    out.background = raw.background
-  }
-
   return Object.keys(out).length > 0 ? out : undefined
 }
 
 export const resolveCompactionPolicy = (settings?: CompactionConfig): ResolvedCompactionPolicy => {
-  const enabled = settings?.enabled !== false
-
-  return {
-    enabled,
-    background: enabled && settings?.background !== false,
-  }
+  return { enabled: settings?.enabled !== false }
 }
 
 export const contextBudgetOf = (contextWindow: number, maxTokens: number): ContextBudget => {
@@ -142,18 +122,9 @@ export const resolveContextBudget = (input: {
 }): ContextBudget => {
   const base = contextBudgetOf(input.contextWindow, input.maxTokens)
   const policy = resolveCompactionPolicy(input.settings)
-  const backgroundLead = Math.min(
-    defaultBackgroundCap,
-    Math.round(base.trigger * defaultBackgroundRatio),
-  )
-  const backgroundTrigger =
-    policy.background && base.trigger > 0 && backgroundLead > 0
-      ? Math.max(0, base.trigger - backgroundLead)
-      : 0
 
   return {
     ...base,
-    backgroundTrigger,
     autoEnabled: policy.enabled,
   }
 }
