@@ -379,7 +379,6 @@
       "stopFailed": "停止失败：{message}"
     },
     "subagents": {
-      "title": "子代理",
       "openList": "在右侧面板查看子代理列表",
       "status": {
         "running": "运行中",

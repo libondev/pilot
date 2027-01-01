@@ -6,7 +6,7 @@ import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
 import { delegateName } from '../../../shared/tools/delegate.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
-import { prettyJson } from '../../utils/code-output.js'
+import { formattedJsonOf } from '../../settings/json-text.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 import { parseToolInput, toolStatus } from './part-rules.js'
 
@@ -62,10 +62,18 @@ const inputOf = computed(() => {
   return { text: props.part.input, language: '' }
 })
 
+const formatCodeOutput = (output: string) => {
+  const formatted = formattedJsonOf(output)
+
+  return formatted !== undefined
+    ? { text: formatted, language: 'json' }
+    : { text: output, language: undefined }
+}
+
 const outputOf = computed(() =>
   props.part.name === delegateName
     ? { text: props.part.output ?? '', language: '' }
-    : prettyJson(props.part.output ?? ''),
+    : formatCodeOutput(props.part.output ?? ''),
 )
 
 const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)

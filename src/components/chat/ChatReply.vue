@@ -54,7 +54,6 @@ type ResolvedBlock =
       kind: 'steps'
       key: string
       entries: PartEntry[]
-      live: boolean
       parts: ChatPart[]
       media: ReturnType<typeof mediaOf>
     }
@@ -70,7 +69,6 @@ let previousBlocks = new Map<string, ResolvedBlock>()
 
 const blocks = computed<ResolvedBlock[]>(() => {
   const raw = groupParts(shown.value, {
-    liveId: liveId.value,
     approval: approvalOf.value,
     streaming: props.streaming,
   })
@@ -90,11 +88,7 @@ const blocks = computed<ResolvedBlock[]>(() => {
     }
 
     if (block.kind === 'steps') {
-      if (
-        prev?.kind === 'steps' &&
-        prev.live === block.live &&
-        sameEntries(prev.entries, block.entries)
-      ) {
+      if (prev?.kind === 'steps' && sameEntries(prev.entries, block.entries)) {
         nextCache.set(block.key, prev)
         return prev
       }
@@ -169,8 +163,6 @@ const galleryProps = (entries: readonly PartEntry[]) => {
       <ChatStepBatch
         v-if="block.kind === 'steps'"
         :parts="block.parts"
-        :streaming="streaming"
-        :live="block.live"
         :media="block.media"
         :message-id="messageId"
       >

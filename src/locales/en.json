@@ -379,7 +379,6 @@
       "stopFailed": "Could not stop the process: {message}"
     },
     "subagents": {
-      "title": "Subagents",
       "openList": "Open the subagent list in the right panel",
       "status": {
         "running": "Running",

@@ -8,3 +8,13 @@ import { discardAction } from './discard.js'
  * same name in the slash menu.
  */
 export const appActions: readonly AppAction[] = [compactAction, discardAction]
+
+export const actionDescription = (
+  name: string,
+  te: (key: string) => boolean,
+  t: (key: string) => string,
+) => {
+  const key = `chat.action.${name}`
+
+  return te(key) ? t(key) : ''
+}

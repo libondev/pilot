@@ -1,6 +1,7 @@
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { SquadOverride, SquadRow } from '../../shared/squads/squad.js'
 import { ipcMain } from 'electron'
+import { markdownStem } from '../../shared/core/file-name.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { toggledOff } from '../../shared/settings/toggles.js'
@@ -15,7 +16,6 @@ import {
 import { broadcastToWindows } from './broadcast.js'
 import { builtinSquadsDir } from './builtin-assets.js'
 import { createMarkdownCatalog } from './markdown-catalog.js'
-import { markdownStem } from './markdown.js'
 import { currentSettings } from './settings-store.js'
 import { parseSquadDocument, parseSquadInput, serializeSquadDocument } from './squads-file.js'
 

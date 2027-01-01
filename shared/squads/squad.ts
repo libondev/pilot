@@ -1,4 +1,5 @@
 import type { ChatEffortLevel, ChatModelRef } from '../chat/chat.js'
+import { isOverrideEffort, isOverrideModel } from '../agents/profile.js'
 import { isChatEffortLevel, isEntityId, modelValueOf, parseModelValue } from '../chat/chat.js'
 import { fallbackEntityId } from '../core/file-name.js'
 import { isRecord } from '../core/guards.js'
@@ -175,12 +176,6 @@ export const parseSquadMembers = (value: unknown): SquadMember[] => {
 
   return members
 }
-
-const isOverrideModel = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= 200 && (!value || parseModelValue(value) !== null)
-
-const isOverrideEffort = (value: unknown): value is ChatEffortLevel | '' =>
-  value === '' || isChatEffortLevel(value)
 
 const parseStoredMemberOverride = (value: unknown): StoredSquadMemberOverride | null => {
   if (!isRecord(value)) {

@@ -566,8 +566,6 @@ export type ChatMessage = {
   model?: ChatModelRef
   /** Wall time of the whole turn, a continue's halves included. */
   durationMs?: number
-  /** The endpoint's own time for the requests behind `usage.totals.output`; tool runs excluded. */
-  responseMs?: number
   ttftMs?: number
   /** The process died while streaming; the turn is never replayed as a finished answer. */
   interrupted?: boolean
@@ -1088,7 +1086,7 @@ export type SharedNote = {
 const sharedBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
 export type SharedBoardKind = (typeof sharedBoardKinds)[number]
 
-export const sharedBoardOutcomes = ['completed', 'error', 'aborted'] as const
+const sharedBoardOutcomes = ['completed', 'error', 'aborted'] as const
 export type SharedBoardOutcome = (typeof sharedBoardOutcomes)[number]
 
 export const isSharedBoardOutcome = (value: unknown): value is SharedBoardOutcome =>

@@ -72,6 +72,7 @@ import {
   type ChatArchive,
 } from '../../shared/chat/chat-store.js'
 import { switchReplyVariant } from '../../shared/chat/chat-variant-store.js'
+import { wireMessageOf } from '../../shared/chat/chat-wire.js'
 import {
   chatImageBytesOf,
   chatSessionIdPattern,
@@ -125,7 +126,6 @@ import {
   broadcastSessions,
   emitMessages,
   emitMessagesReset,
-  messageRefOf,
   emitSession,
   emitSharedBoard,
   emitSharedNotes,
@@ -1129,7 +1129,7 @@ const switchVariant = (id: string, messageId: string, direction: unknown): void 
   const message = next.messages.find((entry) => entry.id === messageId)
 
   if (message) {
-    emitMessages(next.id, [{ op: 'replace', message: messageRefOf(message) }])
+    emitMessages(next.id, [{ op: 'replace', message: wireMessageOf(message) }])
   }
 
   emitState(next)

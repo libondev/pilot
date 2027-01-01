@@ -39,8 +39,6 @@ const removeDescription = (row: SquadRow) =>
 
 const builtinToggleLabel = (row: SquadRow) =>
   t('settings.squads.builtinToggle', { name: nameOf(row) })
-
-const editLabel = () => t('settings.squads.edit')
 </script>
 
 <template>
@@ -64,7 +62,7 @@ const editLabel = () => t('settings.squads.edit')
     builtin-toggle-key="squadToggles"
     :is-builtin-enabled="isBuiltinSquadEnabled"
     :builtin-toggle-label="builtinToggleLabel"
-    :edit-label="editLabel"
+    :edit-label="t('settings.squads.edit')"
   >
     <template #editor="{ open, setOpen, editing, forking }">
       <SquadEditorModal

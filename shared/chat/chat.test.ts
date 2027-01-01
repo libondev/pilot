@@ -241,7 +241,6 @@ describe('outputRateOf', () => {
     const rate = outputRateOf(
       reply({
         // 7 rounds with ~8s TTFT each would have reported ~25 tok/s end-to-end
-        responseMs: 79_705,
         usage: {
           input: 5000,
           output: 500,
@@ -292,7 +291,6 @@ describe('outputRateOf', () => {
   it('uses decodeTokens when unstreamed reasoning was excluded from the streamed window', () => {
     const rate = outputRateOf(
       reply({
-        responseMs: 12_000,
         usage: {
           input: 1000,
           output: 1400,
@@ -326,7 +324,6 @@ describe('outputRateOf', () => {
   it('omits the rate when no measured decode window reaches the threshold', () => {
     const burst = outputRateOf(
       reply({
-        responseMs: 5000,
         usage: {
           input: 100,
           output: 40,
@@ -358,7 +355,6 @@ describe('outputRateOf', () => {
 
     const withoutDecode = outputRateOf(
       reply({
-        responseMs: 2000,
         usage: { input: 100, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 200 },
       }),
     )

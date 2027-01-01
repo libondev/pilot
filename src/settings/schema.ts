@@ -316,20 +316,6 @@ export const settings = {
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // Off until the user opts in; configured hooks stay in place either way
   hooksEnabled: define(settingsKeys.hooks.enabled, z.boolean(), false),
-  hooksTrustedWorkspaces: define(
-    settingsKeys.hooks.trustedWorkspaces,
-    z.array(z.object({ connectionId: z.string().min(1), path: z.string().min(1) })),
-    [],
-  ),
-  // "provider/model" for prompt and agent hooks; empty follows the chat model
-  hooksBackgroundModel: define(settingsKeys.hooks.backgroundModel, z.string().max(200), ''),
-  // Empty means every URL is allowed; a non-empty list is the only allowlist for HTTP hooks
-  hooksAllowedHttpHookUrls: define(settingsKeys.hooks.allowedHttpHookUrls, z.array(z.string()), []),
-  hooksHttpHookAllowedEnvVars: define(
-    settingsKeys.hooks.httpHookAllowedEnvVars,
-    z.array(z.string()),
-    [],
-  ),
 }
 
 export type SettingName = keyof typeof settings

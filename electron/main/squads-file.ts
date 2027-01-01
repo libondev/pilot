@@ -1,6 +1,7 @@
 import type { ChatEffortLevel, ChatModelRef } from '../../shared/chat/chat.js'
 import type { Squad } from '../../shared/squads/squad.js'
 import { isChatEffortLevel, modelValueOf } from '../../shared/chat/chat.js'
+import { markdownStem } from '../../shared/core/file-name.js'
 import { isRecord } from '../../shared/core/guards.js'
 import {
   clampSquadMaxWakeups,
@@ -12,7 +13,6 @@ import {
   squadPromptLimit,
 } from '../../shared/squads/squad.js'
 import { emitFrontmatter, parseFrontmatter } from './frontmatter.js'
-import { markdownStem } from './markdown.js'
 
 const knownKeys = new Set([
   'id',

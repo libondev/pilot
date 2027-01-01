@@ -62,7 +62,6 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
             v-model:collapsed="rightCollapsed"
             reverse
             unit="px"
-            class="secondary-sidebar"
             :min-size="rightMinSize"
             :default-value="rightDefaults"
             @change="right.commitSize($event)"

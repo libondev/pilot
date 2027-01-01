@@ -119,5 +119,5 @@ export const useStoredPane = (options: {
     }
   })
 
-  return { sizes, collapsed, width, defaultSizes: toSizes(fallback), fit, commitSize }
+  return { sizes, collapsed, defaultSizes: toSizes(fallback), fit, commitSize }
 }

@@ -16,7 +16,6 @@ type CatalogItem = {
 
 <script setup lang="ts" generic="T extends CatalogItem">
 import { computed, shallowRef } from 'vue'
-import ITablerEye from '~icons/tabler/eye'
 import ITablerFolderOpen from '~icons/tabler/folder-open'
 import ITablerGitFork from '~icons/tabler/git-fork'
 import ITablerPencil from '~icons/tabler/pencil'
@@ -51,8 +50,7 @@ const props = defineProps<{
   builtinToggleKey: 'agentToggles' | 'squadToggles'
   isBuiltinEnabled: (row: T) => boolean
   builtinToggleLabel: (row: T) => string
-  editLabel: (row: T) => string
-  builtinReadonlyView?: boolean
+  editLabel: string
 }>()
 
 const { t } = useI18n()
@@ -216,12 +214,11 @@ const groups = computed(() =>
                     icon-only
                     size="xs"
                     variant="ghost"
-                    :title="editLabel(row)"
-                    :aria-label="editLabel(row)"
+                    :title="editLabel"
+                    :aria-label="editLabel"
                     @click="edit(row)"
                   >
-                    <ITablerEye v-if="builtinReadonlyView && row.source === 'builtin'" />
-                    <ITablerPencil v-else />
+                    <ITablerPencil />
                   </PButton>
 
                   <PButton

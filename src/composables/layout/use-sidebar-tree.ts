@@ -31,7 +31,7 @@ export const sessionOf = (value: unknown) =>
     ? sessionById.value.get(value.slice(2))
     : undefined
 
-export const containerOf = (value: unknown) =>
+export const containerOfNode = (value: unknown) =>
   typeof value === 'string' && value.startsWith('c:')
     ? containerById.value.get(value.slice(2))
     : undefined

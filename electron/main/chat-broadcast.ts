@@ -1,7 +1,6 @@
 import type {
   ChatEvent,
   ChatHistory,
-  ChatMessage,
   ChatMessageOp,
   ChatRunState,
   ChatSession,
@@ -187,9 +186,6 @@ export const broadcastContainers = () => {
   }
 }
 
-/** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
-export const messageRefOf = (message: ChatMessage): ChatMessage => wireMessageOf(message)
-
 const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
   let base: ChatSessionMeta
 
@@ -245,11 +241,8 @@ const historyOf = (session: ChatSession, hasEarlier: boolean): ChatHistory => ({
   entries: session.messages.map(historyEntryOf),
 })
 
-const stateWith = (
-  session: ChatSession,
-  messages: ChatSession['messages'],
-  history: ChatHistory,
-): ChatSessionState => {
+/** The store already split the window and wired image refs; no message is parsed twice here. */
+export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState => {
   flushRunDeltas(session.id)
   const compaction = wireCompactionOf(session.compaction)
 
@@ -257,17 +250,13 @@ const stateWith = (
     session: {
       ...session,
       ...(compaction ? { compaction } : {}),
-      messages,
+      messages: session.messages,
       history,
     },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }
 }
-
-/** The store already split the window and wired image refs; no message is parsed twice here. */
-export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
-  stateWith(session, session.messages, history)
 
 const sendSessionEvent = (session: ChatSession | ChatSessionMeta) => {
   flushRunDeltas(session.id)
@@ -330,7 +319,7 @@ export const emitMessagesReset = (session: ChatSession) => {
   emitMessages(session.id, [
     {
       op: 'reset',
-      messages: page.messages.map(messageRefOf),
+      messages: page.messages.map(wireMessageOf),
       history: historyOf(session, page.hasEarlier),
     },
   ])

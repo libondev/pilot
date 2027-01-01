@@ -3,7 +3,7 @@ import type { ChatContainer } from '../../../shared/chat/chat.js'
 import type { TreeNode } from 'pxd'
 import { computed } from 'vue'
 import { setChatArchived } from '../../composables/chat/conversations.js'
-import { containerOf, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
+import { containerOfNode, sessionOf } from '../../composables/layout/use-sidebar-tree.js'
 
 const props = defineProps<{
   node: TreeNode
@@ -17,7 +17,7 @@ const emit = defineEmits<{
 const router = useRouter()
 
 const session = computed(() => sessionOf(props.node.value))
-const container = computed(() => containerOf(props.node.value))
+const container = computed(() => containerOfNode(props.node.value))
 
 const newSession = (target: Pick<ChatContainer, 'id'>) => {
   void router.push({ path: '/', query: { container: target.id } })

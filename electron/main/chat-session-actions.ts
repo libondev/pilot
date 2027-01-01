@@ -166,10 +166,6 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             run.resumeUsage = begun.usage
           }
 
-          if (begun.responseMs) {
-            run.resumeResponseMs = begun.responseMs
-          }
-
           if (begun.durationMs !== undefined) {
             run.resumeDurationMs = begun.durationMs
           }

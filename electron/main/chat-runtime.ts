@@ -18,8 +18,6 @@ export type ChatRun = {
   continuing?: boolean
   /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
   resumeUsage?: ChatUsage
-  /** The endpoint's time for that earlier half, so the reply's rate keeps one denominator. */
-  resumeResponseMs?: number
   /** The reply's duration before this run appended to it, so the total keeps growing. */
   resumeDurationMs?: number
   /** Epoch ms the turn began; the renderer's live clock counts from it. */

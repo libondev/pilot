@@ -5,9 +5,7 @@ import { electronApi } from '../../ipc/electron-api.js'
 export const useSharedWorkspace = (sessionId: () => string | undefined, enabled: () => boolean) => {
   const notes = shallowRef<SharedNote[]>([])
   const tasks = shallowRef<SharedTask[]>([])
-  const loading = shallowRef(false)
 
-  let loadGen = 0
   let notesGen = 0
   let tasksGen = 0
 
@@ -16,10 +14,8 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
       return
     }
 
-    const currentLoad = (loadGen += 1)
     const currentNotes = notesGen
     const currentTasks = tasksGen
-    loading.value = true
 
     try {
       const [nextNotes, nextTasks] = await Promise.all([
@@ -36,20 +32,14 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
       }
     } catch {
       // Keep current snapshot on transient read failure
-    } finally {
-      if (currentLoad === loadGen) {
-        loading.value = false
-      }
     }
   }
 
   watch(
     () => (enabled() ? sessionId() : undefined),
     (id) => {
-      loadGen += 1
       notesGen += 1
       tasksGen += 1
-      loading.value = false
       notes.value = []
       tasks.value = []
 
@@ -111,7 +101,6 @@ export const useSharedWorkspace = (sessionId: () => string | undefined, enabled:
   return {
     notes,
     tasks,
-    loading,
     saveNote,
     renameNote,
     deleteNote,

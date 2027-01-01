@@ -42,7 +42,7 @@ export type SubagentHostFactoryInput = {
   attachChildSession?: (callId: string, childSessionId: string) => void
 }
 
-export const defaultMaxConcurrentSubagents = 8
+const defaultMaxConcurrentSubagents = 8
 
 type SubagentManagerDeps = {
   queueActions: ChatQueueActions

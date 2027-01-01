@@ -37,3 +37,7 @@ export const gitBashDrivePath = (value: string) => {
 
 /** How many segments a path names, ignoring a leading, trailing or repeated separator. */
 export const pathDepthOf = (value: string) => pathSegmentsOf(value).length
+
+/** Maps packaged `app.asar` paths to `app.asar.unpacked` for binaries, workers, and WASM assets. */
+export const unpackedAsarPath = (filePath: string): string =>
+  filePath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')

@@ -74,7 +74,7 @@ export const sessionsColumns =
   'id, title, title_auto, created_at, updated_at, archived_at, run_status, unread, provider_id, model_id, effort, container_id, agent_id, squad_id, todos, system_prompt, prompt_stamp, tool_names, agent_tools, context_summary, context_compacted_seq, context_compacted_at, context_estimated_tokens, prune_before_seq'
 
 export const messagesColumns =
-  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms, finished, variant_index, variant_count, transcript, display, truncated'
+  'id, session_id, seq, role, provider_id, model_id, parts, created_at, error, interrupted, stopped, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, total_tokens, context_breakdown, usage_totals, duration_ms, ttft_ms, finished, variant_index, variant_count, transcript, display, truncated'
 
 const messagesBody = `
   id                 text    primary key,
@@ -105,8 +105,6 @@ const messagesBody = `
   -- 0 while a run is still writing: a request rebuilt at any moment is the whole conversation
   finished           integer not null default 1,
   duration_ms        integer,
-  -- The endpoint's time for this reply's requests, tool runs excluded; divides their output tokens
-  response_ms        integer,
   ttft_ms            integer,
   variant_index      integer not null default 0,
   variant_count      integer not null default 1,

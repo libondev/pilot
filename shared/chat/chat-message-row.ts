@@ -30,7 +30,6 @@ export type MessageRow = {
   context_breakdown: string | null
   usage_totals: string | null
   duration_ms: number | null
-  response_ms: number | null
   ttft_ms: number | null
   variant_index: number
   variant_count: number

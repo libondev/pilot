@@ -44,7 +44,7 @@ import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { useSessionStatus } from '../../composables/layout/use-session-status.js'
 import {
-  containerOf,
+  containerOfNode,
   containerValue,
   isPinned,
   pinToTop,
@@ -138,9 +138,9 @@ watch(
   },
 )
 
-const missingWorkspace = (value: unknown) => containerOf(value)?.available === false
+const missingWorkspace = (value: unknown) => containerOfNode(value)?.available === false
 
-const containerKindOf = (value: unknown) => containerOf(value)?.kind ?? null
+const containerKindOf = (value: unknown) => containerOfNode(value)?.kind ?? null
 
 const onSelect = (value: unknown) => {
   if (typeof value === 'string' && value.startsWith('s:')) {
@@ -325,13 +325,13 @@ const onWslAdded = (container: ChatContainer) => {
 }
 
 const isRemoteContainerOf = (value: unknown) => {
-  const container = containerOf(value)
+  const container = containerOfNode(value)
 
   return container ? isRemoteContainer(container) : false
 }
 
 const nodeTitleOf = (value: unknown) => {
-  const container = containerOf(value)
+  const container = containerOfNode(value)
 
   if (container && container.kind !== 'default' && container.kind !== 'group') {
     const title = remoteWorkspaceTitle(container)
@@ -393,9 +393,9 @@ const removeTarget = async (target: RemovingTarget) => {
 
 const { renaming, renameText, renameInput, beginRename, cancelRename, commitRename } =
   useInlineRename({
-    nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
+    nameOf: (value) => containerOfNode(value)?.name ?? sessionOf(value)?.title ?? '',
     commit: (value, next) => {
-      const container = containerOf(value)
+      const container = containerOfNode(value)
       const session = sessionOf(value)
 
       if (container) {
@@ -416,7 +416,7 @@ const menuRemoval = shallowRef<RemovingTarget | null>(null)
 const menuRoot = shallowRef<{ containerId: string; index: number; name: string } | null>(null)
 
 const menuSession = computed(() => sessionOf(menuTarget.value))
-const menuContainer = computed(() => containerOf(menuTarget.value))
+const menuContainer = computed(() => containerOfNode(menuTarget.value))
 
 const rootLabel = workspaceRootLabel
 
@@ -585,7 +585,7 @@ const rootOfAction = (value: unknown) =>
 const runMenuAction = (value: unknown) => {
   const target = menuTarget.value
   const session = sessionOf(target)
-  const container = containerOf(target)
+  const container = containerOfNode(target)
 
   if (value === 'add-root' && container) {
     void menu.value?.hide()

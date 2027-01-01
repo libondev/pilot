@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import type { ChatPart } from '../../../shared/chat/chat.js'
+import type { ToolMedia } from './part-rules.js'
 import { computed } from 'vue'
 import ChatToolMedia from './ChatToolMedia.vue'
-import { toolStatus, type ToolMedia } from './part-rules.js'
 
 const props = defineProps<{
   parts: readonly ChatPart[]
-  streaming?: boolean
-  /** The run is still writing this batch; its header reads as in progress. */
-  live?: boolean
   /** Pictures the calls returned; the strip sits outside the fold, so folding keeps them. */
   media?: readonly ToolMedia[]
   messageId: string

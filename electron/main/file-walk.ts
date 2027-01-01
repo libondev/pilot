@@ -24,7 +24,7 @@ const YIELD_EVERY = 64
 
 // Anything a build, a dependency manager or a home directory's own furniture writes: large,
 // generated, and never worth searching. Only the walk needs this: git already knows what to ignore.
-export const SKIP_DIRS = new Set([
+const SKIP_DIRS = new Set([
   '.android',
   '.bun',
   '.cargo',
@@ -59,7 +59,7 @@ export const SKIP_DIRS = new Set([
   'venv',
 ])
 
-export const gitLsFilesArgs = (base: string, prefix = '.'): string[] => [
+const gitLsFilesArgs = (base: string, prefix = '.'): string[] => [
   '--no-optional-locks',
   '-c',
   'core.quotepath=false',
@@ -74,7 +74,7 @@ export const gitLsFilesArgs = (base: string, prefix = '.'): string[] => [
   prefix,
 ]
 
-export const parseGitLsFiles = (stdout: string | Buffer): string[] =>
+const parseGitLsFiles = (stdout: string | Buffer): string[] =>
   (typeof stdout === 'string' ? stdout : stdout.toString('utf8')).split('\0').filter(Boolean)
 
 export const listWithGit = (dir: string, subPath = '.'): Promise<string[] | null> =>

@@ -111,7 +111,6 @@ export type FinishTurnInput = {
   earlierTranscript: string | null
   turn: Parameters<typeof commitTurn>[0]
   durationMs: number
-  responseMs: number
   ttftMs: number | undefined
   measuredFinal: AssistantMessage | undefined
   totals: {
@@ -272,7 +271,6 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
       durationMs: input.durationMs,
-      ...(input.responseMs > 0 ? { responseMs: input.responseMs } : {}),
       ...(typeof input.ttftMs === 'number' ? { ttftMs: input.ttftMs } : {}),
     })
     // The reply row carries the reason, so the state does not repeat it as a banner over the page

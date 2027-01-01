@@ -1,15 +1,9 @@
 import { deflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vite-plus/test'
-import {
-  DEFAULT_IMAGE_LIMITS,
-  detectImageFormat,
-  exifOrientation,
-  fitChatImages,
-  fitImage,
-  imageDimensions,
-  installedPiImages,
-  unpackedAsarPath,
-} from './index.js'
+import { unpackedAsarPath } from '../../../shared/core/path-text.js'
+import { detectImageFormat, exifOrientation, imageDimensions } from './detect.js'
+import { DEFAULT_IMAGE_LIMITS, fitChatImages, fitImage } from './index.js'
+import { installedPiImages } from './pi-images.js'
 import { threadedImages } from './thread.js'
 
 const crcTable = (() => {

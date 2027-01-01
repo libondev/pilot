@@ -538,7 +538,7 @@ const taskOf = (row: SharedTaskRow): SharedTask => {
 }
 
 /** Finds active (non-`done`) tasks whose scoped file paths overlap with the target task. */
-export const findTaskFileConflicts = (
+const findTaskFileConflicts = (
   tasks: readonly SharedTask[],
   target: { id?: number; files?: readonly string[]; status?: SharedTaskStatus },
 ): SharedTaskFileConflict[] => {

@@ -95,7 +95,6 @@ const makeInput = (overrides: Partial<FinishTurnInput> = {}) => {
     earlierTranscript: null,
     turn: null,
     durationMs: 42,
-    responseMs: 0,
     ttftMs: undefined,
     measuredFinal: undefined,
     totals: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, requests: [] },

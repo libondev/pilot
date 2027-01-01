@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { readMessageImage } from '../../shared/chat/chat-store.js'
+import { readMessageImageRaw } from '../../shared/chat/chat-store.js'
 import { chatImageExtensionOf } from '../../shared/chat/chat.js'
 import { pickSavePath } from './dialogs.js'
 
@@ -73,11 +73,11 @@ export const registerDownloads = () => {
 }
 
 const pictureOf = (messageId: string, partId: string) => {
-  const image = readMessageImage(messageId, partId)
+  const image = readMessageImageRaw(messageId, partId)
   const extension = image ? extensionOfMime[image.mimeType] : undefined
 
   return image && extension
-    ? { type: image.mimeType, extension, buffer: Buffer.from(image.data, 'base64') }
+    ? { type: image.mimeType, extension, buffer: Buffer.from(image.bytes) }
     : undefined
 }
 

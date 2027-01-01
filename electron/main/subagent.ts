@@ -22,6 +22,7 @@ import { randomUUID } from 'node:crypto'
 import { contextBudgetOf } from '../../shared/chat/chat-budget.js'
 import { parseModelValue, type ChatThinkingLevel } from '../../shared/chat/chat.js'
 import { toolResultText } from '../../shared/chat/tool-result.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { messageOf } from '../../shared/core/guards.js'
 import {
   lowestThinkingRequest,
@@ -32,7 +33,7 @@ import {
 import { subagentLimitsOf } from '../../shared/tools/tool-limits.js'
 import { reviewToolCall } from './chat-approval.js'
 import { capToolOutput, maxSubagentToolResultChars, pruneToolResults } from './chat-prune.js'
-import { runLimited, toolConcurrencyLimit, toolOutputOf } from './chat-tools.js'
+import { toolConcurrencyLimit, toolOutputOf } from './chat-tools.js'
 import { usageRequestOf } from './chat-usage.js'
 import { dispatch } from './hooks/dispatch.js'
 import { instructionFiles } from './instructions.js'
@@ -427,9 +428,13 @@ export const runExplore = async (input: ExploreInput): Promise<SubagentResult> =
           }
         }
 
-        await runLimited(runnable, toolConcurrencyLimit(), async ({ index, tool, call }) => {
-          outcomes[index] = await directTool(input, tool, call, signal)
-        })
+        await mapWithConcurrency(
+          runnable,
+          toolConcurrencyLimit(),
+          async ({ index, tool, call }) => {
+            outcomes[index] = await directTool(input, tool, call, signal)
+          },
+        )
 
         for (let index = 0; index < turn.calls.length; index += 1) {
           const call = turn.calls[index]

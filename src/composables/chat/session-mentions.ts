@@ -35,17 +35,23 @@ export const fileMentionHtml = (paths: readonly string[]) =>
     .map((path) => `<mention key="${escapeXmlAttr(path)}">${escapeXmlText(path)}</mention>`)
     .join(' ')
 
-/** Parses composer mention HTML once to derive session/agent counts and capped agent references. */
+/** Parses composer mention HTML once to derive session/agent counts and capped references. */
 export const inspectMentionHtml = (
   html: string,
   currentSessionId?: string,
-): { sessionRefCount: number; agentRefCount: number; agentRefs: ChatAgentRef[] } => {
+): {
+  sessionRefCount: number
+  agentRefCount: number
+  sessionRefs: ChatSessionRef[]
+  agentRefs: ChatAgentRef[]
+} => {
   if (!html || !html.includes('<mention')) {
-    return { sessionRefCount: 0, agentRefCount: 0, agentRefs: [] }
+    return { sessionRefCount: 0, agentRefCount: 0, sessionRefs: [], agentRefs: [] }
   }
 
   const sessionIds = new Set<string>()
   const agentIds = new Set<string>()
+  const sessionRefs: ChatSessionRef[] = []
   const agentRefs: ChatAgentRef[] = []
 
   for (const token of parseMentionHtml(html)) {
@@ -56,8 +62,16 @@ export const inspectMentionHtml = (
     const kind = token.data?.kind
 
     if (kind === 'session') {
-      if (chatSessionIdPattern.test(token.key) && token.key !== currentSessionId) {
+      if (
+        chatSessionIdPattern.test(token.key) &&
+        token.key !== currentSessionId &&
+        !sessionIds.has(token.key)
+      ) {
         sessionIds.add(token.key)
+
+        if (sessionRefs.length < maxChatSessionRefs) {
+          sessionRefs.push({ sessionId: token.key, title: token.label })
+        }
       }
     } else if (kind === 'agent' && isAgentId(token.key) && !agentIds.has(token.key)) {
       agentIds.add(token.key)
@@ -71,114 +85,9 @@ export const inspectMentionHtml = (
   return {
     sessionRefCount: sessionIds.size,
     agentRefCount: agentIds.size,
+    sessionRefs,
     agentRefs,
   }
-}
-
-/** Counts unique valid non-self session chips in composer mention HTML without capping. */
-export const countSessionRefs = (html: string, currentSessionId?: string): number => {
-  if (!html.includes('data-kind="session"')) {
-    return 0
-  }
-
-  const tokens = parseMentionHtml(html)
-  const seen = new Set<string>()
-
-  for (const token of tokens) {
-    if (token.type !== 'mention' || token.data?.kind !== 'session') {
-      continue
-    }
-
-    const sessionId = token.key
-
-    if (chatSessionIdPattern.test(sessionId) && sessionId !== currentSessionId) {
-      seen.add(sessionId)
-    }
-  }
-
-  return seen.size
-}
-
-/** Extracts unique, valid session reference chips from composer mention HTML. */
-export const extractSessionRefs = (html: string, currentSessionId?: string): ChatSessionRef[] => {
-  if (!html.includes('data-kind="session"')) {
-    return []
-  }
-
-  const tokens = parseMentionHtml(html)
-  const seen = new Set<string>()
-  const refs: ChatSessionRef[] = []
-
-  for (const token of tokens) {
-    if (token.type !== 'mention' || token.data?.kind !== 'session') {
-      continue
-    }
-
-    const sessionId = token.key
-
-    if (
-      !chatSessionIdPattern.test(sessionId) ||
-      sessionId === currentSessionId ||
-      seen.has(sessionId)
-    ) {
-      continue
-    }
-
-    seen.add(sessionId)
-    refs.push({ sessionId, title: token.label })
-
-    if (refs.length >= maxChatSessionRefs) {
-      break
-    }
-  }
-
-  return refs
-}
-
-/** Counts unique valid agent chips in composer mention HTML without capping. */
-export const countAgentRefs = (html: string): number => {
-  if (!html.includes('data-kind="agent"')) {
-    return 0
-  }
-
-  const seen = new Set<string>()
-
-  for (const token of parseMentionHtml(html)) {
-    if (token.type === 'mention' && token.data?.kind === 'agent' && isAgentId(token.key)) {
-      seen.add(token.key)
-    }
-  }
-
-  return seen.size
-}
-
-/** Extracts unique, valid agent references from composer mention HTML. */
-export const extractAgentRefs = (html: string): ChatAgentRef[] => {
-  if (!html.includes('data-kind="agent"')) {
-    return []
-  }
-
-  const seen = new Set<string>()
-  const refs: ChatAgentRef[] = []
-
-  for (const token of parseMentionHtml(html)) {
-    if (token.type !== 'mention' || token.data?.kind !== 'agent' || !isAgentId(token.key)) {
-      continue
-    }
-
-    if (seen.has(token.key)) {
-      continue
-    }
-
-    seen.add(token.key)
-    refs.push({ agentId: token.key, name: token.label })
-
-    if (refs.length >= maxChatAgentRefs) {
-      break
-    }
-  }
-
-  return refs
 }
 
 /** Rebuilds mention HTML from plain prompt text and stored references for editing. */

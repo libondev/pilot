@@ -48,7 +48,7 @@ import {
   sameModel,
 } from '../../../shared/chat/chat.js'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
-import { appActions } from '../../actions/index.js'
+import { actionDescription, appActions } from '../../actions/index.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
 import { attachmentSrc, clipboardImages, readImages } from '../../composables/chat/attachments.js'
@@ -57,8 +57,6 @@ import { modelVisionOf } from '../../composables/chat/catalog.js'
 import { expandComposerText, composerActionOf } from '../../composables/chat/commands.js'
 import { createScopedList } from '../../composables/chat/scoped-list.js'
 import {
-  extractAgentRefs,
-  extractSessionRefs,
   inspectMentionHtml,
   searchMentionAgents,
   searchMentionSessions,
@@ -861,12 +859,6 @@ const availableActions = computed(() =>
   embedded.value ? [] : appActions.filter((action) => isActionEnabled(action.name)),
 )
 
-const actionDescription = (action: AppAction) => {
-  const key = `chat.action.${action.name}`
-
-  return te(key) ? t(key) : ''
-}
-
 const nonActionCommands = computed(() =>
   chatCommands.value.filter((command) => !actionNames.has(command.name)),
 )
@@ -893,7 +885,7 @@ const commandGroups = computed<ListOptions>(() => {
   const actions = availableActions.value.map<ListOption>((action) => ({
     label: action.name,
     value: action.name,
-    description: actionDescription(action),
+    description: actionDescription(action.name, te, t),
     icon: mentionIcons.action,
     data: { kind: 'action' },
   }))
@@ -1314,8 +1306,7 @@ const submit = async (immediate = false) => {
     }
 
     const text = hook.text.trim()
-    const sessionRefs = extractSessionRefs(html, activeChat.value?.session.id)
-    const agentRefs = extractAgentRefs(html)
+    const { sessionRefs, agentRefs } = inspectMentionHtml(html, activeChat.value?.session.id)
 
     if (
       !textWithoutAgentRefs(text, agentRefs) &&

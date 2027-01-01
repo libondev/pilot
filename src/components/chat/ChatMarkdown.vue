@@ -258,10 +258,6 @@ onUnmounted(() => {
 </template>
 
 <style lang="postcss">
-.pxd-reasoning--content.chat-markdown {
-  color: var(--color-gray-900);
-}
-
 .chat-markdown.chat-markdown--compact {
   --typeset-leading: 1.5;
   --typeset-flow: 1em;

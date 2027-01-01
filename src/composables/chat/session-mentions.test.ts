@@ -4,11 +4,8 @@ import type { SquadRow } from '../../../shared/squads/squad.js'
 import { Node, parseHTML } from 'linkedom'
 import { describe, expect, it } from 'vite-plus/test'
 import {
-  countAgentRefs,
-  countSessionRefs,
-  extractAgentRefs,
-  extractSessionRefs,
   fileMentionHtml,
+  inspectMentionHtml,
   restorePromptHtml,
   searchMentionAgents,
   searchMentionSessions,
@@ -80,7 +77,7 @@ const session = (
   waiting: null,
 })
 
-describe('extractSessionRefs', () => {
+describe('inspectMentionHtml', () => {
   it('extracts unique session chips and skips self or non-session mentions', () => {
     const html = [
       `<mention key="${idA}" data-kind="session">Auth Plan</mention>`,
@@ -89,16 +86,19 @@ describe('extractSessionRefs', () => {
       `<mention key="${idA}" data-kind="session">Auth Plan</mention>`,
     ].join(' ')
 
-    expect(extractSessionRefs(html, idB)).toEqual([{ sessionId: idA, title: 'Auth Plan' }])
-    expect(countSessionRefs(html, idB)).toBe(1)
+    const result = inspectMentionHtml(html, idB)
+
+    expect(result.sessionRefs).toEqual([{ sessionId: idA, title: 'Auth Plan' }])
+    expect(result.sessionRefCount).toBe(1)
   })
 
   it('counts unique session chips beyond the cap so the composer can warn', () => {
     const ids = [1, 2, 3, 4, 5, 6].map((n) => `11111111-1111-4111-8111-00000000000${n}`)
     const html = ids.map((id) => `<mention key="${id}" data-kind="session">S</mention>`).join(' ')
+    const result = inspectMentionHtml(html)
 
-    expect(countSessionRefs(html)).toBe(6)
-    expect(extractSessionRefs(html)).toHaveLength(5)
+    expect(result.sessionRefCount).toBe(6)
+    expect(result.sessionRefs).toHaveLength(5)
   })
 })
 
@@ -209,9 +209,11 @@ describe('agent references', () => {
       '<mention key="bad id" data-kind="agent">Bad</mention>',
     ].join(' ')
 
-    expect(countAgentRefs(html)).toBe(9)
-    expect(extractAgentRefs(html)).toHaveLength(8)
-    expect(extractAgentRefs(html)[0]).toEqual({ agentId: 'a1', name: 'Agent a1' })
+    const result = inspectMentionHtml(html)
+
+    expect(result.agentRefCount).toBe(9)
+    expect(result.agentRefs).toHaveLength(8)
+    expect(result.agentRefs[0]).toEqual({ agentId: 'a1', name: 'Agent a1' })
   })
 
   it('restores mixed session and agent chips with longest labels first', () => {

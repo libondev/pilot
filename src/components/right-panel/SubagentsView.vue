@@ -57,10 +57,8 @@ const handleSelect = (value: string) => {
 
 // The reader's pick sticks while the member exists; otherwise the one that needs them comes first.
 watch(
-  items,
-  (list) => {
-    const focusId = props.target.kind === 'subagents' ? props.target.childId : undefined
-
+  [items, () => (props.target.kind === 'subagents' ? props.target.childId : undefined)],
+  ([list, focusId]) => {
     if (focusId && list.some((item) => item.id === focusId)) {
       activeTab.value = 'members'
       selectedId.value = focusId
@@ -75,17 +73,6 @@ watch(
       list.find((item) => item.waiting) ?? list.find((item) => item.running) ?? list.at(0)
 
     selectedId.value = next?.id ?? ''
-  },
-  { immediate: true },
-)
-
-watch(
-  () => (props.target.kind === 'subagents' ? props.target.childId : undefined),
-  (childId) => {
-    if (childId && items.value.some((item) => item.id === childId)) {
-      activeTab.value = 'members'
-      selectedId.value = childId
-    }
   },
   { immediate: true },
 )

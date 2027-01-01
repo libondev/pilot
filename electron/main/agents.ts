@@ -9,6 +9,7 @@ import {
   isAgentId,
   parseStoredAgentOverrides,
 } from '../../shared/agents/profile.js'
+import { markdownStem } from '../../shared/core/file-name.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { toggledOff } from '../../shared/settings/toggles.js'
@@ -16,7 +17,6 @@ import { parseAgentDocument, parseAgentInput, serializeAgentDocument } from './a
 import { broadcastToWindows } from './broadcast.js'
 import { builtinAgentsDir } from './builtin-assets.js'
 import { createMarkdownCatalog } from './markdown-catalog.js'
-import { markdownStem } from './markdown.js'
 import { currentSettings } from './settings-store.js'
 
 /**

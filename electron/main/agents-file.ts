@@ -10,9 +10,9 @@ import {
   parseAgentTools,
 } from '../../shared/agents/profile.js'
 import { isChatEffortLevel, parseModelValue } from '../../shared/chat/chat.js'
+import { markdownStem } from '../../shared/core/file-name.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { emitFrontmatter, parseFrontmatter } from './frontmatter.js'
-import { markdownStem } from './markdown.js'
 
 /**
  * The markdown file an agent is: YAML frontmatter for everything machine-readable, and the body for

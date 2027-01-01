@@ -89,9 +89,6 @@ export const registerSettings = () => {
   // A frozen prompt names the folder it was built for, so a different default folder makes every one
   // of them stale. The watcher reports a CLI or hand edit through this same callback.
   let previous = settings.get().value
-  let defaultDir = previous[settingsKeys.workspace.defaultDir]
-  let agentOverrides = JSON.stringify(previous[settingsKeys.agents.overrides] ?? null)
-  let squadOverrides = JSON.stringify(previous[settingsKeys.squads.overrides] ?? null)
 
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
@@ -104,24 +101,15 @@ export const registerSettings = () => {
       invalidatePromptInputs(changedKeys)
     }
 
-    const next = state.value[settingsKeys.workspace.defaultDir]
-
-    if (next !== defaultDir) {
-      defaultDir = next
+    if (changedKeys.includes(settingsKeys.workspace.defaultDir)) {
       clearContainerFrozenContext(defaultChatContainerId)
     }
 
-    const nextOverrides = JSON.stringify(state.value[settingsKeys.agents.overrides] ?? null)
-
-    if (nextOverrides !== agentOverrides) {
-      agentOverrides = nextOverrides
+    if (changedKeys.includes(settingsKeys.agents.overrides)) {
       broadcastToWindows(ipcChannels.agents.changed, null)
     }
 
-    const nextSquadOverrides = JSON.stringify(state.value[settingsKeys.squads.overrides] ?? null)
-
-    if (nextSquadOverrides !== squadOverrides) {
-      squadOverrides = nextSquadOverrides
+    if (changedKeys.includes(settingsKeys.squads.overrides)) {
       broadcastToWindows(ipcChannels.squads.changed, null)
     }
 

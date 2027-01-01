@@ -1,18 +1,12 @@
 import type { AgentRow } from '../../shared/agents/profile.js'
 import type { ChatAgentRef, ChatSubagentSummary } from '../../shared/chat/chat.js'
 import { isValidAgentRef } from '../../shared/chat/chat.js'
-import { escapeXmlAttr, escapeXmlText } from '../../shared/core/xml.js'
+import { escapeXmlText, formatXmlAttrs } from '../../shared/core/xml.js'
 
 const maxListedSubagents = 3
 
 const formatAttrs = (attrs: readonly [string, string | undefined][]) =>
-  attrs
-    .flatMap(([key, value]) =>
-      value === undefined || value === ''
-        ? []
-        : [`${key}="${escapeXmlAttr(value, { collapseNewlines: true })}"`],
-    )
-    .join(' ')
+  formatXmlAttrs(attrs, { collapseNewlines: true })
 
 const subagentStatusOf = (summary: ChatSubagentSummary): string => {
   if (summary.running) {

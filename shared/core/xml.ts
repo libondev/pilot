@@ -12,3 +12,16 @@ export const escapeXmlAttr = (
 
   return options?.apostrophe ? escaped.replaceAll("'", '&apos;') : escaped
 }
+
+/** Formats non-empty `[key, value]` pairs as XML attributes. */
+export const formatXmlAttrs = (
+  attrs: readonly [string, string | number | undefined][],
+  options?: { collapseNewlines?: boolean; apostrophe?: boolean },
+): string =>
+  attrs
+    .flatMap(([key, value]) =>
+      value === undefined || value === ''
+        ? []
+        : [`${key}="${escapeXmlAttr(String(value), options)}"`],
+    )
+    .join(' ')

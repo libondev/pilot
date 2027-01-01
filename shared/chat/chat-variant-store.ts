@@ -23,7 +23,6 @@ export type ReplySnapshot = {
   truncated?: boolean
   usage?: ChatUsage
   durationMs?: number
-  responseMs?: number
   ttftMs?: number
 }
 
@@ -50,7 +49,6 @@ export const parseSnapshot = (text: string): ReplySnapshot | undefined => {
         ? { usage: value.usage as ChatUsage }
         : {}),
       ...(typeof value.durationMs === 'number' ? { durationMs: value.durationMs } : {}),
-      ...(typeof value.responseMs === 'number' ? { responseMs: value.responseMs } : {}),
       ...(typeof value.ttftMs === 'number' ? { ttftMs: value.ttftMs } : {}),
     }
   } catch {
@@ -74,7 +72,6 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
     ...(row.truncated ? { truncated: true } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
-    ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
     ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
   }
 }
@@ -139,7 +136,7 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
          interrupted = ?, stopped = ?, truncated = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
          cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
-         duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
+         duration_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
          shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
        where id = ?`,
   ).run(
@@ -159,7 +156,6 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     usage?.context ? JSON.stringify(usage.context) : null,
     usage?.totals ? JSON.stringify(usage.totals) : null,
     snapshot.durationMs ?? null,
-    snapshot.responseMs ?? null,
     snapshot.ttftMs ?? null,
     snapshot.createdAt,
     meta.shownLen,

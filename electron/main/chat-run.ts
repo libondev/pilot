@@ -44,6 +44,7 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
+import { wireMessageOf } from '../../shared/chat/chat-wire.js'
 import {
   agentRefsOf,
   clampEffortLevel,
@@ -113,7 +114,6 @@ import {
   flushRunDeltas,
   isBeingViewed,
   listSubagentSummaries,
-  messageRefOf,
   refreshSession,
 } from './chat-broadcast.js'
 import {
@@ -387,7 +387,7 @@ const settle = (
     : undefined
 
   if (reply) {
-    emitMessages(session.id, [{ op: 'append', message: messageRefOf(reply) }])
+    emitMessages(session.id, [{ op: 'append', message: wireMessageOf(reply) }])
   } else if (run.replyId) {
     emitMessages(session.id, [{ op: 'remove', id: run.replyId }])
   }
@@ -857,8 +857,6 @@ const executeRun = async (
   let recordedText = 0
   // Last request whose provider reported a prompt; an aborted follow-up arrives with zero usage
   let measuredFinal: AssistantMessage | undefined
-  // The endpoint's time for every request, summed over this turn and over an earlier half it continues
-  let responseMs = run.resumeResponseMs ?? 0
   /** Seeded in `beginTurn` with the window's epoch clock; monotonic, since system time can move. */
   const turnStartedAt = run.startedPerf ?? performance.now()
   // Everything the turn took, tools and pauses between requests included
@@ -1960,11 +1958,6 @@ const executeRun = async (
       if (current.usage.imageOutput !== undefined) {
         totals.imageOutput = (totals.imageOutput ?? 0) + current.usage.imageOutput
       }
-      // Counted here, not where the reply ends: a failed request that still wrote output keeps its
-      // time, while a zero-output failure does not dilute the turn's fallback rate.
-      if (current.usage.output > 0) {
-        responseMs += Math.round(performance.now() - requestedAt)
-      }
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
@@ -2155,7 +2148,6 @@ const executeRun = async (
     earlierTranscript,
     turn,
     durationMs,
-    responseMs,
     ttftMs,
     measuredFinal,
     totals,
@@ -2218,7 +2210,7 @@ export const beginTurn = (
     const prompt = session.messages.at(-1)
 
     if (prompt?.role === 'user') {
-      emitMessages(session.id, [{ op: 'append', message: messageRefOf(prompt) }])
+      emitMessages(session.id, [{ op: 'append', message: wireMessageOf(prompt) }])
     }
   }
 

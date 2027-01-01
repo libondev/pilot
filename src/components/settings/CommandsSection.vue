@@ -4,7 +4,7 @@ import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
-import { appActions } from '../../actions/index.js'
+import { actionDescription, appActions } from '../../actions/index.js'
 import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
 import { setBuiltinResourceEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
@@ -54,13 +54,6 @@ const descriptionOf = (command: CommandRow) => {
   return actionNames.has(command.name) ? `${text} · ${t('settings.commands.shadowed')}` : text
 }
 
-/** Actions are code, so their copy comes from the catalog rather than a file. */
-const actionDescription = (name: string) => {
-  const key = `chat.action.${name}`
-
-  return te(key) ? t(key) : ''
-}
-
 const term = computed(() => query.value.trim())
 
 function filterByScore<T>(items: readonly T[], fieldsOf: (item: T) => readonly string[]) {
@@ -79,7 +72,7 @@ function filterByScore<T>(items: readonly T[], fieldsOf: (item: T) => readonly s
 }
 
 const actionMatches = computed(() =>
-  filterByScore(appActions, (action) => [action.name, actionDescription(action.name)]),
+  filterByScore(appActions, (action) => [action.name, actionDescription(action.name, te, t)]),
 )
 
 // One box filters the whole page; a source matches through the names it holds rather than its path.
@@ -202,7 +195,7 @@ const sourceMetaOf = (path: string) => {
           v-for="action in actionMatches"
           :key="action.name"
           :label="`/${action.name}`"
-          :description="actionDescription(action.name)"
+          :description="actionDescription(action.name, te, t)"
           :label-class="
             isActionEnabled(action.name) ? '' : 'line-through text-foreground-secondary'
           "

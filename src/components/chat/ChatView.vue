@@ -48,7 +48,6 @@ import { useChatFind } from '../../composables/chat/use-chat-find.js'
 import { useHistoryMessages } from '../../composables/chat/use-history-messages.js'
 import { useReplyActions } from '../../composables/chat/use-reply-actions.js'
 import { useSubagents } from '../../composables/chat/use-subagents.js'
-import { appSettings } from '../../composables/use-app-settings.js'
 import { useConnectionDisplay } from '../../composables/use-connection-display.js'
 import { connectionOverviewOf, ensureConnection } from '../../composables/use-connections.js'
 import { useMessageTime } from '../../composables/use-message-time.js'
@@ -84,7 +83,6 @@ const {
   loadingEarlier: chatLoadingEarlier,
   error: chatError,
   draft: isDraft,
-  editing: composerEditing,
 } = chat
 
 const { items: subagents } = useSubagents(
@@ -620,7 +618,6 @@ provideChatRowContext({
   lastReplyId,
   streaming: chatStreaming,
   writable: isWritable,
-  editing: composerEditing,
   switchingVariant,
   continuing,
   regenerating,
@@ -940,7 +937,6 @@ onBeforeUnmount(() => {
         ref="findBarRef"
         v-model:query="chatFind.query.value"
         v-model:case-sensitive="chatFind.caseSensitive.value"
-        :open="chatFind.open.value"
         :match-count="chatFind.matchCount.value"
         :active-index="chatFind.activeIndex.value"
         :has-earlier="hasEarlier"

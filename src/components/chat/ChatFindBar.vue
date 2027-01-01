@@ -12,7 +12,6 @@ const query = defineModel<string>('query', { required: true })
 const caseSensitive = defineModel<boolean>('caseSensitive', { required: true })
 
 const props = defineProps<{
-  open: boolean
   matchCount: number
   activeIndex: number
   hasEarlier: boolean
@@ -75,12 +74,10 @@ const focusInput = () => {
 onMounted(focusInput)
 
 useHotkey('F3', () => emit('next'), {
-  enabled: () => props.open,
   ignoreDefaultPrevented: true,
 })
 
 useHotkey('Shift+F3', () => emit('prev'), {
-  enabled: () => props.open,
   ignoreDefaultPrevented: true,
 })
 
@@ -89,7 +86,6 @@ defineExpose({ focusInput })
 
 <template>
   <div
-    v-if="open"
     data-press-ok
     role="search"
     class="chat-find-bar absolute top-2 end-4 z-10 flex items-center gap-1 rounded-lg border bg-background-100/95 p-1 shadow-md backdrop-blur-sm"

@@ -11,7 +11,6 @@ export interface ChatRowContext {
   lastReplyId: ComputedRef<string | undefined>
   streaming: Readonly<Ref<boolean>>
   writable: ComputedRef<boolean>
-  editing: Readonly<Ref<boolean>>
   switchingVariant: Readonly<Ref<boolean>>
   continuing: Readonly<Ref<boolean>>
   regenerating: Readonly<Ref<boolean>>

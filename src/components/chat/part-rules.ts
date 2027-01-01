@@ -134,12 +134,10 @@ export const sourcesOfParts = (parts: readonly ChatPart[]): ChatSource[] => {
  * appended. */
 type PartBlock =
   | { kind: 'part'; key: string; entry: PartEntry }
-  | { kind: 'steps'; key: string; entries: PartEntry[]; live: boolean }
+  | { kind: 'steps'; key: string; entries: PartEntry[] }
   | { kind: 'gallery'; key: string; entries: PartEntry[] }
 
 type GroupOptions = {
-  /** A batch that ends on this part is still in flight. */
-  liveId: string
   approval?: ChatApprovalPause
   streaming?: boolean
 }
@@ -167,7 +165,6 @@ export const groupParts = (parts: readonly ChatPart[], options: GroupOptions): P
             kind: 'steps',
             key: `steps:${first.part.id}`,
             entries: run,
-            live: run.at(-1)?.part.id === options.liveId,
           }
         : { kind: 'part', key: `part:${first.part.id}`, entry: first },
     )

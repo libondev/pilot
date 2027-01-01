@@ -187,7 +187,6 @@ const messageOf = (row: MessageRow): ChatMessage => {
       ? { model: { providerId: row.provider_id, modelId: row.model_id } }
       : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
-    ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
     ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
     ...(row.role === 'assistant'
       ? { variantIndex: row.variant_index, variantCount: row.variant_count }
@@ -497,7 +496,6 @@ type NewMessage = {
   usage?: ChatUsage
   model?: ChatModelRef
   durationMs?: number
-  responseMs?: number
   ttftMs?: number
   interrupted?: boolean
   stopped?: boolean
@@ -529,7 +527,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
   db.prepare(
     `insert into messages (${messagesColumns}, parts_len, shown_len, toc_preview, image_count, tool_call_count)
      values (?, ?, (select coalesce(max(seq), 0) + 1 from messages where session_id = ?),
-             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(length(?), 0), ?, ?, ?, ?)`,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(length(?), 0), ?, ?, ?, ?)`,
   ).run(
     message.id,
     message.sessionId,
@@ -550,7 +548,6 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
     message.usage?.context ? JSON.stringify(message.usage.context) : null,
     message.usage?.totals ? JSON.stringify(message.usage.totals) : null,
     message.durationMs ?? null,
-    message.responseMs ?? null,
     message.ttftMs ?? null,
     message.finished === false ? 0 : 1,
     message.variantIndex ?? 0,
@@ -570,7 +567,7 @@ const insertMessage = (db: DatabaseSync, message: NewMessage) => {
 
 const messageColumns = `id, seq, role, provider_id, model_id, parts, display, created_at, error, interrupted, stopped,
   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
-  total_tokens, context_breakdown, usage_totals, duration_ms, response_ms, ttft_ms,
+  total_tokens, context_breakdown, usage_totals, duration_ms, ttft_ms,
   variant_index, variant_count, truncated`
 
 // parts_len is a stored column, so the check never reads the parts text or its overflow pages.
@@ -2049,7 +2046,7 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
     }
     const insert = db.prepare(
       `insert into messages (${messagesColumns}, shown_len, toc_preview, image_count, tool_call_count)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     // The copy keeps the part ids its parts JSON names, so only the message id has to change
     const copyImages = db.prepare(
@@ -2086,7 +2083,6 @@ export const duplicateSession = (input: DuplicateSessionInput): DuplicateSession
         row.context_breakdown,
         row.usage_totals,
         row.duration_ms,
-        row.response_ms,
         row.ttft_ms,
         1,
         row.variant_index,
@@ -2160,7 +2156,6 @@ export type ChatArchive = {
     truncated?: boolean
     usage?: ChatUsage
     durationMs?: number
-    responseMs?: number
     ttftMs?: number
     variantIndex: number
     variantCount: number
@@ -2340,7 +2335,6 @@ export const exportChatSession = (sessionId: string): ChatArchive => {
       ...(row.truncated ? { truncated: true } : {}),
       ...(usage ? { usage } : {}),
       ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
-      ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
       ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
       variantIndex: row.variant_index,
       variantCount: row.variant_count,
@@ -2592,7 +2586,6 @@ export const importChatSession = (archive: ChatArchive, fallbackTitle: string): 
           ? { model: { providerId: message.providerId, modelId: message.modelId } }
           : {}),
         ...(typeof message.durationMs === 'number' ? { durationMs: message.durationMs } : {}),
-        ...(typeof message.responseMs === 'number' ? { responseMs: message.responseMs } : {}),
         ...(typeof message.ttftMs === 'number' ? { ttftMs: message.ttftMs } : {}),
         variantIndex: Math.max(0, message.variantIndex),
         variantCount: Math.max(1, message.variantCount),
@@ -2732,7 +2725,7 @@ export const beginRegenerateRun = (input: { sessionId: string; runId: string; ow
       `update messages set parts = null, parts_len = 0, transcript = null, error = null, interrupted = 0,
            stopped = 0, truncated = 0, input_tokens = null, output_tokens = null, cache_read_tokens = null,
            cache_write_tokens = null, total_tokens = null, context_breakdown = null,
-           usage_totals = null, duration_ms = null, response_ms = null, ttft_ms = null, finished = 0,
+           usage_totals = null, duration_ms = null, ttft_ms = null, finished = 0,
            shown_len = 128, toc_preview = null, image_count = 0, tool_call_count = 0,
            created_at = ?, variant_index = ?, variant_count = ?,
            provider_id = (select provider_id from sessions where id = ?),
@@ -2785,12 +2778,11 @@ export const beginContinueRun = (input: { sessionId: string; runId: string; owne
 
     touchSession(db, sessionId)
 
-    // So the reply keeps one set of totals, one rate and one duration across both halves of its text
+    // So the reply keeps one set of totals and one duration across both halves of its text
     return {
       replyId: last.id,
       parts: parseChatParts(last.parts) ?? [],
       usage: usageOf(last),
-      ...(typeof last.response_ms === 'number' ? { responseMs: last.response_ms } : {}),
       ...(typeof last.duration_ms === 'number' ? { durationMs: last.duration_ms } : {}),
     }
   })
@@ -3062,7 +3054,6 @@ type FinishRunInput = {
   error?: string
   usage?: ChatUsage
   durationMs?: number
-  responseMs?: number
   ttftMs?: number
   outcome: RunOutcome
   /** The model hit its output token limit mid-reply. */
@@ -3100,7 +3091,7 @@ export const finishRun = (input: FinishRunInput) =>
              truncated = ?,
              input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
              total_tokens = ?, context_breakdown = ?, usage_totals = ?, duration_ms = ?,
-             response_ms = ?, ttft_ms = ?, finished = 1,
+             ttft_ms = ?, finished = 1,
              shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
            where id = ? and session_id = ?`,
       ).run(
@@ -3118,7 +3109,6 @@ export const finishRun = (input: FinishRunInput) =>
         input.usage?.context ? JSON.stringify(input.usage.context) : null,
         input.usage?.totals ? JSON.stringify(input.usage.totals) : null,
         input.durationMs ?? null,
-        input.responseMs ?? null,
         input.ttftMs ?? null,
         meta.shownLen,
         meta.tocPreview,

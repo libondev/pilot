@@ -24,10 +24,11 @@ const props = withDefaults(
     /** The last message seq the conversation held when that update was rendered. */
     promptUpdateSeq?: number | null
     compaction?: ChatContextCompaction
-    height?: number
   }>(),
-  { systemPromptTokens: 0, promptUpdate: null, promptUpdateSeq: null, height: 140 },
+  { systemPromptTokens: 0, promptUpdate: null, promptUpdateSeq: null },
 )
+
+const chartHeight = 140
 
 const { t, n } = useI18n()
 
@@ -542,7 +543,7 @@ watch(chartData, () => {
 
 <template>
   <div class="flex flex-col gap-2">
-    <div v-show="hasData" class="relative w-full border-b" :style="{ height: `${height}px` }">
+    <div v-show="hasData" class="relative w-full border-b" :style="{ height: `${chartHeight}px` }">
       <div ref="chartEl" class="size-full" @pointerleave="hovered = null"></div>
 
       <div

@@ -8,7 +8,6 @@ import {
   maxChatImages,
   maxChatImagesTotalBytes,
 } from '../../shared/chat/chat.js'
-import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { readToolConcurrency } from '../../shared/tools/tool-limits.js'
 import { currentSettings } from './settings-store.js'
@@ -40,17 +39,8 @@ export type PlannedCall = {
 export const toolConcurrencyLimit = () =>
   readToolConcurrency(currentSettings()[settingsKeys.tools.maxConcurrency])
 
-/** Runs the items with at most `limit` in flight; each writes its own result, so order is the caller's. */
-export const runLimited = async <T>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<void>,
-) => {
-  await mapWithConcurrency(items, limit, (item) => run(item))
-}
-
 /**
- * For calls that arrive one at a time: `runLimited` needs the whole list up front, which a script's
+ * For calls that arrive one at a time: `mapWithConcurrency` needs the whole list up front, which a script's
  * calls do not give us. The release it hands back is idempotent so a caller can free the slot in a
  * `finally` without racing the abort it caught.
  */

@@ -32,8 +32,6 @@ const removeDescription = (row: AgentRow) =>
 
 const builtinToggleLabel = (row: AgentRow) =>
   t('settings.agents.builtinToggle', { name: nameOf(row) })
-
-const editLabel = () => t('settings.agents.edit')
 </script>
 
 <template>
@@ -56,7 +54,7 @@ const editLabel = () => t('settings.agents.edit')
     builtin-toggle-key="agentToggles"
     :is-builtin-enabled="isBuiltinAgentEnabled"
     :builtin-toggle-label="builtinToggleLabel"
-    :edit-label="editLabel"
+    :edit-label="t('settings.agents.edit')"
   >
     <template #before-list>
       <div class="divide-y rounded-lg border bg-background-100">

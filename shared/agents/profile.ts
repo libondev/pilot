@@ -163,10 +163,10 @@ export const parseAgentSkillNames = (value: unknown): string[] => {
 const isOverrideText = (value: unknown, limit: number): value is string =>
   typeof value === 'string' && value.length <= limit
 
-const isOverrideModel = (value: unknown): value is string =>
+export const isOverrideModel = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 200 && (!value || parseModelValue(value) !== null)
 
-const isOverrideEffort = (value: unknown): value is ChatEffortLevel | '' =>
+export const isOverrideEffort = (value: unknown): value is ChatEffortLevel | '' =>
   value === '' || isChatEffortLevel(value)
 
 const parseStoredProfile = (value: unknown): Partial<AgentProfile> | null => {
