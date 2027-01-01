@@ -52,7 +52,12 @@ const overview = computed(() =>
 const connection = computed(() => overview.value?.connection)
 const state = computed(() => overview.value?.state ?? { state: 'unknown' as const })
 
-const visible = computed(() => remoteConnectionId.value !== null && overview.value !== undefined)
+const visible = computed(
+  () =>
+    remoteConnectionId.value !== null &&
+    overview.value !== undefined &&
+    overview.value.state.state !== 'unknown',
+)
 
 const statusKey = computed(() => {
   if (!connection.value) {

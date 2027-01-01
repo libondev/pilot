@@ -489,26 +489,25 @@ const menuOptions = computed<ListOptionEntry[]>(() => {
     }
 
     if (remoteConnection && remoteOverview) {
-      if (remoteConnection.kind === 'codespace') {
-        const stopped =
-          remoteOverview.state.state === 'unavailable' &&
-          remoteOverview.state.reason === 'codespace_stopped'
+      const state = remoteOverview.state
+      const live = state.state === 'ready' || state.state === 'connecting'
 
-        entries.push(
-          stopped
-            ? {
-                label: t('chat.codespace.start'),
-                value: 'start-codespace',
-                icon: markRaw(ITablerPower),
-              }
-            : {
-                label: t('chat.connection.stopCodespace'),
-                value: 'stop-codespace',
-                icon: markRaw(ITablerPlayerStop),
-                variant: 'warning',
-              },
-        )
-      } else if (remoteOverview.state.state !== 'disconnected') {
+      if (remoteConnection.kind === 'codespace') {
+        if (state.state === 'unavailable' && state.reason === 'codespace_stopped') {
+          entries.push({
+            label: t('chat.codespace.start'),
+            value: 'start-codespace',
+            icon: markRaw(ITablerPower),
+          })
+        } else if (live) {
+          entries.push({
+            label: t('chat.connection.stopCodespace'),
+            value: 'stop-codespace',
+            icon: markRaw(ITablerPlayerStop),
+            variant: 'warning',
+          })
+        }
+      } else if (live) {
         entries.push({
           label: t('chat.connection.disconnect'),
           value: 'disconnect',
