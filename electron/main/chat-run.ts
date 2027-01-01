@@ -1,6 +1,7 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
   ChatAgentRef,
+  ChatFileChange,
   ChatImage,
   ChatMessage,
   ChatPart,
@@ -277,6 +278,7 @@ type ChatRunHooks = {
   createSubagentHost: (input: SubagentHostFactoryInput) => SubagentHost
   postSharedBoard: (input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>
   onChildSettled: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void
+  takeChildChanges?: (parentId: string) => ChatFileChange[]
 }
 
 let runHooks: ChatRunHooks | undefined
@@ -2141,6 +2143,9 @@ const executeRun = async (
     droppedImages: outputImages.dropped,
     hookCtx: () => hookCtx(id, controller.signal, roots, cwd, session.effort),
     isViewed: () => isBeingViewed(id),
+    takeChildChanges: !session.parentSessionId
+      ? () => runHooks?.takeChildChanges?.(session.id) ?? []
+      : undefined,
     settle,
   })
 

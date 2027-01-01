@@ -575,3 +575,49 @@ describe('agent reference parts', () => {
     expect(messageShownSizeOf(message)).toBeGreaterThan(128 + 'check it'.length)
   })
 })
+
+describe('changes part checkpoint provenance', () => {
+  it('keeps valid sessionId and seq on file changes and rejects invalid types', () => {
+    const valid = {
+      id: 'changes',
+      type: 'changes' as const,
+      seq: 1,
+      files: [
+        {
+          path: '/repo/a.ts',
+          status: 'modified' as const,
+          added: 3,
+          removed: 1,
+          sessionId: 'child-1',
+          seq: 2,
+        },
+        {
+          path: '/repo/b.ts',
+          status: 'created' as const,
+        },
+      ],
+    }
+
+    expect(parseChatParts(JSON.stringify([valid]))).toEqual([valid])
+    expect(
+      parseChatParts(
+        JSON.stringify([
+          {
+            ...valid,
+            files: [{ path: '/repo/a.ts', status: 'modified', sessionId: 123 }],
+          },
+        ]),
+      ),
+    ).toEqual([])
+    expect(
+      parseChatParts(
+        JSON.stringify([
+          {
+            ...valid,
+            files: [{ path: '/repo/a.ts', status: 'modified', seq: '2' }],
+          },
+        ]),
+      ),
+    ).toEqual([])
+  })
+})

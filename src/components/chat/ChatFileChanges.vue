@@ -65,8 +65,8 @@ const markClass: Record<ChatFileChange['status'], string> = {
 const open = (file: ChatFileChange) => {
   panel.open({
     kind: 'turn-diff',
-    sessionId: sessionId.value,
-    seq: props.seq,
+    sessionId: file.sessionId ?? sessionId.value,
+    seq: file.seq ?? props.seq,
     path: file.path,
   })
 }

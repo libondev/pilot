@@ -10,10 +10,12 @@ import { provideChatSession } from '../../contexts/chat-session.js'
 import { provideChatTranscript } from '../../contexts/chat-transcript.js'
 import { errorText } from '../../i18n/errors.js'
 import ChatComposer from '../chat/ChatComposer.vue'
+import ChatFileChanges from '../chat/ChatFileChanges.vue'
 import ChatHistoryMessage from '../chat/ChatHistoryMessage.vue'
 import ChatLiveTail from '../chat/ChatLiveTail.vue'
 import ChatOverlayLayout from '../chat/ChatOverlayLayout.vue'
 import ChatRunPanels from '../chat/ChatRunPanels.vue'
+import { changesFor, changesSeqOf } from '../chat/message-capabilities.js'
 
 /** One subagent's conversation: the main chat's transcript and composer on a secondary session. */
 
@@ -96,6 +98,10 @@ const send = (
 
       <template #item="{ item }">
         <ChatHistoryMessage :message="item">
+          <template v-if="item.role === 'assistant' && changesFor(item).length" #reply-after>
+            <ChatFileChanges class="mbs-1" :files="changesFor(item)" :seq="changesSeqOf(item)" />
+          </template>
+
           <template v-if="item.id === continuableId" #reply-footer>
             <PButton size="xxs" variant="ghost" @click="chat.continueReply()">
               <template #prefix>

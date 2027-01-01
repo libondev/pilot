@@ -210,6 +210,119 @@ describe('finishing a turn', () => {
     expect(mocks.saveReplyParts).toHaveBeenCalledWith('run-1', getParts())
   })
 
+  it('writes child changes when direct commitTurn is empty', async () => {
+    const childChanged: ChatFileChange[] = [
+      {
+        path: 'src/worker.ts',
+        status: 'created',
+        added: 10,
+        removed: 0,
+        sessionId: 'child-1',
+        seq: 1,
+      },
+    ]
+    const { input, getParts } = makeInput({
+      turn: { sessionId: 'session-1', seq: 3, files: new Map(), touched: new Map() } as never,
+      takeChildChanges: () => childChanged,
+    })
+
+    await finishTurn(input)
+
+    expect(getParts()).toEqual([{ id: 'changes', type: 'changes', seq: 3, files: childChanged }])
+    expect(mocks.saveReplyParts).toHaveBeenCalledWith('run-1', getParts())
+  })
+
+  it('keeps the earliest checkpoint provenance and sums counts when merging direct and child changes', async () => {
+    mocks.commitTurn.mockResolvedValueOnce([
+      { path: 'src/shared.ts', status: 'modified', added: 2, removed: 1 },
+    ])
+    const { input, getParts } = makeInput({
+      turn: { sessionId: 'session-1', seq: 5, files: new Map(), touched: new Map() } as never,
+      takeChildChanges: () => [
+        {
+          path: 'src/shared.ts',
+          status: 'modified',
+          added: 4,
+          removed: 2,
+          sessionId: 'child-1',
+          seq: 1,
+        },
+        {
+          path: 'src/child-only.ts',
+          status: 'created',
+          added: 5,
+          removed: 0,
+          sessionId: 'child-1',
+          seq: 1,
+        },
+      ],
+    })
+
+    await finishTurn(input)
+
+    expect(getParts()).toEqual([
+      {
+        id: 'changes',
+        type: 'changes',
+        seq: 5,
+        files: [
+          { path: 'src/shared.ts', status: 'modified', added: 6, removed: 3 },
+          {
+            path: 'src/child-only.ts',
+            status: 'created',
+            added: 5,
+            removed: 0,
+            sessionId: 'child-1',
+            seq: 1,
+          },
+        ],
+      },
+    ])
+
+    mocks.commitTurn.mockResolvedValueOnce([])
+    const second = makeInput({
+      turn: { sessionId: 'session-1', seq: 6, files: new Map(), touched: new Map() } as never,
+      takeChildChanges: () => [
+        {
+          path: 'src/a.ts',
+          status: 'modified',
+          added: 1,
+          removed: 0,
+          sessionId: 'child-first',
+          seq: 1,
+        },
+        {
+          path: 'src/a.ts',
+          status: 'modified',
+          added: 3,
+          removed: 1,
+          sessionId: 'child-second',
+          seq: 2,
+        },
+      ],
+    })
+
+    await finishTurn(second.input)
+
+    expect(second.getParts()).toEqual([
+      {
+        id: 'changes',
+        type: 'changes',
+        seq: 6,
+        files: [
+          {
+            path: 'src/a.ts',
+            status: 'modified',
+            added: 4,
+            removed: 1,
+            sessionId: 'child-first',
+            seq: 1,
+          },
+        ],
+      },
+    ])
+  })
+
   it('closes an unanswered tool call with a placeholder result in the transcript', async () => {
     const closed: ChatPart[] = [
       { id: 'call-1', type: 'tool', name: 'bash', input: '{}', output: 'oops', isError: true },

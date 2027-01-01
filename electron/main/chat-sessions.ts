@@ -1507,6 +1507,7 @@ export const registerChatSessions = () => {
       return outcome
     },
     onChildSettled: (session, outcome) => subagentManager.recordSettled(session, outcome),
+    takeChildChanges: (parentId) => subagentManager.takePendingChanges(parentId),
   })
   setCascadeAbort((id) => {
     subagentManager.clearPending(id)

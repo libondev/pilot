@@ -1,6 +1,7 @@
 import type { Agent } from '../../shared/agents/profile.js'
 import type {
   ChatEffortLevel,
+  ChatFileChange,
   ChatSession,
   ChatSubagentSummary,
   SharedBoardOutcome,
@@ -91,6 +92,38 @@ const buildBackgroundReportPrompt = (
   return { prompt, display }
 }
 
+const extractLatestChanges = (child: ChatSession): ChatFileChange[] => {
+  const messages = child.messages
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]!
+
+    if (message.role !== 'assistant') {
+      continue
+    }
+
+    const parts = message.parts
+
+    if (parts) {
+      for (let j = parts.length - 1; j >= 0; j -= 1) {
+        const part = parts[j]!
+
+        if (part.type === 'changes') {
+          return part.files.map((file) => ({
+            ...file,
+            sessionId: file.sessionId ?? child.id,
+            seq: file.seq ?? part.seq,
+          }))
+        }
+      }
+    }
+
+    return []
+  }
+
+  return []
+}
+
 const extractResult = (
   child: ChatSession,
   fallbackStatus: 'done' | 'error' | 'aborted',
@@ -163,11 +196,57 @@ const buildChildToolSnapshot = (agent: Agent): AgentToolSnapshot => {
   return snapshot
 }
 
+type SettledBackground = {
+  result: SubagentSpawnResult
+  changes: ChatFileChange[]
+}
+
 export const createSubagentManager = (deps: SubagentManagerDeps) => {
   const pendingBgByParent = new Map<string, Set<string>>()
-  const settledBgByParent = new Map<string, Map<string, SubagentSpawnResult>>()
+  const settledBgByParent = new Map<string, Map<string, SettledBackground>>()
+  const readyChangesByParent = new Map<string, ChatFileChange[]>()
+  const boardReportedByParent = new Map<string, Set<string>>()
   const parentWatchers = new Map<string, () => void>()
   const flushingParents = new Set<string>()
+
+  const pushReadyChanges = (parentId: string, changes: readonly ChatFileChange[]) => {
+    if (!changes.length) {
+      return
+    }
+
+    let list = readyChangesByParent.get(parentId)
+
+    if (!list) {
+      list = []
+      readyChangesByParent.set(parentId, list)
+    }
+
+    list.push(...changes)
+  }
+
+  const promoteSettledChanges = (parentId: string, childId: string): boolean => {
+    const entry = settledBgByParent.get(parentId)?.get(childId)
+
+    if (!entry?.changes.length) {
+      return false
+    }
+
+    pushReadyChanges(parentId, entry.changes)
+
+    return true
+  }
+
+  const takePendingChanges = (parentId: string): ChatFileChange[] => {
+    const changes = readyChangesByParent.get(parentId)
+
+    if (!changes) {
+      return []
+    }
+
+    readyChangesByParent.delete(parentId)
+
+    return changes
+  }
 
   const dropParentWatcher = (parentId: string) => {
     const stop = parentWatchers.get(parentId)
@@ -181,6 +260,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   const clearPending = (parentId: string) => {
     pendingBgByParent.delete(parentId)
     settledBgByParent.delete(parentId)
+    readyChangesByParent.delete(parentId)
+    boardReportedByParent.delete(parentId)
     dropParentWatcher(parentId)
   }
 
@@ -200,13 +281,18 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
       return
     }
 
-    const results = [...settled.values()]
+    const entries = [...settled.values()]
+    const results = entries.map((entry) => entry.result)
     const remainingRunning = pending ? [...pending].filter((childId) => isBusy(childId)).length : 0
 
     settledBgByParent.delete(parentId)
 
     if (!pending?.size) {
       dropParentWatcher(parentId)
+    }
+
+    for (const entry of entries) {
+      pushReadyChanges(parentId, entry.changes)
     }
 
     const { prompt, display } = buildBackgroundReportPrompt(results, remainingRunning)
@@ -281,6 +367,16 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
       }
     }
 
+    const boardReported = boardReportedByParent.get(parentId)
+
+    if (boardReported) {
+      boardReported.delete(childId)
+
+      if (!boardReported.size) {
+        boardReportedByParent.delete(parentId)
+      }
+    }
+
     if (!pendingBgByParent.get(parentId)?.size && !settledBgByParent.get(parentId)?.size) {
       dropParentWatcher(parentId)
     }
@@ -304,6 +400,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     const child = assertChildOf(parentSessionId, childId)
 
     if (!isBusy(childId)) {
+      promoteSettledChanges(parentSessionId, childId)
       untrackBackground(parentSessionId, childId)
 
       return extractResult(child, 'done')
@@ -369,9 +466,17 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
       }
     }
 
+    const promoted = promoteSettledChanges(parentSessionId, childId)
+
     untrackBackground(parentSessionId, childId)
 
-    return extractResult(assertChildOf(parentSessionId, childId), outcome)
+    const latestChild = assertChildOf(parentSessionId, childId)
+
+    if (!promoted) {
+      pushReadyChanges(parentSessionId, extractLatestChanges(latestChild))
+    }
+
+    return extractResult(latestChild, outcome)
   }
 
   const forParent = (input: SubagentHostFactoryInput): SubagentHost => {
@@ -547,6 +652,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           )
         }
 
+        promoteSettledChanges(parent.id, child.id)
         untrackBackground(parent.id, child.id)
 
         // Use send() so a concurrent race hits claimRun's busy error instead of silently queueing,
@@ -586,6 +692,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         const child = assertChildOf(parent.id, childId)
 
         if (!isBusy(childId)) {
+          promoteSettledChanges(parent.id, childId)
           untrackBackground(parent.id, childId)
         }
 
@@ -688,15 +795,28 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
       })
     }
 
+    const boardReported = boardReportedByParent.get(parentId)
+    const wasBoardReported = boardReported?.delete(child.id) ?? false
+
+    if (wasBoardReported && !boardReported!.size) {
+      boardReportedByParent.delete(parentId)
+    }
+
     const pending = pendingBgByParent.get(parentId)
+    const wasPending = pending?.delete(child.id) ?? false
 
-    if (pending?.has(child.id)) {
-      pending.delete(child.id)
+    if (wasPending && !pending!.size) {
+      pendingBgByParent.delete(parentId)
+    }
 
-      if (!pending.size) {
-        pendingBgByParent.delete(parentId)
-      }
+    const latestChanges =
+      wasBoardReported || (wasPending && outcome !== 'aborted') ? extractLatestChanges(child) : []
 
+    if (wasBoardReported) {
+      pushReadyChanges(parentId, latestChanges)
+    }
+
+    if (wasPending) {
       if (outcome !== 'aborted') {
         let settled = settledBgByParent.get(parentId)
 
@@ -705,7 +825,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           settledBgByParent.set(parentId, settled)
         }
 
-        settled.set(child.id, result)
+        settled.set(child.id, { result, changes: latestChanges })
       }
 
       ensureParentWatcher(parentId)
@@ -724,8 +844,22 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     untrackChild: (parentId: string, childId: string) => untrackBackground(parentId, childId),
     isTracked: (parentId: string, childId: string) =>
       Boolean(pendingBgByParent.get(parentId)?.has(childId)),
-    markReportedByBoard: (parentId: string, childId: string) =>
-      untrackBackground(parentId, childId),
+    markReportedByBoard: (parentId: string, childId: string) => {
+      promoteSettledChanges(parentId, childId)
+      untrackBackground(parentId, childId)
+
+      if (isBusy(childId)) {
+        let reported = boardReportedByParent.get(parentId)
+
+        if (!reported) {
+          reported = new Set()
+          boardReportedByParent.set(parentId, reported)
+        }
+
+        reported.add(childId)
+      }
+    },
+    takePendingChanges,
     clearPending,
   }
 }

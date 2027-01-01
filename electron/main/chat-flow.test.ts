@@ -1,5 +1,5 @@
 import type { ChatSessionState } from '../../shared/chat/chat.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
@@ -52,6 +52,12 @@ const h = vi.hoisted(() => {
       name: string
       description: string
       parameters: Record<string, unknown>
+    }[],
+    extraTools: [] as {
+      name: string
+      description: string
+      parameters: Record<string, unknown>
+      execute: (...args: unknown[]) => Promise<unknown>
     }[],
     toolCalls: [] as { frozen?: readonly string[]; exclude: string[]; shared: boolean }[],
     promptDigests: {
@@ -199,6 +205,7 @@ vi.mock('./tools/index.js', () => {
       ['ask_user', askTool],
       ['bash', bashTool],
       ['slow', slowTool],
+      ...h.extraTools.map((tool) => [tool.name, tool] as const),
     ])
 
     if (host?.subagents) {
@@ -793,6 +800,7 @@ beforeEach(() => {
   h.openTurn = null
   h.promptUpdate = null
   h.toolAdditions = []
+  h.extraTools = []
   h.toolCalls.length = 0
   h.promptDigests = {
     custom: 'c',
@@ -3738,5 +3746,118 @@ describe('chat run flow', () => {
     const kept = (await invoke('chat:get', id, 1)) as ChatSessionState
     expect(kept.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4])
     expect(kept.session.history.hasEarlier).toBe(false)
+  })
+
+  it('aggregates delegated squad worker file changes onto the root reply with child checkpoint provenance', async () => {
+    const id = nextSessionId()
+    const targetFile = join(h.home, 'worker-edited.txt')
+    writeFileSync(targetFile, 'line 1\nline 2\n', 'utf8')
+
+    h.extraTools.push({
+      name: 'write',
+      description: '',
+      parameters: {},
+      execute: async (_callId: unknown, args: unknown) => {
+        const { path, content } = args as { path: string; content: string }
+        writeFileSync(path, content, 'utf8')
+
+        return { content: [{ type: 'text', text: 'written' }] }
+      },
+    })
+
+    let leaderCalls = 0
+    let workerCalls = 0
+
+    h.scriptFor = (options) => {
+      if (options.sessionId === id) {
+        leaderCalls += 1
+
+        if (leaderCalls === 1) {
+          return toolScript({
+            id: 'call-delegate-worker',
+            name: 'delegate',
+            arguments: { agent: 'worker', prompt: `Update ${targetFile}`, background: false },
+          })()
+        }
+
+        return textStream('Worker finished editing the file.')()
+      }
+
+      workerCalls += 1
+
+      if (workerCalls === 1) {
+        return toolScript({
+          id: 'call-worker-write',
+          name: 'write',
+          arguments: { path: targetFile, content: 'line 1\nline 2 updated\nline 3\n' },
+        })()
+      }
+
+      return textStream('Updated the file.')()
+    }
+
+    await startSession(id, 'Update the file with the squad', 'dev-team')
+
+    await waitFor(async () => {
+      const children = (await invoke('chat:listSubagents', id)) as {
+        id: string
+        agentId: string
+      }[]
+      const spawnedWorker = children.find((child) => child.agentId === 'worker')
+
+      if (!spawnedWorker) {
+        return false
+      }
+
+      const workerState = await stateOf(spawnedWorker.id)
+
+      if (workerState?.approval?.requestId) {
+        await invoke('chat:answerApproval', workerState.approval.requestId, 'approved', false)
+      }
+
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(id) &&
+        state?.session.messages.at(-1)?.content === 'Worker finished editing the file.'
+      )
+    })
+
+    const children = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      agentId: string
+    }[]
+    const worker = children.find((child) => child.agentId === 'worker')
+
+    expect(worker).toBeDefined()
+
+    const rootState = (await stateOf(id))!
+    const changesPart = rootState.session.messages
+      .flatMap((message) => message.parts ?? [])
+      .find((part) => part.type === 'changes')
+
+    expect(changesPart).toMatchObject({
+      type: 'changes',
+      files: [
+        {
+          path: targetFile,
+          status: 'modified',
+          added: 2,
+          removed: 1,
+          sessionId: worker!.id,
+          seq: 1,
+        },
+      ],
+    })
+
+    const before = (await invoke('chat:turnBefore', worker!.id, 1, targetFile)) as {
+      before: string | null
+      changedLater: boolean
+    } | null
+
+    expect(before).toEqual({
+      before: 'line 1\nline 2\n',
+      changedLater: false,
+    })
   })
 })

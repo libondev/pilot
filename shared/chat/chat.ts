@@ -291,6 +291,10 @@ export type ChatFileChange = {
   status: 'created' | 'modified' | 'deleted'
   added?: number
   removed?: number
+  /** Present when the change came from a child subagent so turn-diff reads that child's checkpoint. */
+  sessionId?: string
+  /** Prompt seq on `sessionId` when the change came from a child subagent. */
+  seq?: number
 }
 
 /**
@@ -1580,7 +1584,9 @@ const isValidFileChange = (value: unknown): value is ChatFileChange =>
   typeof value.path === 'string' &&
   (value.status === 'created' || value.status === 'modified' || value.status === 'deleted') &&
   isOptionalNumber(value.added) &&
-  isOptionalNumber(value.removed)
+  isOptionalNumber(value.removed) &&
+  isOptionalString(value.sessionId) &&
+  isOptionalNumber(value.seq)
 
 const nestedCallStatuses = new Set(['running', 'ok', 'error', 'denied', 'cancelled'])
 

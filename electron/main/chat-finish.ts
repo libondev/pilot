@@ -39,6 +39,14 @@ const mergeChanges = (
   earlier: readonly ChatFileChange[],
   later: readonly ChatFileChange[],
 ): ChatFileChange[] => {
+  if (!later.length) {
+    return [...earlier]
+  }
+
+  if (!earlier.length && later.length === 1) {
+    return [{ ...later[0]! }]
+  }
+
   const merged = new Map(earlier.map((file) => [file.path, { ...file }]))
 
   for (const file of later) {
@@ -59,6 +67,8 @@ const mergeChanges = (
             added: before.added + file.added,
             removed: (before.removed ?? 0) + (file.removed ?? 0),
           }),
+      ...(before.sessionId !== undefined ? { sessionId: before.sessionId } : {}),
+      ...(before.seq !== undefined ? { seq: before.seq } : {}),
     })
   }
 
@@ -129,6 +139,7 @@ export type FinishTurnInput = {
   droppedImages: number
   hookCtx: () => DispatchContext
   isViewed: () => boolean
+  takeChildChanges?: () => readonly ChatFileChange[]
   settle: (
     session: ChatSession,
     run: ChatRun,
@@ -285,13 +296,16 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
   }
 
   // Outside the transaction: a failed checkpoint must not fail the turn
-  let changed: ChatFileChange[] = []
+  let directChanged: ChatFileChange[] = []
 
   try {
-    changed = await commitTurn(input.turn, checkpointWindow)
+    directChanged = await commitTurn(input.turn, checkpointWindow)
   } catch (checkpointError) {
     logError('chat', 'failed to store the checkpoint', checkpointError)
   }
+
+  const childChanged = input.takeChildChanges?.() ?? []
+  const changed = mergeChanges(directChanged, childChanged)
 
   // The next reader should not reconstruct this from the tool calls. Stored as a part of the reply,
   // written after it ended.

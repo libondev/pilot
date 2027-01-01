@@ -771,4 +771,195 @@ describe('createSubagentManager', () => {
       host.resume({ subagentId: child.id, agentId: 'worker', prompt: 'over limit' }),
     ).rejects.toThrow('Cannot continue subagent: 1 subagent(s) are already running (limit: 1)')
   })
+
+  it('holds background child changes until flushed to notifyParent and clears on drain', async () => {
+    const parent = makeSession('parent-bg-changes')
+    state.sessions.set(parent.id, parent)
+    state.busy.add(parent.id)
+    const notifyParent = vi.fn<NotifyParentFn>(async () => undefined)
+    const manager = makeManager(notifyParent)
+    const host = makeHost(manager, parent)
+
+    const spawned = await host.spawn({ agentId: 'worker', prompt: 'edit', background: true })
+    const child = state.sessions.get(spawned.id)!
+    child.messages.push({
+      id: 'reply-1',
+      seq: 2,
+      role: 'assistant',
+      content: 'Edited.',
+      createdAt: '2026-01-01T00:00:02.000Z',
+      parts: [
+        {
+          id: 'changes',
+          type: 'changes',
+          seq: 1,
+          files: [{ path: '/repo/a.ts', status: 'modified', added: 2, removed: 1 }],
+        },
+      ],
+    })
+    emitSettled(child.id, 'done')
+    manager.recordSettled(child, 'done')
+    await flushMicrotasks()
+
+    expect(notifyParent).not.toHaveBeenCalled()
+    expect(manager.takePendingChanges(parent.id)).toEqual([])
+
+    state.busy.delete(parent.id)
+    emitSettled(parent.id, 'done')
+    await flushMicrotasks()
+
+    expect(notifyParent).toHaveBeenCalledTimes(1)
+    expect(manager.takePendingChanges(parent.id)).toEqual([
+      {
+        path: '/repo/a.ts',
+        status: 'modified',
+        added: 2,
+        removed: 1,
+        sessionId: child.id,
+        seq: 1,
+      },
+    ])
+    expect(manager.takePendingChanges(parent.id)).toEqual([])
+  })
+
+  it('transfers latest changes via wait, read, and markReportedByBoard without duplicating or leaking direct turns', async () => {
+    const parent = makeSession('parent-sync-changes')
+    state.sessions.set(parent.id, parent)
+    const notifyParent = vi.fn<NotifyParentFn>(async () => undefined)
+    const manager = makeManager(notifyParent)
+    const host = makeHost(manager, parent)
+
+    // 1. Sync wait collects latest changes; a second wait on the idle child does not duplicate them.
+    const spawned = await host.spawn({ agentId: 'worker', prompt: 'edit', background: true })
+    const child = state.sessions.get(spawned.id)!
+    state.busy.add(child.id)
+    const waitPromise = host.wait(child.id)
+    child.messages.push({
+      id: 'reply-1',
+      seq: 2,
+      role: 'assistant',
+      content: 'Turn 1 edited.',
+      createdAt: '2026-01-01T00:00:02.000Z',
+      parts: [
+        {
+          id: 'changes',
+          type: 'changes',
+          seq: 1,
+          files: [{ path: '/repo/sync.ts', status: 'created', added: 5, removed: 0 }],
+        },
+      ],
+    })
+    emitSettled(child.id, 'done')
+    await waitPromise
+    await host.wait(child.id)
+    expect(manager.takePendingChanges(parent.id)).toEqual([
+      {
+        path: '/repo/sync.ts',
+        status: 'created',
+        added: 5,
+        removed: 0,
+        sessionId: child.id,
+        seq: 1,
+      },
+    ])
+
+    // 2. Resuming for a read-only turn (no changes on latest reply) does not re-emit Turn 1 edits.
+    const readOnlyResume = host.resume({ subagentId: child.id, prompt: 'summarize' })
+    await flushMicrotasks()
+    child.messages.push({
+      id: 'reply-2',
+      seq: 4,
+      role: 'assistant',
+      content: 'Read-only summary.',
+      createdAt: '2026-01-01T00:00:04.000Z',
+    })
+    emitSettled(child.id, 'done')
+    await readOnlyResume
+    expect(manager.takePendingChanges(parent.id)).toEqual([])
+
+    // 3. markReportedByBoard while busy captures changes when the child later settles.
+    const boardSpawned = await host.spawn({ agentId: 'worker', prompt: 'board', background: true })
+    const boardChild = state.sessions.get(boardSpawned.id)!
+    state.busy.add(boardChild.id)
+    manager.markReportedByBoard(parent.id, boardChild.id)
+    boardChild.messages.push({
+      id: 'reply-b1',
+      seq: 2,
+      role: 'assistant',
+      content: 'Reported on board.',
+      createdAt: '2026-01-01T00:00:06.000Z',
+      parts: [
+        {
+          id: 'changes',
+          type: 'changes',
+          seq: 1,
+          files: [{ path: '/repo/board.ts', status: 'modified', added: 1, removed: 1 }],
+        },
+      ],
+    })
+    state.busy.delete(boardChild.id)
+    manager.recordSettled(boardChild, 'done')
+    expect(manager.takePendingChanges(parent.id)).toEqual([
+      {
+        path: '/repo/board.ts',
+        status: 'modified',
+        added: 1,
+        removed: 1,
+        sessionId: boardChild.id,
+        seq: 1,
+      },
+    ])
+
+    // 4. Untracked direct child settlement does not leak changes into the parent.
+    boardChild.messages.push({
+      id: 'reply-b2',
+      seq: 4,
+      role: 'assistant',
+      content: 'Direct user edit.',
+      createdAt: '2026-01-01T00:00:08.000Z',
+      parts: [
+        {
+          id: 'changes',
+          type: 'changes',
+          seq: 3,
+          files: [{ path: '/repo/direct.ts', status: 'modified', added: 9, removed: 0 }],
+        },
+      ],
+    })
+    manager.recordSettled(boardChild, 'done')
+    expect(manager.takePendingChanges(parent.id)).toEqual([])
+
+    // 5. read() on a settled background child transfers its stored changes.
+    state.busy.add(parent.id)
+    const readSpawned = await host.spawn({ agentId: 'worker', prompt: 'read-me', background: true })
+    const readChild = state.sessions.get(readSpawned.id)!
+    readChild.messages.push({
+      id: 'reply-r1',
+      seq: 2,
+      role: 'assistant',
+      content: 'Done.',
+      createdAt: '2026-01-01T00:00:10.000Z',
+      parts: [
+        {
+          id: 'changes',
+          type: 'changes',
+          seq: 1,
+          files: [{ path: '/repo/read.ts', status: 'created', added: 2, removed: 0 }],
+        },
+      ],
+    })
+    emitSettled(readChild.id, 'done')
+    manager.recordSettled(readChild, 'done')
+    host.read(readChild.id)
+    expect(manager.takePendingChanges(parent.id)).toEqual([
+      {
+        path: '/repo/read.ts',
+        status: 'created',
+        added: 2,
+        removed: 0,
+        sessionId: readChild.id,
+        seq: 1,
+      },
+    ])
+  })
 })
