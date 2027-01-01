@@ -6,10 +6,9 @@ import { computed, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import ITablerSearch from '~icons/tabler/search'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
-import { sessions } from '../../composables/chat/state.js'
+import { containerOf, sessions } from '../../composables/chat/state.js'
 import { useSessionStatus } from '../../composables/layout/use-session-status.js'
 import {
-  containerOf,
   containerValue,
   expandContainers,
   sessionOf,
@@ -26,7 +25,7 @@ const { markOf: statusMarkOf, labelOf: statusLabelOf } = useSessionStatus()
 const open = shallowRef(false)
 
 const containerLabel = (containerId: string) => {
-  const container = containerOf(containerValue(containerId))
+  const container = containerOf(containerId)
 
   return container ? containerName(container) : ''
 }

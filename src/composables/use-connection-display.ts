@@ -99,7 +99,11 @@ export const useConnectionDisplay = () => {
       return t('chat.connection.reason.disconnected', { name: connectionDisplayName(connection) })
     }
 
-    if (state.state === 'unknown' || state.state === 'connecting') {
+    if (state.state === 'unknown') {
+      return ''
+    }
+
+    if (state.state === 'connecting') {
       return t('chat.connection.reason.connecting', { name: connectionDisplayName(connection) })
     }
 

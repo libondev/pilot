@@ -1,6 +1,11 @@
 @import 'tailwindcss';
 @import 'pxd/tw.css';
 
+@theme {
+  /* Shared 13px UI text between text-xs and text-sm, for dense controls and notes. */
+  --text-ui-sm: 0.8125rem;
+}
+
 @utility peer-checked-ring {
   outline-offset: 2px;
 
@@ -51,6 +56,11 @@ pre,
   zoom: var(--app-zoom, 1);
 }
 
+.pxd-form-item--head {
+  min-height: 1rem;
+  line-height: 1rem;
+}
+
 .pxd-disclosure--trigger {
   min-height: 1.25rem;
   font-variant-numeric: tabular-nums;
@@ -66,8 +76,8 @@ pre,
   content: '';
   position: absolute;
   top: -0.45rem;
-  left: -0.5rem;
-  width: calc(var(--container-max-width, 58rem) - 2rem);
+  inset-inline-start: -0.5rem;
+  width: var(--container-max-width, 50rem);
   height: calc(100% + 0.75rem);
   z-index: -1;
   background-color: var(--color-background-100);

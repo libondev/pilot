@@ -23,10 +23,9 @@ const props = withDefaults(
     data: uPlot.AlignedData
     series: ChartSeries[]
     height?: number
-    zero?: boolean
     formatValue?: (value: number) => string
   }>(),
-  { height: 160, zero: true },
+  { height: 160 },
 )
 
 const { locale } = useI18n()
@@ -269,20 +268,8 @@ const buildOptions = (width: number, height: number): uPlot.Options => {
     },
     scales: {
       x: { time: true },
-      y: props.zero
-        ? {
-            range: rangeWithHeadroom,
-          }
-        : {},
-      ...(rightSeries
-        ? {
-            y2: props.zero
-              ? {
-                  range: rangeWithHeadroom,
-                }
-              : {},
-          }
-        : {}),
+      y: { range: rangeWithHeadroom },
+      ...(rightSeries ? { y2: { range: rangeWithHeadroom } } : {}),
     },
     axes,
     series,
@@ -349,9 +336,17 @@ const shown = computed(() => {
 })
 
 // pxd switches the palette through the root .dark class; the canvas keeps the colors it was built with.
+let isDark = document.documentElement.classList.contains('dark')
 useMutationObserver(
   () => document.documentElement,
-  () => build(),
+  () => {
+    const nextDark = document.documentElement.classList.contains('dark')
+
+    if (nextDark !== isDark) {
+      isDark = nextDark
+      build()
+    }
+  },
   { attributeFilter: ['class'] },
 )
 
@@ -401,23 +396,18 @@ watch(
   },
 )
 
-watch(
-  () => props.series,
-  () => build(),
-  { deep: true },
-)
-watch(locale, () => build())
+watch([() => props.series, locale], () => build())
 </script>
 
 <template>
   <div class="flex flex-col" :style="{ height: `${height}px` }">
-    <div class="min-h-4 mb-1 flex items-center gap-3 overflow-hidden text-xs whitespace-nowrap">
+    <div class="min-h-4 mbe-1 flex items-center gap-3 overflow-hidden text-xs whitespace-nowrap">
       <span class="shrink-0 text-foreground-secondary tabular-nums">{{ shown?.time }}</span>
 
       <span
         v-for="row in shown?.rows"
         :key="row.label"
-        class="inline-flex min-w-0 items-center gap-1 min-w-20 me-1"
+        class="inline-flex items-center gap-1 min-w-20 me-1"
       >
         <span class="size-2 shrink-0 rounded-full" :style="{ background: row.color }" />
         <span class="truncate text-foreground-secondary">{{ row.label }}</span>

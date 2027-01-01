@@ -102,14 +102,14 @@ export class HelperClient {
 
   static async connect(
     transport: HelperTransport,
-    options: { clientVersion?: string; timeoutMs?: number } = {},
+    options: { timeoutMs?: number } = {},
   ): Promise<HelperClient> {
     const client = new HelperClient(transport)
 
     try {
       const hello = await client.request<RemoteHello>(
         'hello',
-        { protocol: remoteProtocolVersion, clientVersion: options.clientVersion ?? '' },
+        { protocol: remoteProtocolVersion },
         { timeoutMs: options.timeoutMs ?? handshakeTimeoutMs },
       )
 

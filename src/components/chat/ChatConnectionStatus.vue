@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Connection } from '../../../shared/workspace/connections.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
 import { useMessage } from 'pxd/composables/use-message'
@@ -28,14 +27,11 @@ const { t } = useI18n()
 const showMessage = useMessage
 const chat = useChatSessionContext()
 const { connectionStatusText } = useConnectionDisplay()
-const { disconnectOrConfirm, startCodespace } = useConnectionActions()
+const { dialogOpen, dialogProps, openDialog, startCodespace, confirmDisconnect } =
+  useConnectionActions()
 
 const menu = shallowRef<InstanceType<typeof PPopover>>()
 const acting = shallowRef(false)
-const dialogOpen = shallowRef(false)
-const dialogAction = shallowRef<'stop-codespace' | 'disconnect'>('stop-codespace')
-const dialogConnectionId = shallowRef('')
-const dialogName = shallowRef('')
 
 const currentContainerId = computed(() => resolveContainerId(chat.chat.value?.session.containerId))
 
@@ -56,7 +52,12 @@ const overview = computed(() =>
 const connection = computed(() => overview.value?.connection)
 const state = computed(() => overview.value?.state ?? { state: 'unknown' as const })
 
-const visible = computed(() => remoteConnectionId.value !== null && overview.value !== undefined)
+const visible = computed(
+  () =>
+    remoteConnectionId.value !== null &&
+    overview.value !== undefined &&
+    overview.value.state.state !== 'unknown',
+)
 
 const statusKey = computed(() => {
   if (!connection.value) {
@@ -109,13 +110,13 @@ const statusIcon = computed(() => {
 const statusIconClass = computed(() => {
   switch (statusKey.value) {
     case 'ready':
-      return 'text-green-700'
+      return 'text-green-900'
     case 'stopped':
-      return 'text-amber-700'
+      return 'text-amber-900'
     case 'unavailable':
-      return 'text-red-700'
+      return 'text-red-900'
     case 'connecting':
-      return 'text-foreground-secondary motion-safe:animate-spin'
+      return 'text-foreground-secondary animate-spin motion-reduced:animate-none!'
     default:
       return 'text-foreground-secondary'
   }
@@ -185,13 +186,6 @@ const actionOptions = computed<ListOptionEntry[]>(() => {
 
 const canOpenMenu = computed(() => actionOptions.value.length > 0 && !acting.value)
 
-const openDialog = (action: 'stop-codespace' | 'disconnect', target: Connection) => {
-  dialogAction.value = action
-  dialogConnectionId.value = target.id
-  dialogName.value = connectionDisplayName(target)
-  dialogOpen.value = true
-}
-
 const runAction = async (work: () => Promise<void>) => {
   acting.value = true
 
@@ -219,7 +213,7 @@ const onAction = (value: unknown) => {
   }
 
   if (value === 'disconnect') {
-    void runAction(() => disconnectOrConfirm(target, () => openDialog('disconnect', target)))
+    void runAction(() => confirmDisconnect(target))
     return
   }
 
@@ -240,10 +234,10 @@ const onAction = (value: unknown) => {
   <div v-if="visible" class="flex items-center">
     <PPopover
       ref="menu"
-      trigger="click"
-      position="bottom-start"
-      :disabled="!canOpenMenu"
       :agent="false"
+      trigger="click"
+      position="top-start"
+      :disabled="!canOpenMenu"
       content-class="p-1.5 bg-background-100 shadow-border-menu rounded-xl"
     >
       <PButton
@@ -266,11 +260,6 @@ const onAction = (value: unknown) => {
       </template>
     </PPopover>
 
-    <ConnectionActionDialog
-      v-model="dialogOpen"
-      :action="dialogAction"
-      :connection-id="dialogConnectionId"
-      :name="dialogName"
-    />
+    <ConnectionActionDialog v-model="dialogOpen" v-bind="dialogProps" />
   </div>
 </template>

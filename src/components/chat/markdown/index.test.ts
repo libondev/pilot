@@ -1,10 +1,18 @@
+import type { ChatMessage } from '../../../../shared/chat/chat.js'
 import { beforeEach, describe, expect, it } from 'vite-plus/test'
+import { defineComponent, h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { MarkdownTree } from './MarkdownTree.js'
 import { nodeText } from './node.js'
 import {
   clearStaticMarkdownCache,
+  clearStreamedMarkdown,
   createStreamingMarkdownParser,
   getCachedMarkdown,
   parseStaticMarkdown,
+  promoteStreamedMarkdown,
+  setStreamedMarkdown,
+  warmMessagesMarkdown,
 } from './parser.js'
 
 const source =
@@ -164,5 +172,174 @@ describe('markdown parser', () => {
     expect(nodeText(['pre', { language: 'ts' }, ['code', {}, 'const a = 1']])).toBe('const a = 1')
     expect(nodeText(['p', {}, 'a ', ['strong', {}, 'b'], ' c'])).toBe('a b c')
     expect(nodeText(null)).toBe('')
+  })
+
+  it('warms assistant text, embedded prompt parts, and non-wakeup user prompts', async () => {
+    const messages: ChatMessage[] = [
+      {
+        id: 'u1',
+        seq: 1,
+        role: 'user',
+        content: '**User question**',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'u2',
+        seq: 2,
+        role: 'user',
+        content: 'Internal wakeup',
+        parts: [{ id: 'w1', type: 'wakeup' }],
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+      {
+        id: 'a1',
+        seq: 3,
+        role: 'assistant',
+        content: '',
+        parts: [
+          { id: 't1', type: 'text', text: '`assistant` reply' },
+          { id: 'p1', type: 'prompt', text: 'embedded prompt', display: '**prompt display**' },
+        ],
+        createdAt: '2026-01-01T00:00:02.000Z',
+      },
+    ]
+
+    await warmMessagesMarkdown(messages)
+
+    expect(getCachedMarkdown('**User question**')).toBeDefined()
+    expect(getCachedMarkdown('Internal wakeup')).toBeUndefined()
+    expect(getCachedMarkdown('`assistant` reply')).toBeDefined()
+    expect(getCachedMarkdown('**prompt display**')).toBeDefined()
+  })
+
+  it('caps warmMessagesMarkdown by tail maxChars while always keeping the newest text', async () => {
+    const older = 'older message content'
+    const middle = 'middle text'
+    const tail = 'latest text'
+    const messages: ChatMessage[] = [
+      {
+        id: 'm1',
+        seq: 1,
+        role: 'assistant',
+        content: older,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'm2',
+        seq: 2,
+        role: 'assistant',
+        content: middle,
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+      {
+        id: 'm3',
+        seq: 3,
+        role: 'assistant',
+        content: tail,
+        createdAt: '2026-01-01T00:00:02.000Z',
+      },
+    ]
+
+    await warmMessagesMarkdown(messages, { maxChars: tail.length + middle.length })
+
+    expect(getCachedMarkdown(tail)).toBeDefined()
+    expect(getCachedMarkdown(middle)).toBeDefined()
+    expect(getCachedMarkdown(older)).toBeUndefined()
+
+    // Cached tail texts still consume the budget so a repeat call does not pull older messages.
+    await warmMessagesMarkdown(messages, { maxChars: tail.length + middle.length })
+    expect(getCachedMarkdown(older)).toBeUndefined()
+
+    clearStaticMarkdownCache()
+
+    await warmMessagesMarkdown(messages, { maxChars: 3 })
+    expect(getCachedMarkdown(tail)).toBeDefined()
+    expect(getCachedMarkdown(middle)).toBeUndefined()
+    expect(getCachedMarkdown(older)).toBeUndefined()
+  })
+
+  it('renders parsed AST synchronously with custom pre/a/img/table components', async () => {
+    const doc = await parseStaticMarkdown(
+      [
+        'Hello [docs](https://example.com)',
+        '',
+        '```ts',
+        'const x = 1',
+        '```',
+        '',
+        '![pic](https://example.com/a.png)',
+        '',
+        '| A | B |',
+        '| - | - |',
+        '| 1 | 2 |',
+      ].join('\n'),
+    )
+    const components = {
+      pre: defineComponent({
+        props: {
+          __node: { type: Array, default: undefined },
+          language: { type: String, default: undefined },
+        },
+        setup: (props) => () =>
+          h('div', { class: 'custom-pre', 'data-lang': props.language }, nodeText(props.__node)),
+      }),
+      a: defineComponent({
+        props: { href: { type: String, default: undefined } },
+        setup:
+          (props, { slots }) =>
+          () =>
+            h('a', { class: 'custom-link', href: props.href }, slots.default?.()),
+      }),
+      img: defineComponent({
+        props: {
+          src: { type: String, default: undefined },
+          alt: { type: String, default: undefined },
+        },
+        setup: (props) => () => h('img', { class: 'custom-img', src: props.src, alt: props.alt }),
+      }),
+      table: defineComponent({
+        setup:
+          (_props, { slots }) =>
+          () =>
+            h('div', { class: 'custom-table' }, [h('table', {}, slots.default?.())]),
+      }),
+    }
+
+    const html = await renderToString(h(MarkdownTree, { value: doc, components }))
+
+    expect(html).toContain('class="comark-content"')
+    expect(html).toContain('class="custom-link"')
+    expect(html).toContain('href="https://example.com"')
+    expect(html).toContain('class="custom-pre"')
+    expect(html).toContain('data-lang="ts"')
+    expect(html).toContain('const x = 1')
+    expect(html).toContain('class="custom-img"')
+    expect(html).toContain('class="custom-table"')
+  })
+
+  it('lazily merges streamed AST slices on lookup and promotes them into staticCache on unmount', async () => {
+    const token = Symbol('stream-slot')
+    const frozenText = 'First paragraph\n\nSecond paragraph'
+    const tailText = 'Trailing **text**'
+    const fullText = `${frozenText}\n\n${tailText}`
+    const [frozenDoc, tailDoc] = await Promise.all([
+      parseStaticMarkdown(frozenText),
+      parseStaticMarkdown(tailText),
+    ])
+
+    expect(getCachedMarkdown(fullText)).toBeUndefined()
+
+    setStreamedMarkdown(token, fullText, tailDoc, [frozenDoc])
+
+    const merged = getCachedMarkdown(fullText)
+
+    expect(merged?.nodes).toEqual([...frozenDoc.nodes, ...tailDoc.nodes])
+    // Second lookup reuses the materialized object; promote persists it into staticCache.
+    expect(getCachedMarkdown(fullText)).toBe(merged)
+
+    promoteStreamedMarkdown(token, fullText)
+    clearStreamedMarkdown(token)
+
+    expect(getCachedMarkdown(fullText)).toBe(merged)
   })
 })

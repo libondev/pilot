@@ -30,8 +30,8 @@
     "sendConfirm": "会发送输入框里的内容，或中止正在生成的回复",
     "sendNowConfirm": "等当前步骤结束后优先发送这段内容，不会中止正在进行的步骤",
     "thinking": "思考中",
-    "thought": "思考过程",
-    "skillCall": "技能：{name}",
+    "thought": "已思考",
+    "skillCall": "使用技能: {name}",
     "sessionCall": "读取会话：{title}",
     "thoughtRedacted": "思考过程已隐藏",
     "waiting": "等待模型响应…",
@@ -189,6 +189,7 @@
     },
     "mention": {
       "actions": "应用操作",
+      "agents": "智能体",
       "builtin": "内置命令",
       "commands": "命令",
       "files": "文件",
@@ -202,6 +203,12 @@
       "deleted": "引用的会话已被删除",
       "count": "{count} 个引用会话",
       "limit": "一条消息最多引用 {max} 个会话，多余的已跳过"
+    },
+    "agentRef": {
+      "open": "打开子智能体：{name}",
+      "missing": "{name} 还没有子会话",
+      "count": "{count} 个提及智能体",
+      "limit": "一条消息最多 {'@'} {max} 个智能体，多余的已跳过"
     },
     "insert": {
       "label": "添加",
@@ -220,7 +227,6 @@
     },
     "builtin": {
       "browser": "在浏览器里验证一条界面流程，并给出证据",
-      "commit": "提交当前改动，提交信息跟随仓库历史风格",
       "ok": "把当前任务推到底：先盘点剩余，再逐项做完，不再反问",
       "customizations": "Pilot 命令、技能、Agent、Hook 与 MCP 的配置参考；创建或修复这些扩展时使用",
       "debug": "从证据出发：先只读取证判断问题真伪并证明根因，确认后再在出问题的接缝处修复",
@@ -231,34 +237,30 @@
       "learn": "把这次会话得到的经验整理成可复用的技能或规则",
       "migrate": "把其他工具的规则、命令、技能和 Agent 迁移过来",
       "plan": "只做调研并给出实施计划，不修改任何内容",
-      "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构",
-      "review": "基于证据审查当前改动，按严重度输出报告，不修改文件",
-      "pull": "拉取远端的最新改动",
-      "push": "推送当前分支到远端",
-      "retry": "任务被中断或失败后原地续跑：只补没跑完的部分，不扩大范围"
+      "refactor": "审计并重构指定区域：契约漂移、过度设计、冗余负担与重复代码，不改变行为地分片重构"
     },
     "builtinAgents": {
-      "codemode": {
-        "name": "代码模式",
-        "description": "把多步工具调用写成一个 JavaScript 程序，由代码调用工具"
-      },
-      "minimal": {
-        "name": "极简模式",
-        "description": "一行指令加上 shell 和文件工具，不继承内置身份和技能"
+      "coordinator": {
+        "name": "协调助手",
+        "description": "只读小队协调者，负责拆解任务、将具体探索与实现委派给专业成员，并汇总验证结果"
       },
       "explore": {
         "name": "探索助手",
-        "description": "在独立上下文中快速只读检索与梳理代码"
+        "description": "快速只读检索代码、追踪调用路径与梳理事实"
       },
       "worker": {
         "name": "执行助手",
-        "description": "在独立上下文中专注完成代码实现与文件编辑"
+        "description": "在当前工作区按范围完成代码实现、文件编辑与定向验证"
+      },
+      "reviewer": {
+        "name": "审查助手",
+        "description": "基于证据只读审查代码改动或提交，按严重度输出高置信度问题"
       }
     },
     "builtinSquads": {
       "dev-team": {
         "name": "开发小队",
-        "description": "由主控协调探索助手与执行助手协作的默认小队"
+        "description": "由协调助手带领探索助手与执行助手的默认小队"
       }
     },
     "discard": {
@@ -377,9 +379,7 @@
       "stopFailed": "停止失败：{message}"
     },
     "subagents": {
-      "title": "子代理",
       "openList": "在右侧面板查看子代理列表",
-      "stop": "停止",
       "status": {
         "running": "运行中",
         "waiting": "等待审批",
@@ -504,6 +504,9 @@
     "agents": {
       "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入智能体"
     },
+    "squads": {
+      "workspaceMissing": "这个工作区没有已保存的文件夹，没有位置可写入小队"
+    },
     "chat": {
       "busy": "这个对话仍在运行，请先停止再重试",
       "compactionFailed": "历史压缩失败，未做任何改动",
@@ -523,7 +526,8 @@
       "notFound": "这个对话不存在",
       "providerDisabled": "服务商 {provider} 已停用，请先在设置中启用",
       "regenerateMissingReply": "最后一条不是回复，没有可重新生成的内容",
-      "continueMissingReply": "最后一条不是已完成的回复，无法继续",
+      "regenerateIncomplete": "最后一条回复未正常完成，无法重新生成，请先继续它",
+      "continueMissingReply": "最后一条不是被停止、中断或失败的回复，无法继续",
       "importInvalid": "这个文件不是 Pilot 对话",
       "importTooLarge": "文件过大，无法导入",
       "rollbackChanged": "预览后文件又有改动，请重新核对后再回滚",
@@ -870,11 +874,16 @@
     "subagents": {
       "empty": "这个对话还没有子代理",
       "timeline": "时间线",
-      "timelineEmpty": "暂无活动"
+      "timelineEmpty": "暂无活动",
+      "history": "历史",
+      "historyCount": "已完成的子代理（{count}）"
     },
     "timeline": {
       "broadcast": "团队",
       "close": "关闭",
+      "resultCompleted": "已完成",
+      "resultFiles": "变更文件",
+      "resultNoFiles": "无文件变更",
       "kind": {
         "turn": "轮次",
         "task": "任务",
@@ -882,31 +891,42 @@
         "update": "进展",
         "result": "交卷",
         "error": "异常",
+        "aborted": "中止",
         "note": "备注"
       }
     },
     "squad": {
       "title": "小队",
-      "open": "打开小队面板",
+      "open": "打开小队面板"
+    },
+    "shared": {
       "tabs": {
-        "members": "成员",
+        "tasks": "任务",
         "notes": "文档"
+      },
+      "tasks": {
+        "empty": "暂无共享任务",
+        "progress": "{done}/{total}",
+        "fileConflict": "文件范围与其他进行中的任务重叠",
+        "status": {
+          "pending": "待处理",
+          "in_progress": "进行中",
+          "blocked": "阻塞",
+          "done": "已完成"
+        }
       },
       "notes": {
         "new": "新建文档",
+        "rename": "重命名文档",
         "delete": "删除文档",
         "deleteDescription": "删除 {name}？此操作无法撤销。",
         "deleteConfirm": "删除",
         "exists": "已存在名为 {name} 的文档",
-        "updatedExternally": "{name} 已被小队成员修改，你继续保存会覆盖对方的改动。",
+        "updatedExternally": "{name} 已被其他成员修改，你继续保存会覆盖对方的改动。",
         "saving": "保存中…",
         "saved": "已保存",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "主控与所有小队成员共享的公共文档内容…",
-        "empty": "还没有共享文档，可在这里新建或由成员写入"
-      },
-      "board": {
-        "placeholder": "发送动态… 可用 {'@'}agent-id 或 {'@'}leader 唤醒成员"
+        "contentPlaceholder": "主控与所有子智能体共享的公共文档内容…"
       }
     }
   },
@@ -980,6 +1000,7 @@
     },
     "agents": {
       "add": "新建智能体",
+      "builtinToggle": "启用或禁用内置智能体 {name}",
       "addTitle": "新建智能体",
       "cancel": "取消",
       "close": "关闭",
@@ -993,12 +1014,11 @@
       },
       "edit": "编辑智能体",
       "editTitle": "编辑智能体",
-      "viewTitle": "查看智能体",
       "invalid": "文件无效",
       "model": {
         "hint": "本机没有的模型会被忽略",
         "label": "模型",
-        "none": "不设置",
+        "placeholder": "选择模型",
         "unavailable": "不可用：{model}"
       },
       "effort": {
@@ -1023,15 +1043,16 @@
       "removeDescription": "「{name}」的智能体文件会被移到系统回收站；已开始的对话仍使用开始时冻结的指令和工具",
       "removeHint": "把这个智能体的文件移到系统回收站。已开始的对话仍使用开始时冻结的指令和工具",
       "removeTitle": "移到回收站？",
+      "resetOverride": "恢复内置默认",
       "save": "保存文件",
+      "saveOverride": "保存设置",
       "search": "按名称、说明或指令筛选智能体",
       "shadowed": "被覆盖",
       "shadowedBy": "同一个 id 已被其他智能体使用，这个文件不生效",
       "target": {
         "global": "全局",
+        "hint": "若目标工作区包含多个文件夹，将创建在第一个文件夹中",
         "label": "创建到",
-        "roots": "该工作区有 {count} 个文件夹，智能体将创建在第一个文件夹中",
-        "workspace": "指定工作区",
         "workspaceLabel": "工作区",
         "workspaceMissing": "该工作区没有已保存的文件夹，无法写入智能体"
       },
@@ -1040,7 +1061,7 @@
         "label": "技能",
         "pick": "选择该智能体可以读取的技能",
         "scope": {
-          "all": "全部",
+          "all": "所有可自动加载的技能",
           "mine": "仅选中的"
         }
       },
@@ -1061,13 +1082,13 @@
         "allMcp": "所有 MCP 工具",
         "allMcpAlways": "总是会把所有 MCP 工具声明在首个请求里，通常用延迟更合适",
         "allMcpHint": "包括以后添加的 server",
-        "clear": "清空",
+        "disableAll": "全部禁用",
         "clearMcpOverrides": "清除覆盖",
         "hint": "只有这里列出的工具可以调用；锁定工具始终可用。在“工具”页关闭的工具，可以在这里为智能体重新启用",
         "label": "工具",
         "offOverridable": "已在“工具”页关闭，这个智能体可以重新启用",
         "search": "改为延迟的工具会自动带上 `tool_search`，它只能加载这里列出的工具",
-        "selectAll": "全选",
+        "enableAll": "全部启用",
         "subagents": "被委派的智能体使用各自配置的模型、思考强度和工具集；禁用 `delegate` 可保持此智能体单兵运行",
         "unknown": "文件里列了、但这台电脑当前没有注册，因此暂时不可用：{names}"
       },
@@ -1081,6 +1102,7 @@
     },
     "squads": {
       "add": "新建小队",
+      "builtinToggle": "启用或禁用内置小队 {name}",
       "addTitle": "新建小队",
       "edit": "编辑小队",
       "editTitle": "编辑小队",
@@ -1102,9 +1124,21 @@
       },
       "leader": {
         "label": "主控",
+        "badge": "主控",
         "hint": "小队根会话由它运行；成员可用 {'@'}leader 唤醒它。选默认时使用默认助手与全局工具与指令",
         "default": "默认主控",
-        "others": "其他智能体"
+        "others": "其他智能体",
+        "delegateDisabled": "「{name}」在自身工具配置中禁用了委派工具，作为主控时将无法向小队成员分派任务"
+      },
+      "model": {
+        "label": "模型"
+      },
+      "effort": {
+        "label": "思考强度",
+        "placeholder": "思考强度"
+      },
+      "overrides": {
+        "notice": "内置小队的基础配置为只读；这里修改的模型与思考强度会保存到本地设置。如需增删成员或修改指令，请先复制小队"
       },
       "members": {
         "label": "成员",
@@ -1116,14 +1150,9 @@
         "rolePlaceholder": "留空则沿用该智能体的默认说明",
         "remove": "移除成员"
       },
-      "wakeups": {
-        "label": "成员唤醒",
-        "summaryOff": "已关闭",
-        "summaryOn": "每轮最多 {count} 次"
-      },
       "peerCommunication": {
         "label": "成员 {'@'}mention 互唤醒",
-        "hint": "允许成员在动态板上直接 {'@'}其他成员或 {'@'}leader 触发唤醒；关闭后仅你和主控可以唤醒成员"
+        "hint": "关闭后仅禁用成员间的 {'@'}mention 互唤醒；成员仍可 {'@'}leader，你和主控仍可唤醒成员"
       },
       "maxWakeups": {
         "label": "每轮最大唤醒次数",
@@ -1133,6 +1162,9 @@
         "label": "协作指令",
         "hint": "同时注入本小队的主控与所有被委派成员",
         "placeholder": "例如：并行修改代码前先在共享文档中写明接口约定"
+      },
+      "target": {
+        "workspaceMissing": "该工作区没有已保存的文件夹，无法写入小队"
       }
     },
     "fonts": {
@@ -1191,7 +1223,7 @@
       "deleteConfirm": "移到回收站",
       "deleteDescription": "“{name}”会被移到系统回收站",
       "deleteTitle": "移到回收站？",
-      "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用",
+      "discoverable": "模型可自动加载——关闭后仅能通过 /name 调用，或被显式选中它的智能体加载",
       "download": {
         "action": "下载技能",
         "title": "下载技能",
@@ -1201,7 +1233,6 @@
         "check": "检查",
         "scope": "安装到",
         "scopeGlobal": "全局",
-        "scopeWorkspace": "指定工作区",
         "workspace": "工作区",
         "roots": "会写入该工作区的全部 {count} 个文件夹",
         "workspaceMissing": "这个工作区没有已保存的文件夹，无处可写。请先在侧边栏添加一个",
@@ -1400,7 +1431,7 @@
         "title": "命令"
       },
       "skills": {
-        "hint": "关掉技能只是不再放进提示词，仍可用 /name 调用；工作区自己的技能只在该工作区提供",
+        "hint": "关掉技能只是不再放进提示词，仍可用 /name 调用，或被显式选中它的智能体加载；工作区自己的技能只在该工作区提供",
         "title": "技能"
       },
       "tools": {
@@ -1419,6 +1450,10 @@
     "tray": {
       "hint": "关闭窗口后 Pilot 继续在托盘里运行，从托盘菜单退出应用",
       "label": "关闭窗口后在托盘运行"
+    },
+    "preventSleep": {
+      "hint": "有对话或子代理执行时阻止系统进入休眠，仍允许屏幕正常熄屏",
+      "label": "任务执行期间禁止电脑休眠"
     },
     "tools": {
       "groups": {
@@ -1465,19 +1500,12 @@
       "titleModel": {
         "label": "标题模型"
       },
-      "followUpSuggestions": {
-        "label": "后续建议",
-        "hint": "每条回复会多一次很短的模型请求",
-        "model": {
-          "label": "建议生成模型"
-        }
-      },
       "effort": {
         "auto": "自动"
       },
       "advisorModel": {
         "label": "顾问模型",
-        "hint": "顾问工具咨询的模型；留空则用当前对话的模型。每次调用都会重新发送它读取的那几轮"
+        "hint": "顾问工具咨询的模型；留空则用当前对话的模型"
       },
       "advisorEffort": {
         "label": "顾问思考等级",
@@ -1492,10 +1520,6 @@
         "label": "决策模型",
         "hint": "decision 工具使用的模型。自动模式使用「模型供应商」里的第一个决策模型；在那里标记一个模型即可使用",
         "auto": "自动"
-      },
-      "advisorTurns": {
-        "label": "顾问读取轮数",
-        "hint": "顾问读取最近 N 轮（一轮 = 一条用户消息和它的回复）。0 表示整段对话，当前这一轮始终包含在内"
       },
       "bulk": {
         "always": "全部总是",
@@ -1612,6 +1636,8 @@
       "notice": "Hook {kind}：{message}",
       "recordsEmpty": "还没有 hook 执行记录",
       "recordsTitle": "最近执行",
+      "recordsClear": "清空执行记录",
+      "recordsClearDescription": "删除已保存的全部 hook 执行记录。",
       "refresh": "刷新",
       "test": "试运行",
       "title": "钩子",
@@ -1707,16 +1733,20 @@
       "description": "将独立任务指派给当前成员列表中的智能体；子会话使用该智能体自身的模型、思考强度、工具、技能和指令",
       "label": "委派任务"
     },
-    "squad_note": {
-      "description": "查看、读取、写入、追加或删除当前小队会话的共享文档",
-      "label": "读写小队文档"
+    "shared_note": {
+      "description": "查看、读取、写入、追加或删除当前对话的共享文档",
+      "label": "读写共享文档"
     },
-    "squad_board": {
-      "description": "读取或发布当前小队会话的团队动态更新",
-      "label": "读写小队动态"
+    "shared_task": {
+      "description": "在当前会话的共享任务板上维护任务状态、负责人、依赖关系和文件范围",
+      "label": "管理共享任务"
+    },
+    "shared_board": {
+      "description": "读取或发布当前对话的共享动态更新",
+      "label": "读写共享动态"
     },
     "advisor": {
-      "description": "在关键决策点咨询更强的模型；它读取最近几轮对话，只返回建议",
+      "description": "在关键决策点咨询更强的模型；它只根据你发去的提问作答，不读对话、不带工具",
       "label": "咨询顾问"
     },
     "generate_image": {

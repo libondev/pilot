@@ -9,7 +9,7 @@ defineProps<{
 
 <template>
   <div
-    class="absolute left-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 max-h-full items-center"
+    class="absolute start-0 top-1/2 -translate-y-1/2 z-1 shrink-0 hidden! sm:flex! ms-1 max-h-full items-center"
   >
     <PTooltip max-width="220" position="right" trigger-selector="[data-toc-rail-item]" desktop-only>
       <PAnchor
@@ -31,7 +31,7 @@ defineProps<{
           >
             <button
               type="button"
-              class="relative flex items-center rounded-sm h-1 rounded-full motion-safe:transition-all outline-none self-focus-ring"
+              class="relative flex items-center h-1 rounded-full transition-[width,background-color] motion-reduced:transition-none outline-none self-focus-ring"
               :class="
                 active
                   ? 'w-5 bg-primary'

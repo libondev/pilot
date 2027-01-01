@@ -6,6 +6,7 @@ import type {
   ImagesOutputContent,
   ProviderImages,
 } from '@earendil-works/pi-ai'
+import { chatImageExtensionOf } from '../chat/chat.js'
 import { isRecord } from '../core/guards.js'
 import { imageMimeTypeOf, inlineImageOf } from '../core/image-bytes.js'
 import {
@@ -18,15 +19,8 @@ import {
 /** Only a web address is fetched: a provider names a picture, it does not choose a local file. */
 const remoteUrlPattern = /^https?:\/\//i
 
-const mimeExtensions: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
-
 const imageFilenameOf = (mimeType: string, index: number) =>
-  `image-${index + 1}.${mimeExtensions[mimeType] ?? 'png'}`
+  `image-${index + 1}.${chatImageExtensionOf[mimeType] ?? 'png'}`
 
 const pixelSizeOf = (
   aspectRatio: string | undefined,

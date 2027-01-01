@@ -177,7 +177,7 @@ onMounted(() => {
 
       <p
         v-if="modelProvidersLoading && !modelProviders.length"
-        class="text-xs text-foreground-secondary"
+        class="h-5 leading-5 text-xs text-foreground-secondary"
       >
         {{ t('settings.providers.loading') }}
       </p>
@@ -239,7 +239,10 @@ onMounted(() => {
                   :class="testClass(provider)"
                   @click="testProvider(provider)"
                 >
-                  <ITablerLoader v-if="testing.has(provider.id)" class="motion-safe:animate-spin" />
+                  <ITablerLoader
+                    v-if="testing.has(provider.id)"
+                    class="animate-spin motion-reduced:animate-none!"
+                  />
                   <ITablerPlugConnectedX v-else-if="testOutcome(provider)?.ok === false" />
                   <ITablerPlugConnected v-else />
                 </PButton>
@@ -267,7 +270,7 @@ onMounted(() => {
             <template #note>
               <p
                 v-if="keyWarning(provider)"
-                class="flex items-center gap-1 mbe-1 text-xs text-foreground-secondary"
+                class="flex items-center gap-1 mbe-1 h-5 leading-5 text-xs text-foreground-secondary"
               >
                 <ITablerKey class="size-3.5 shrink-0" />
                 {{ keyWarning(provider) }}
@@ -279,7 +282,7 @@ onMounted(() => {
                 </PTag>
               </div>
 
-              <p v-else class="text-xs text-foreground-secondary">
+              <p v-else class="h-5 leading-5 text-xs text-foreground-secondary">
                 {{ t('settings.providers.noModels') }}
               </p>
             </template>
@@ -292,7 +295,7 @@ onMounted(() => {
         :heading="t('settings.providers.emptyTitle')"
       >
         <template #icon>
-          <ITablerServer class="text-4xl" />
+          <ITablerServer class="size-9" />
         </template>
 
         <PButton @click="openCreate">{{ t('settings.providers.add') }}</PButton>

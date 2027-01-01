@@ -20,7 +20,7 @@ import { dispatch } from './hooks/dispatch.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { logInfo } from './log.js'
 
-export type CompactionRun =
+type CompactionRun =
   | { kind: 'blocked'; blocked: string; additionalContext: string[] }
   | { kind: 'done'; additionalContext: string[]; result: CompactionResult }
 
@@ -46,7 +46,7 @@ export const runCompaction = async (input: {
 
   const result = await compactContext({
     ...(await input.request()),
-    // A summary belongs to no reply: it is recorded on the session beside the title and chip calls
+    // A summary belongs to no reply: it is recorded on the session beside the title calls
     onUsage: (requests) => {
       for (const request of requests) {
         addSessionUsage(input.before.sessionId, request)
@@ -71,7 +71,7 @@ type PendingBackground = {
   additionalContext: string[]
 }
 
-export type ContextRoom = {
+type ContextRoom = {
   /** What the next request is estimated to carry. */
   estimate: () => number
   /** Re-measures what the run appended since the provider's last usage anchor. */

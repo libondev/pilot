@@ -29,15 +29,16 @@ import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/c
 import { pickMarkdownSources } from './dialogs.js'
 import { emitHookEvent } from './hooks/emit.js'
 import { pathSourceEntries } from './path-sources.js'
-import { onPromptInputsInvalidated } from './prompt-invalidation.js'
-import { currentSettings } from './settings-store.js'
-import { writeSettings } from './settings-write.js'
-import { normalizeConnectionPath } from './workspace/locations.js'
+import { currentSettings, writeSettings } from './settings-store.js'
 import {
+  addGatePath,
+  basenameLocationPath,
+  createGateCache,
   isMissingFsError,
   locationOfPathInContainers,
-  probeGateSignature,
+  normalizeConnectionPath,
   readLocationText,
+  type GatePaths,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
@@ -331,9 +332,6 @@ const remoteRootChain = async (connectionId: ConnectionId, root: string): Promis
     .reverse()
 }
 
-const displayNameOf = (connectionId: ConnectionId, path: string) =>
-  isLocalConnectionId(connectionId) ? basename(path) : posix.basename(path)
-
 /** The list as stored. A run only pays for the enabled ones, the settings page for all of them. */
 const instructionEntries = (): PathSourceEntry[] =>
   pathSourceEntries(settingsKeys.instructions.files)
@@ -428,19 +426,7 @@ const announceInstructions = (
   }
 }
 
-type InstructionSnapshot = {
-  files: InstructionFile[]
-  fingerprint: string
-  /** What the gate looked at; an equal gate means the files it found are still the answer. */
-  signature: string
-}
-
-const snapshots = new Map<string, InstructionSnapshot>()
-
-onPromptInputsInvalidated(() => snapshots.clear())
-
-/** A workspace's snapshot is small; the cap keeps a long-lived process from collecting old roots. */
-const snapshotCap = 32
+const snapshots = createGateCache<{ files: InstructionFile[]; fingerprint: string }>({ cap: 32 })
 
 const snapshotKeyOf = (roots: readonly NamedRoot[], entries: readonly { path: string }[]) =>
   JSON.stringify([
@@ -457,25 +443,15 @@ const gatePathsOf = (
   roots: readonly NamedRoot[],
   entries: readonly { path: string }[],
   files: readonly InstructionFile[],
-): Map<ConnectionId, Set<string>> => {
-  const byConnection = new Map<ConnectionId, Set<string>>()
-  const add = (connectionId: ConnectionId, path: string) => {
-    let paths = byConnection.get(connectionId)
-
-    if (!paths) {
-      paths = new Set()
-      byConnection.set(connectionId, paths)
-    }
-
-    paths.add(path)
-  }
+): GatePaths => {
+  const byConnection: GatePaths = new Map()
 
   for (const entry of entries) {
-    add(localConnectionId, entry.path)
+    addGatePath(byConnection, localConnectionId, entry.path)
   }
 
   for (const file of files) {
-    add(file.connectionId ?? localConnectionId, file.path)
+    addGatePath(byConnection, file.connectionId ?? localConnectionId, file.path)
   }
 
   for (const root of roots) {
@@ -483,7 +459,7 @@ const gatePathsOf = (
       let current = root.path
 
       for (;;) {
-        add(root.connectionId, current)
+        addGatePath(byConnection, root.connectionId, current)
 
         const parent = dirname(current)
 
@@ -501,7 +477,7 @@ const gatePathsOf = (
 
     for (;;) {
       for (const name of contextFileCandidates) {
-        add(root.connectionId, posix.join(current, name))
+        addGatePath(byConnection, root.connectionId, posix.join(current, name))
       }
 
       const parent = posix.dirname(current)
@@ -516,12 +492,6 @@ const gatePathsOf = (
 
   return byConnection
 }
-
-const instructionsGate = (
-  roots: readonly NamedRoot[],
-  entries: readonly { path: string }[],
-  files: readonly InstructionFile[],
-) => probeGateSignature(gatePathsOf(roots, entries, files))
 
 const fingerprintOfFiles = (files: readonly InstructionFile[]) =>
   createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 16)
@@ -543,32 +513,20 @@ export const instructionsSnapshot = async (
 
   const entries = instructionEntries().filter((entry) => entry.enabled)
   const key = snapshotKeyOf(roots, entries)
-  const cached = snapshots.get(key)
-  let snapshot: InstructionSnapshot | undefined
-
-  if (cached && (await instructionsGate(roots, entries, cached.files)) === cached.signature) {
-    snapshot = cached
-  } else {
+  const snapshot = await snapshots.get(key, async () => {
     const files = await collectInstructions(roots)
 
-    snapshot = {
-      files,
-      signature: await instructionsGate(roots, entries, files),
-      fingerprint: fingerprintOfFiles(files),
+    return {
+      value: { files, fingerprint: fingerprintOfFiles(files) },
+      gatePaths: gatePathsOf(roots, entries, files),
     }
-
-    if (snapshots.size >= snapshotCap) {
-      snapshots.clear()
-    }
-
-    snapshots.set(key, snapshot)
-  }
+  })
 
   if (sessionId) {
     announceInstructions(sessionId, roots, snapshot.files)
   }
 
-  return { files: snapshot.files, fingerprint: snapshot.fingerprint }
+  return snapshot
 }
 
 export const instructionFiles = async (
@@ -602,7 +560,7 @@ const workspaceChain = async (
       seen.add(path)
       rows.push({
         path,
-        name: displayNameOf(root.connectionId, path),
+        name: basenameLocationPath(root.connectionId, path),
         tier: file.tier,
         available: isLocalConnectionId(root.connectionId) ? existsSync(path) : true,
       })

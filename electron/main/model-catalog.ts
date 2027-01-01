@@ -26,7 +26,7 @@ const missWaitMs = 8_000
 const catalogFile = () => dataPath('cache/model-catalog.json')
 
 type CatalogCache = { version: number; etag?: string; payload: ModelCatalogPayload }
-export type RefreshOutcome = 'updated' | 'unchanged' | 'failed'
+type RefreshOutcome = 'updated' | 'unchanged' | 'failed'
 
 let cache: CatalogCache | undefined
 let cacheLoaded = false

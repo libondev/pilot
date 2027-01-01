@@ -3,6 +3,7 @@ import type { UpdateCheck } from '../app/updates.js'
 import type { ChatBackgroundChange, ChatBackgroundProcess } from '../background/process.js'
 import type {
   ChatAbortMode,
+  ChatAgentRef,
   ChatAnswers,
   ChatApprovalDecision,
   ChatCompactionOutcome,
@@ -27,8 +28,8 @@ import type {
   ChatUsageOverview,
   ChatUsageRow,
   ChatModelCatalog,
-  SquadBoardEntry,
-  SquadNote,
+  SharedNote,
+  SharedTask,
   WorkspaceRoot,
 } from '../chat/chat.js'
 import type { MentionFile } from '../chat/file-mention.js'
@@ -373,12 +374,11 @@ export type ElectronApi = {
     listSubagents: (parentSessionId: string) => Promise<ChatSubagentSummary[]>
     subagentTimeline: (sessionId: string) => Promise<SubagentTimeline>
     subagentUsage: (sessionId: string) => Promise<ChatUsageRow[]>
-    squadNotes: (sessionId: string) => Promise<SquadNote[]>
-    saveSquadNote: (sessionId: string, name: string, content: string) => Promise<SquadNote>
-    renameSquadNote: (sessionId: string, oldName: string, nextName: string) => Promise<SquadNote>
-    deleteSquadNote: (sessionId: string, name: string) => Promise<boolean>
-    squadBoard: (sessionId: string, fromSeq?: number) => Promise<SquadBoardEntry[]>
-    postSquadBoard: (sessionId: string, body: string) => Promise<SquadBoardEntry>
+    sharedNotes: (sessionId: string) => Promise<SharedNote[]>
+    saveSharedNote: (sessionId: string, name: string, content: string) => Promise<SharedNote>
+    renameSharedNote: (sessionId: string, oldName: string, nextName: string) => Promise<SharedNote>
+    deleteSharedNote: (sessionId: string, name: string) => Promise<boolean>
+    sharedTasks: (sessionId: string) => Promise<SharedTask[]>
     /** Token and cost totals over every conversation, archived ones included. */
     usageOverview: () => Promise<ChatUsageOverview>
     containers: () => Promise<ChatContainer[]>
@@ -399,7 +399,7 @@ export type ElectronApi = {
     /** Renames the container in place. The built-in default one keeps its localized name. */
     renameContainer: (id: string, name: string) => Promise<ChatContainer>
     catalog: () => Promise<ChatModelCatalog>
-    get: (id: string) => Promise<ChatSessionState | null>
+    get: (id: string, fromSeq?: number) => Promise<ChatSessionState | null>
     /** The finished page just before `beforeSeq`, so the loaded window can grow upward. */
     earlier: (id: string, beforeSeq: number) => Promise<ChatMessagePage>
     /** Tool calls across all finished messages, independent of the loaded window. */
@@ -450,18 +450,17 @@ export type ElectronApi = {
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
       squadId?: string | null,
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<ChatSessionState>
-    /**
-     * Replies with the state the run started from, its `parts` still empty; it can arrive after the
-     * first `delta`, so callers merge it rather than treat it as newer.
-     */
+    /** Starts a turn; the prompt and run state arrive as incremental events. */
     send: (
       id: string,
       text: string,
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
-    ) => Promise<ChatSessionState>
+      agentRefs?: readonly ChatAgentRef[],
+    ) => Promise<void>
     /** Queues a prompt for the run in flight to end; starts it at once when the conversation is idle. */
     enqueue: (
       id: string,
@@ -469,6 +468,7 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<void>
     /**
      * Puts the prompt before anything already queued so the run in flight absorbs it at its next
@@ -480,16 +480,17 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
+      agentRefs?: readonly ChatAgentRef[],
     ) => Promise<boolean>
     removeQueued: (id: string, promptId: string) => Promise<void>
     /** Removes a queued prompt and hands it back with its pictures, for the box to edit. */
     takeQueued: (id: string, promptId: string) => Promise<ChatQueuedPromptContent | null>
     /** Moves one queued prompt to the front and steers with it; answers whether a run took the steer. */
     sendQueuedNow: (id: string, promptId: string) => Promise<boolean>
-    regenerate: (id: string) => Promise<ChatSessionState>
-    continueReply: (id: string) => Promise<ChatSessionState>
-    /** Moves a reply to the archived answer before (-1) or after (1) it. */
-    switchVariant: (id: string, messageId: string, direction: -1 | 1) => Promise<ChatSessionState>
+    regenerate: (id: string) => Promise<void>
+    continueReply: (id: string) => Promise<void>
+    /** Moves a reply to the archived answer before (-1) or after (1) it; the replace arrives as an event. */
+    switchVariant: (id: string, messageId: string, direction: -1 | 1) => Promise<void>
     /** Saves a conversation as JSON; null when the save dialog was closed. */
     exportChat: (id: string) => Promise<string | null>
     importChat: (fallbackTitle: string) => Promise<string | null>
@@ -501,7 +502,8 @@ export type ElectronApi = {
       images: readonly ChatImage[],
       display?: string,
       sessionRefs?: readonly ChatSessionRef[],
-    ) => Promise<ChatSessionState>
+      agentRefs?: readonly ChatAgentRef[],
+    ) => Promise<void>
     /** Rewinds the conversation from a prompt and/or the files later turns changed; files first. */
     rollback: (
       id: string,
@@ -536,9 +538,9 @@ export type ElectronApi = {
       decision: ChatApprovalDecision,
       remember: boolean,
     ) => Promise<boolean>
-    setModel: (id: string, model: ChatModelRef) => Promise<ChatSessionState>
+    setModel: (id: string, model: ChatModelRef) => Promise<void>
     /** How hard the model thinks on the next request; `off` never asks, `default` sends no level. */
-    setEffort: (id: string, effort: ChatEffortLevel) => Promise<ChatSessionState>
+    setEffort: (id: string, effort: ChatEffortLevel) => Promise<void>
     renameSession: (id: string, title: string) => Promise<void>
     /** Drops the plan a finished conversation kept; the next run's own list replaces it. */
     clearTodos: (id: string) => Promise<void>

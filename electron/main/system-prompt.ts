@@ -22,7 +22,7 @@ import { readWorkspaceConnection } from './workspace/registry.js'
 
 // Static blocks come first: providers cache the prefix, so anything session-scoped goes last. Bump
 // this when a generated block changes too: the fingerprint only covers the static files.
-const systemPromptVersion = 18
+const systemPromptVersion = 25
 
 // Past this many entries a one-line summary costs more than the schema it spares; the rest is
 // reachable through tool_search.
@@ -150,8 +150,8 @@ const priorityHint = () =>
   tag(
     'instruction-priority',
     [
-      'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>) win;',
-      "then the user's message, workspace files, global preferences and <behaviour>, in that order.",
+      'When instructions disagree, product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win;',
+      "then the user's message, workspace instruction files (<instructions-block>), <agent-instructions>, <squad-instructions>, user instructions (<user-instructions> and user-scope files in <instructions-block>) and <behaviour>, in that order.",
       'Later files in a block win, and a skill file ranks with its task.',
     ].join(' '),
   )
@@ -192,7 +192,7 @@ const fileLinkHint = () =>
   tag(
     'file-links',
     [
-      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [use-mention.ts](src/composables/_internal/use-mention.ts:436).',
+      'Reference existing files, folders, and lines as Markdown links so the reader can open them: [app.ts](src/app.ts:42).',
       'Use the full path from a workspace folder, or an absolute path with forward slashes; in a multi-folder workspace start with the folder label when it is not the primary folder.',
       'Use the path exactly as your tools report it — never shorten it to a package-relative or bare filename.',
       'Add :line or :line:column to open at a location, and wrap the path in <...> when it contains spaces.',
@@ -351,7 +351,7 @@ export const promptSkills = (prompt: string | null): ChatPromptSkill[] => {
 export type PromptDelegation = {
   squadName?: string
   squadPrompt?: string
-  inSquad: boolean
+  shared: boolean
   peerCommunication?: boolean
   roster: readonly { id: string; name: string; role: string }[]
 }
@@ -359,7 +359,7 @@ export type PromptDelegation = {
 export type PromptSubagentContext = {
   agentName: string
   role?: string
-  inSquad: boolean
+  shared: boolean
   squadName?: string
   squadPrompt?: string
   peerCommunication?: boolean
@@ -367,14 +367,16 @@ export type PromptSubagentContext = {
 }
 
 const delegationHint = (delegation: PromptDelegation | null | undefined) => {
-  if (!delegation || (!delegation.roster.length && !delegation.inSquad)) {
+  if (!delegation || (!delegation.roster.length && !delegation.shared)) {
     return ''
   }
 
   const lines: string[] = []
 
-  if (delegation.inSquad && delegation.squadName) {
-    lines.push(`This conversation runs as the "${delegation.squadName}" squad.`)
+  if (delegation.shared && delegation.squadName) {
+    lines.push(
+      `This conversation runs as the "${delegation.squadName}" squad. Act as the squad coordinator: plan the work, keep boundaries clear, and delegate tasks that match a member's role instead of doing them yourself.`,
+    )
   }
 
   if (delegation.squadPrompt?.trim()) {
@@ -383,7 +385,7 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
 
   if (delegation.roster.length) {
     lines.push(
-      'You can delegate self-contained tasks to these agents using the `delegate` tool (and monitor, steer, wait on, or stop them with `subagent`):',
+      'You can delegate tasks to these agents using `delegate` (omit `subagent_id` to start a fresh child session for a new or parallel task; pass `subagent_id` to continue an existing idle child session for rework, review fixes, or follow-ups on the same task) and monitor, steer, wait on, or stop running sessions with `subagent`. Write delegated task prompts in the user’s language (or state the expected reply language explicitly):',
       ...delegation.roster.map((member) =>
         member.role
           ? `- \`${member.id}\` (${member.name}): ${member.role}`
@@ -392,15 +394,16 @@ const delegationHint = (delegation: PromptDelegation | null | undefined) => {
     )
   }
 
-  if (delegation.inSquad) {
+  if (delegation.shared) {
     const peerNote = delegation.peerCommunication
-      ? 'Mention `@<agent-id>` on `squad_board` to wake a member directly; members can also `@mention` teammates or `@leader`.'
-      : 'Mention `@<agent-id>` on `squad_board` to wake a member directly (member-to-member wakeups are disabled).'
+      ? 'Mention `@<agent-id>` on `shared_board` to wake a member directly; members can also `@mention` teammates or `@leader`.'
+      : 'Mention `@<agent-id>` on `shared_board` to wake a member directly (member-to-member wakeups are disabled).'
     lines.push(
       [
-        'Use `squad_note` for shared structured documents (plans, contracts, findings) and reference note names when delegating instead of repeating long summaries.',
-        'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `squad_board`); do not also `@mention` the same agent on `squad_board` immediately after `delegate`.',
-        'Reuse an existing member via `subagent` (`follow_up` / `steer`) or `@<agent-id>` on `squad_board` rather than spawning duplicates, and assign disjoint file boundaries when members edit in parallel.',
+        'Use `shared_task` to track structured tasks (status, owner, dependencies, and scoped files), and use `shared_note` for shared structured documents (plans, contracts, findings) — reference note names when delegating instead of repeating long summaries.',
+        'Use `delegate` to start a new scoped task (it automatically posts a `dispatch` entry on `shared_board`); do not also `@mention` the same agent on `shared_board` immediately after `delegate`.',
+        'For rework, review fixes, or follow-ups on the same task, continue the existing idle child session with `delegate` (`subagent_id`) — or `subagent` (`steer` / `follow_up`) while it is still running — rather than spawning a duplicate; start a fresh session for a new unrelated task or parallel work with disjoint file boundaries.',
+        'When multiple instances of the same agent exist, address a specific instance with `@<agent-id>#<n>` (for example `@worker#1`, `@worker#2`).',
         peerNote,
       ].join(' '),
     )
@@ -416,24 +419,31 @@ const subagentContextHint = (context: PromptSubagentContext | null | undefined) 
 
   const lines = [
     `You are running as a delegated "${context.agentName}" subagent${context.role ? ` (role: ${context.role})` : ''}.`,
-    'You run in an isolated child session and cannot ask the user questions or spawn further subagents.',
+    'You run in an isolated child session (sharing the workspace files) and cannot ask the user questions or spawn further subagents; do not announce plans before acting, and when blocked report the concrete blocker and stop.',
     'Lead with key findings or what changed, keep exact file paths and line numbers, and omit search noise.',
   ]
 
-  if (context.inSquad) {
+  if (context.shared) {
+    const workspace = context.squadName
+      ? `You are part of the "${context.squadName}" squad`
+      : 'You are part of a shared workspace conversation'
     lines.push(
-      `You are part of the "${context.squadName ?? 'squad'}" squad. Your final reply is automatically summarized onto \`squad_board\` when your turn finishes — do not duplicate your final conclusion on \`squad_board\`. Only call \`squad_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`squad_note\` to read existing notes or save structured artifacts under a named slot.`,
+      `${workspace}. Your final reply is automatically summarized onto \`shared_board\` when your turn finishes — do not duplicate your final conclusion on \`shared_board\`. Only call \`shared_board\` during a turn for intermediate blockers or to \`@mention\` a teammate or \`@leader\` when concrete action is needed. Use \`shared_task\` to check or update assigned tasks and file ownership, and \`shared_note\` to read existing notes or save structured artifacts under a named slot.`,
     )
 
     if (context.peerCommunication) {
       lines.push(
-        'To hand off work or ask a concrete question directly, `@mention` a teammate on `squad_board` (only when action is needed; never reply with bare acknowledgments):',
-        '- `@leader` (Squad leader)',
+        'To hand off work or ask a concrete question directly, `@mention` a teammate on `shared_board` (only when action is needed; never reply with bare acknowledgments). When multiple instances of the same role exist, address a specific instance with `@<agent-id>#<n>` (for example `@worker#1`, `@worker#2`):',
+        '- `@leader` (conversation leader)',
         ...(context.teammates ?? []).map((member) =>
           member.role
             ? `- \`@${member.id}\` (${member.name}): ${member.role}`
             : `- \`@${member.id}\` (${member.name})`,
         ),
+      )
+    } else {
+      lines.push(
+        'Member-to-member `@mention` wakeups are disabled. Mention `@leader` on `shared_board` when blocked or when concrete coordinator action is required (never reply with bare acknowledgments).',
       )
     }
   }
@@ -514,6 +524,8 @@ export type PromptSections = {
   toolGuidelines: readonly string[]
   deferredTools: Toolset['deferred']
   unavailableTools: readonly string[]
+  delegation?: PromptDelegation | null
+  subagentContext?: PromptSubagentContext | null
 }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
@@ -527,6 +539,8 @@ export const promptInputDigests = (sections: PromptSections): PromptInputDigests
   toolGuidelines: digestOf(JSON.stringify(sections.toolGuidelines)),
   deferredTools: digestOf(JSON.stringify(sections.deferredTools)),
   unavailableTools: digestOf(JSON.stringify(sections.unavailableTools)),
+  delegation: digestOf(delegationHint(sections.delegation)),
+  subagentContext: digestOf(subagentContextHint(sections.subagentContext)),
 })
 
 const removedHint = (name: string) =>
@@ -569,6 +583,16 @@ export const buildPromptUpdate = (input: {
 
   if (input.baseline.unavailableTools !== input.current.unavailableTools) {
     parts.push(unavailableHint(input.sections.unavailableTools) || removedHint('unavailable-tools'))
+  }
+
+  if (input.baseline.delegation !== input.current.delegation) {
+    parts.push(delegationHint(input.sections.delegation) || removedHint('delegation'))
+  }
+
+  if (input.baseline.subagentContext !== input.current.subagentContext) {
+    parts.push(
+      subagentContextHint(input.sections.subagentContext) || removedHint('subagent-context'),
+    )
   }
 
   if (!parts.length) {

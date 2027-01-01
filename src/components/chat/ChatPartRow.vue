@@ -17,7 +17,7 @@ import { useChatTranscript } from '../../contexts/chat-transcript.js'
 import ChatGeneratedImage from './ChatGeneratedImage.vue'
 import ChatMarkdown from './ChatMarkdown.vue'
 import ChatNestedCalls from './ChatNestedCalls.vue'
-import { heldForApproval, skillNameOf, toolStatus } from './part-rules.js'
+import { heldForApproval, parseToolInput, skillNameOf, toolStatus } from './part-rules.js'
 
 const props = defineProps<{
   part: ChatPart
@@ -41,21 +41,9 @@ const sessionTitleOf = (part: ChatToolPart): string | undefined => {
     return undefined
   }
 
-  try {
-    const parsed: unknown = JSON.parse(part.input)
+  const id = parseToolInput(part.input)?.sessionId
 
-    if (parsed && typeof parsed === 'object' && 'sessionId' in parsed) {
-      const id = (parsed as { sessionId?: unknown }).sessionId
-
-      if (typeof id === 'string') {
-        return sessionById.value.get(id)?.title || undefined
-      }
-    }
-  } catch {
-    return undefined
-  }
-
-  return undefined
+  return typeof id === 'string' ? sessionById.value.get(id)?.title || undefined : undefined
 }
 
 /** A skill is named by what it is, not by the file the read tool happened to open. */
@@ -103,26 +91,14 @@ const remoteEnvironmentName = computed(() => {
 
 const toolHeading = computed(() => {
   const heading = headingOf(props.part)
-  return remoteEnvironmentName.value ? `${heading} · ${remoteEnvironmentName.value}` : heading
+  return remoteEnvironmentName.value ? `${heading}: ${remoteEnvironmentName.value}` : heading
 })
 
 /** A bash card shows its command line instead of the raw JSON arguments. */
 const commandOf = (part: ChatToolPart) => {
-  try {
-    const parsed: unknown = JSON.parse(part.input)
+  const command = parseToolInput(part.input)?.command
 
-    if (parsed && typeof parsed === 'object' && 'command' in parsed) {
-      const command = (parsed as { command?: unknown }).command
-
-      if (typeof command === 'string') {
-        return command
-      }
-    }
-  } catch {
-    // Not JSON; show the stored text as it is
-  }
-
-  return part.input
+  return typeof command === 'string' ? command : part.input
 }
 
 const toolCommand = computed(() => (props.part.type === 'tool' ? commandOf(props.part) : ''))
@@ -253,16 +229,7 @@ const onDecide = (result: { status: string; remember?: boolean }) => {
       :input-language="toolInputLanguage"
       :output="part.output"
       :expand="false"
-    >
-      <template v-if="part.childSessionId" #output>
-        <ChatMarkdown
-          v-if="part.output"
-          :value="part.output"
-          class="p-3 border rounded-lg bg-background-100"
-          compact
-        />
-      </template>
-    </PToolCall>
+    />
   </template>
 
   <p v-else-if="part.type === 'notice'" class="text-sm text-foreground-secondary">

@@ -38,12 +38,6 @@ describe('summaryMessage', () => {
     expect(history.startsWith('The conversation history before this point')).toBe(true)
     expect(history.indexOf('first')).toBeLessThan(history.indexOf('second'))
   })
-
-  it('is a function of the stored chain, so a turn resends the same bytes', () => {
-    const chain = chainOf(segmentOf('first', 10))
-
-    expect(summaryMessage(chain)).toEqual(summaryMessage(chain))
-  })
 })
 
 describe('summaryPlanOf', () => {

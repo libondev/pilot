@@ -31,7 +31,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('../settings-store.js', () => ({ currentSettings: () => ({}) }))
 vi.mock('./registry.js', () => ({ toolModules: () => modules }))
 
-const { resolveTools, toolReplayOf } = await import('./index.js')
+const { agentToolSnapshot, resolveTools, toolReplayOf } = await import('./index.js')
 
 const host = {
   cwd: 'E:/tmp',
@@ -97,6 +97,42 @@ describe('resolveTools', () => {
     expect(fresh.unavailable).toEqual([])
   })
 
+  it('omits tool_search for explicit allowlists without lazy tools or MCP patterns', () => {
+    const closed = resolveTools(host, {
+      allow: ['read'],
+      modes: { read: 'always', mcp_paint: 'off' },
+    })
+
+    expect(closed.tools.map((tool) => tool.name)).toEqual(['read'])
+    expect(closed.additions).toEqual([])
+  })
+
+  it('includes tool_search for explicit allowlists with lazy tools or enabled MCP patterns', () => {
+    const withLazy = resolveTools(host, {
+      allow: ['read', 'mcp_paint'],
+      modes: { read: 'always', mcp_paint: 'lazy' },
+    })
+    const withPattern = resolveTools(host, {
+      allow: ['read', 'mcp__*'],
+      modes: { read: 'always', 'mcp__*': 'lazy' },
+    })
+
+    expect(withLazy.tools.map((tool) => tool.name)).toEqual(['read', 'tool_search'])
+    expect(withPattern.tools.map((tool) => tool.name)).toEqual(['read', 'tool_search'])
+  })
+
+  it('announces tool_search via additions when a frozen allowlist later gains a lazy tool', () => {
+    const next = resolveTools(host, {
+      frozen: ['read'],
+      allow: ['read', 'mcp_paint'],
+      modes: { read: 'always', mcp_paint: 'lazy' },
+    })
+
+    expect(next.names).toEqual(['read'])
+    expect(next.additions.map((tool) => tool.name)).toEqual(['tool_search'])
+    expect(next.deferred.map((tool) => tool.name)).toContain('mcp_paint')
+  })
+
   it('announces an always tool enabled after the list froze without widening it', () => {
     const fresh = resolveTools(host, { modes: { read: 'always', mcp_paint: 'off' } })
     const frozen = fresh.names
@@ -148,6 +184,44 @@ describe('resolveTools', () => {
     expect(await search(next, 'paint')).toBe('No matching tools found.')
   })
 
+  it('keeps an excluded tool out of the frozen list until a later turn adds it through the transcript', () => {
+    const delegateModule: ToolModule = {
+      name: 'delegate',
+      group: 'chat',
+      defaultMode: 'always',
+      create: () =>
+        ({
+          name: 'delegate',
+          label: 'delegate',
+          description: 'Delegate work',
+          parameters: { type: 'object', properties: {} },
+          execute: async () => ({ content: [], details: {} }),
+        }) as never,
+    }
+    modules.push(delegateModule)
+
+    try {
+      const first = resolveTools(host, {
+        exclude: ['delegate'],
+        modes: { read: 'always', mcp_paint: 'off' },
+      })
+
+      expect(first.names).not.toContain('delegate')
+      expect(first.additions).toEqual([])
+
+      const next = resolveTools(host, {
+        frozen: first.names,
+        modes: { read: 'always', mcp_paint: 'off' },
+      })
+
+      expect(next.names).toEqual(first.names)
+      expect(next.additions.map((tool) => tool.name)).toEqual(['delegate'])
+      expect(next.available.has('delegate')).toBe(true)
+    } finally {
+      modules.pop()
+    }
+  })
+
   it('keeps script-only tools out of model declarations and tool_search while staying available', async () => {
     const scriptTool: ToolModule = {
       name: 'script_only',
@@ -187,5 +261,30 @@ describe('toolReplayOf', () => {
     expect(toolReplayOf('tool_search')).toBe('safe')
     expect(toolReplayOf('mcp_paint')).toBe('unsafe')
     expect(toolReplayOf('unknown_tool')).toBe('unsafe')
+  })
+})
+
+describe('agentToolSnapshot', () => {
+  it('enables companion subagent with the same mode when delegate is enabled', () => {
+    const snapshot = agentToolSnapshot({
+      tools: { delegate: 'lazy' },
+      skillScope: 'inherit',
+      skillNames: [],
+      instructionScope: 'inherit',
+    })
+
+    expect(snapshot.modes.delegate).toBe('lazy')
+    expect(snapshot.modes.subagent).toBe('lazy')
+    expect(snapshot.allow).toContain('subagent')
+
+    const explicitOff = agentToolSnapshot({
+      tools: { delegate: 'always', subagent: 'off' },
+      skillScope: 'inherit',
+      skillNames: [],
+      instructionScope: 'inherit',
+    })
+
+    expect(explicitOff.modes.delegate).toBe('always')
+    expect(explicitOff.modes.subagent).toBe('off')
   })
 })

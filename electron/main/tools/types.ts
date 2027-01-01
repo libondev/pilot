@@ -3,9 +3,13 @@ import type {
   ChatQuestion,
   ChatSubagentSummary,
   ChatTodo,
-  SquadBoardEntry,
-  SquadBoardKind,
-  SquadNote,
+  SharedBoardEntry,
+  SharedBoardKind,
+  SharedNote,
+  SharedTask,
+  SharedTaskCreateInput,
+  SharedTaskFileConflict,
+  SharedTaskUpdateInput,
 } from '../../../shared/chat/chat.js'
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { DecideOptions, DecideResult } from '../../../shared/tools/decision.js'
@@ -96,12 +100,12 @@ export type ToolSubjectFn = (
   outcome?: { structured?: unknown; output?: string },
 ) => Record<string, unknown> | undefined
 
-export type PendingMcpNamespace = {
+type PendingMcpNamespace = {
   serverId: string
   namespace: string
 }
 
-export type SubagentSpawnInput = {
+type SubagentSpawnInput = {
   agentId: string
   prompt: string
   title?: string
@@ -110,6 +114,15 @@ export type SubagentSpawnInput = {
   signal?: AbortSignal
   /** Skips auto-posting a dispatch board entry when spawned by an @mention already on the board. */
   skipDispatchBoard?: boolean
+}
+
+type SubagentResumeInput = {
+  subagentId: string
+  agentId?: string
+  prompt: string
+  background?: boolean
+  parentToolCallId?: string
+  signal?: AbortSignal
 }
 
 export type SubagentSpawnResult = {
@@ -131,41 +144,61 @@ export type SubagentReadResult = {
   messages: readonly { seq: number; role: 'user' | 'assistant'; text: string; error?: string }[]
 }
 
-export type SquadBoardWakeFailure = {
+export type SharedBoardWakeFailure = {
   target: string
   reason: string
 }
 
-export type SquadBoardPostResult = {
-  entry: SquadBoardEntry
+type SharedBoardPostResult = {
+  entry: SharedBoardEntry
   woken: string[]
   skippedBudget: string[]
-  failed: SquadBoardWakeFailure[]
+  failed: SharedBoardWakeFailure[]
   ignoredMentions: string[]
   availableTargets: string[]
   truncated: boolean
   peerDisabled: boolean
 }
 
-export type SquadToolsHost = {
+export type SharedToolsHost = {
   notes: {
-    list: () => readonly SquadNote[]
-    read: (name: string) => SquadNote | null
-    write: (name: string, content: string, expectedUpdatedAt?: string) => SquadNote
-    append: (name: string, content: string) => SquadNote
+    list: () => readonly SharedNote[]
+    read: (name: string) => SharedNote | null
+    write: (name: string, content: string, expectedUpdatedAt?: string) => SharedNote
+    append: (name: string, content: string) => SharedNote
     delete: (name: string) => boolean
   }
+  tasks: {
+    list: () => readonly SharedTask[]
+    create: (input: SharedTaskCreateInput) => {
+      task: SharedTask
+      conflicts: SharedTaskFileConflict[]
+      unfinishedDeps: number[]
+    }
+    update: (
+      id: number,
+      patch: SharedTaskUpdateInput,
+    ) => {
+      task: SharedTask
+      conflicts: SharedTaskFileConflict[]
+      newlyUnblocked: SharedTask[]
+      unfinishedDeps: number[]
+    }
+    delete: (id: number) => boolean
+  }
   board: {
-    list: (fromSeq?: number, limit?: number) => readonly SquadBoardEntry[]
+    list: (fromSeq?: number, limit?: number) => readonly SharedBoardEntry[]
+    handles?: () => ReadonlyMap<string, string>
     post: (
-      kind: Exclude<SquadBoardKind, 'dispatch'>,
+      kind: Exclude<SharedBoardKind, 'dispatch'>,
       body: string,
-    ) => Promise<SquadBoardPostResult> | SquadBoardPostResult
+    ) => Promise<SharedBoardPostResult> | SharedBoardPostResult
   }
 }
 
 export type SubagentHost = {
   spawn: (input: SubagentSpawnInput) => Promise<SubagentSpawnResult>
+  resume: (input: SubagentResumeInput) => Promise<SubagentSpawnResult>
   list: () => readonly ChatSubagentSummary[]
   read: (childId: string, fromSeq?: number) => SubagentReadResult
   wait: (
@@ -177,7 +210,7 @@ export type SubagentHost = {
   stop: (childId: string) => boolean
 }
 
-export type CodemodeStoreHost = {
+type CodemodeStoreHost = {
   read: () => Record<string, unknown>
   apply: (writes: { set: Record<string, unknown>; delete: readonly string[] }) => void
 }
@@ -192,11 +225,11 @@ export type ToolHost = {
   notify: () => void
   ask: (questions: ChatQuestion[], callId?: string) => Promise<ChatAnswers>
   setTodos: (todos: ChatTodo[]) => void | Promise<void>
-  advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string; trimmed: boolean }>
+  advise?: (question: string, signal?: AbortSignal) => Promise<{ text: string }>
   generateImage?: (prompt: string, options: DrawImageOptions) => Promise<GeneratedImages>
   decide?: (context: ClassifierContext, options?: DecideOptions) => Promise<DecideResult>
   subagents?: SubagentHost
-  squad?: SquadToolsHost
+  shared?: SharedToolsHost
   /** Declarations only, so scripts cannot bypass the gate by invoking `execute` directly. */
   callable?: () => readonly ToolDeclaration[]
   callTool?: (input: NestedCallInput) => Promise<NestedCallOutcome>
@@ -220,7 +253,7 @@ export type ToolModule = {
   /** Absent means `lazy`. */
   defaultMode?: ToolMode
   locked?: boolean
-  guideline?: string
+  guideline?: string | ((reachable: ReadonlySet<string>) => string)
   /** One-directional companions loaded automatically alongside this tool. */
   loadsWith?: readonly string[]
   /**

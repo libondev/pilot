@@ -15,9 +15,9 @@ import { pickPaths } from './dialogs.js'
 import { downloadsDir } from './downloads.js'
 import { createFileStore } from './file-store.js'
 import { emitConfigChange } from './hooks/emit.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
-import { bindSettingsStore } from './settings-store.js'
-import { writeSettings } from './settings-write.js'
+import { syncSleepBlocker } from './power-save.js'
+import { bindSettingsStore, writeSettings } from './settings-store.js'
+import { invalidatePromptInputs } from './workspace/locations.js'
 
 // Everything crossing IPC is treated as unknown, including a patch from our own renderer: a value
 // settings.json cannot hold would be written in a form the next read cannot parse. Exported because
@@ -43,6 +43,13 @@ export const asSettingValue = (value: unknown, key: string): SettingsValue => {
   }
 
   throw new Error(`A value for "${key}" cannot be stored in settings.json.`)
+}
+
+// The settings file is flat, so a key that appears or disappears is a change on its own.
+export const changedSettingKeys = (previous: Settings, next: Settings): string[] => {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
+
+  return [...keys].filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(next[key]))
 }
 
 const parsePatch = (value: unknown): SettingsPatch => {
@@ -80,18 +87,33 @@ export const registerSettings = () => {
 
   // A frozen prompt names the folder it was built for, so a different default folder makes every one
   // of them stale. The watcher reports a CLI or hand edit through this same callback.
-  let defaultDir = settings.get().value[settingsKeys.workspace.defaultDir]
+  let previous = settings.get().value
 
   settings.subscribe((state) => {
     broadcastToWindows(ipcChannels.settings.changed, state)
     emitConfigChange(settingsFile())
-    invalidatePromptInputs()
 
-    const next = state.value[settingsKeys.workspace.defaultDir]
+    const changedKeys = changedSettingKeys(previous, state.value)
 
-    if (next !== defaultDir) {
-      defaultDir = next
+    previous = state.value
+    if (changedKeys.length > 0) {
+      invalidatePromptInputs(changedKeys)
+    }
+
+    if (changedKeys.includes(settingsKeys.workspace.defaultDir)) {
       clearContainerFrozenContext(defaultChatContainerId)
+    }
+
+    if (changedKeys.includes(settingsKeys.agents.overrides)) {
+      broadcastToWindows(ipcChannels.agents.changed, null)
+    }
+
+    if (changedKeys.includes(settingsKeys.squads.overrides)) {
+      broadcastToWindows(ipcChannels.squads.changed, null)
+    }
+
+    if (changedKeys.includes(settingsKeys.window.preventSleepWhileRunning)) {
+      syncSleepBlocker()
     }
   })
 }

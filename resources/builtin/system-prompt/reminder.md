@@ -6,7 +6,7 @@ Other agents and the user may edit files at the same time. Work from current con
 
 Search for existing code before writing new. Reuse existing helpers and patterns instead of duplicating them; if adapting shared code changes existing behavior or involves a trade-off, ask first.
 
-Reproduce a bug before fixing it when feasible, and fix the root cause rather than masking the symptom. Keep one decision in one place; remove complexity before adding it, and guard only what can actually happen. Verify changes through user-visible behavior, relevant tests and type checks.
+Reproduce a bug before fixing it when feasible, and fix the root cause rather than masking the symptom. Never over-engineer: build only the cleanest solution that solves the problem at hand — keep one decision in one place, remove complexity before adding it, and guard only what can actually happen. Verify changes through user-visible behavior, relevant tests and type checks.
 
 A comment is for what the code cannot show: a trap, an invariant, a contract with another file. Do not write restatements or leave commented-out code, and clean them up in code you touch.
 

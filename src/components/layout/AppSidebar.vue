@@ -1,8 +1,8 @@
 <script lang="ts" setup>
 import type { ChatContainer } from '../../../shared/chat/chat.js'
-import type { Connection } from '../../../shared/workspace/connections.js'
 import type { ListOptionEntry } from 'pxd'
 import PPopover from 'pxd/components/popover'
+import PScrollArea from 'pxd/components/scroll-area'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, defineAsyncComponent, markRaw, shallowRef, watch } from 'vue'
 import ITablerArchive from '~icons/tabler/archive'
@@ -44,7 +44,7 @@ import { useNewChatPath } from '../../composables/chat/use-new-chat.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { useSessionStatus } from '../../composables/layout/use-session-status.js'
 import {
-  containerOf,
+  containerOfNode,
   containerValue,
   isPinned,
   pinToTop,
@@ -55,7 +55,6 @@ import {
 } from '../../composables/layout/use-sidebar-tree.js'
 import { useConnectionActions } from '../../composables/use-connection-actions.js'
 import {
-  connectionDisplayName,
   isRemoteContainer,
   useConnectionDisplay,
 } from '../../composables/use-connection-display.js'
@@ -85,18 +84,13 @@ const newChatPath = useNewChatPath()
 const { panel } = usePanesContext()
 const openUsage = () => panel.open({ kind: 'usage' })
 const showMessage = useMessage
-const { disconnectOrConfirm, startCodespace } = useConnectionActions()
-const connectionDialogOpen = shallowRef(false)
-const connectionDialogAction = shallowRef<'stop-codespace' | 'disconnect'>('stop-codespace')
-const connectionDialogId = shallowRef('')
-const connectionDialogName = shallowRef('')
-
-const openConnectionDialog = (action: 'stop-codespace' | 'disconnect', connection: Connection) => {
-  connectionDialogAction.value = action
-  connectionDialogId.value = connection.id
-  connectionDialogName.value = connectionDisplayName(connection)
-  connectionDialogOpen.value = true
-}
+const {
+  dialogOpen: connectionDialogOpen,
+  dialogProps: connectionDialogProps,
+  openDialog: openConnectionDialog,
+  startCodespace,
+  confirmDisconnect,
+} = useConnectionActions()
 
 const { showArchived, tree, expandedKeys, expandContainers, holdOrder, releaseOrder } =
   useSidebarTree()
@@ -144,9 +138,9 @@ watch(
   },
 )
 
-const missingWorkspace = (value: unknown) => containerOf(value)?.available === false
+const missingWorkspace = (value: unknown) => containerOfNode(value)?.available === false
 
-const containerKindOf = (value: unknown) => containerOf(value)?.kind ?? null
+const containerKindOf = (value: unknown) => containerOfNode(value)?.kind ?? null
 
 const onSelect = (value: unknown) => {
   if (typeof value === 'string' && value.startsWith('s:')) {
@@ -331,13 +325,13 @@ const onWslAdded = (container: ChatContainer) => {
 }
 
 const isRemoteContainerOf = (value: unknown) => {
-  const container = containerOf(value)
+  const container = containerOfNode(value)
 
   return container ? isRemoteContainer(container) : false
 }
 
 const nodeTitleOf = (value: unknown) => {
-  const container = containerOf(value)
+  const container = containerOfNode(value)
 
   if (container && container.kind !== 'default' && container.kind !== 'group') {
     const title = remoteWorkspaceTitle(container)
@@ -399,9 +393,9 @@ const removeTarget = async (target: RemovingTarget) => {
 
 const { renaming, renameText, renameInput, beginRename, cancelRename, commitRename } =
   useInlineRename({
-    nameOf: (value) => containerOf(value)?.name ?? sessionOf(value)?.title ?? '',
+    nameOf: (value) => containerOfNode(value)?.name ?? sessionOf(value)?.title ?? '',
     commit: (value, next) => {
-      const container = containerOf(value)
+      const container = containerOfNode(value)
       const session = sessionOf(value)
 
       if (container) {
@@ -412,6 +406,8 @@ const { renaming, renameText, renameInput, beginRename, cancelRename, commitRena
     },
   })
 
+const treeArea = shallowRef<InstanceType<typeof PScrollArea>>()
+
 // A row menu opens at the pointer, so it is a manual popover rather than one trigger per row.
 const menu = shallowRef<InstanceType<typeof PPopover>>()
 const menuTarget = shallowRef('')
@@ -420,7 +416,7 @@ const menuRemoval = shallowRef<RemovingTarget | null>(null)
 const menuRoot = shallowRef<{ containerId: string; index: number; name: string } | null>(null)
 
 const menuSession = computed(() => sessionOf(menuTarget.value))
-const menuContainer = computed(() => containerOf(menuTarget.value))
+const menuContainer = computed(() => containerOfNode(menuTarget.value))
 
 const rootLabel = workspaceRootLabel
 
@@ -493,26 +489,25 @@ const menuOptions = computed<ListOptionEntry[]>(() => {
     }
 
     if (remoteConnection && remoteOverview) {
-      if (remoteConnection.kind === 'codespace') {
-        const stopped =
-          remoteOverview.state.state === 'unavailable' &&
-          remoteOverview.state.reason === 'codespace_stopped'
+      const state = remoteOverview.state
+      const live = state.state === 'ready' || state.state === 'connecting'
 
-        entries.push(
-          stopped
-            ? {
-                label: t('chat.codespace.start'),
-                value: 'start-codespace',
-                icon: markRaw(ITablerPower),
-              }
-            : {
-                label: t('chat.connection.stopCodespace'),
-                value: 'stop-codespace',
-                icon: markRaw(ITablerPlayerStop),
-                variant: 'warning',
-              },
-        )
-      } else if (remoteOverview.state.state !== 'disconnected') {
+      if (remoteConnection.kind === 'codespace') {
+        if (state.state === 'unavailable' && state.reason === 'codespace_stopped') {
+          entries.push({
+            label: t('chat.codespace.start'),
+            value: 'start-codespace',
+            icon: markRaw(ITablerPower),
+          })
+        } else if (live) {
+          entries.push({
+            label: t('chat.connection.stopCodespace'),
+            value: 'stop-codespace',
+            icon: markRaw(ITablerPlayerStop),
+            variant: 'warning',
+          })
+        }
+      } else if (live) {
         entries.push({
           label: t('chat.connection.disconnect'),
           value: 'disconnect',
@@ -589,7 +584,7 @@ const rootOfAction = (value: unknown) =>
 const runMenuAction = (value: unknown) => {
   const target = menuTarget.value
   const session = sessionOf(target)
-  const container = containerOf(target)
+  const container = containerOfNode(target)
 
   if (value === 'add-root' && container) {
     void menu.value?.hide()
@@ -649,7 +644,7 @@ const runMenuAction = (value: unknown) => {
       return
     }
 
-    void disconnectOrConfirm(connection, () => openConnectionDialog('disconnect', connection))
+    void confirmDisconnect(connection)
     return
   }
 
@@ -755,7 +750,7 @@ const confirmMenu = () => {
     </div>
 
     <div class="flex items-center gap-0.5 px-2">
-      <span class="text-[13px] flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
+      <span class="text-ui-sm flex-1 text-foreground-secondary">{{ $t('chat.workspace') }}</span>
 
       <PDropdown
         :options="addOptions"
@@ -790,6 +785,7 @@ const confirmMenu = () => {
     </div>
 
     <PScrollArea
+      ref="treeArea"
       class="flex-1 min-h-0"
       content-class="px-2 pbe-2"
       fader-direction="vertical"
@@ -801,6 +797,8 @@ const confirmMenu = () => {
         v-model:expanded-keys="expandedKeys"
         :data="tree"
         :model-value="activeId ? sessionValue(activeId) : null"
+        virtual
+        :scroll-target="treeArea?.contentEl ?? null"
         :indent="0"
         expand-only
         item-class="group"
@@ -928,14 +926,12 @@ const confirmMenu = () => {
     <ConnectionActionDialog
       v-if="connectionDialogOpen"
       v-model="connectionDialogOpen"
-      :action="connectionDialogAction"
-      :connection-id="connectionDialogId"
-      :name="connectionDialogName"
+      v-bind="connectionDialogProps"
     />
 
     <div
       v-if="dragActive"
-      class="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background-200/95 p-3 text-center text-[13px] text-foreground-secondary"
+      class="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-md border-2 border-dashed border-primary bg-background-200/95 p-3 text-center text-ui-sm text-foreground-secondary"
     >
       {{ t('chat.dropWorkspace') }}
     </div>

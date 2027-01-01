@@ -8,6 +8,7 @@ import {
 } from '../../shared/chat/chat.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { imageMimeTypeOf, inlineImageOf, isBase64 } from '../../shared/core/image-bytes.js'
+import { googleInlineImageOf } from '../../shared/providers/google-images.js'
 
 /**
  * Pictures a provider streams beside its text. Pi's `AssistantMessage` has no block for them, so the
@@ -139,30 +140,6 @@ const responsesImages = (chunk: Record<string, unknown>, skip?: SkipPayload): Pi
   return batch
 }
 
-const inlineDataOf = (part: Record<string, unknown>) => {
-  if (isRecord(part.inlineData)) {
-    return part.inlineData
-  }
-
-  if (isRecord(part.inline_data)) {
-    return part.inline_data
-  }
-
-  return undefined
-}
-
-const declaredMimeOf = (raw: Record<string, unknown>) => {
-  if (typeof raw.mimeType === 'string') {
-    return raw.mimeType
-  }
-
-  if (typeof raw.mime_type === 'string') {
-    return raw.mime_type
-  }
-
-  return undefined
-}
-
 /** Gemini streams generated pictures as `inlineData` parts on candidate chunks. */
 const googleImages = (chunk: Record<string, unknown>, skip?: SkipPayload): PictureBatch => {
   const batch = emptyBatch()
@@ -186,21 +163,14 @@ const googleImages = (chunk: Record<string, unknown>, skip?: SkipPayload): Pictu
         continue
       }
 
-      const raw = inlineDataOf(part)
-
-      if (!raw) {
-        continue
-      }
-
-      const inline = inlineImageOf(raw.data)
+      const inline = googleInlineImageOf(part)
 
       if (!inline) {
         continue
       }
 
-      const declared = declaredMimeOf(raw)
       const image = accepted(
-        declared ?? inline.mimeType ?? imageMimeTypeOf(inline.data),
+        inline.mimeType ?? inline.inlineMime ?? imageMimeTypeOf(inline.data),
         inline.data,
         skip,
       )

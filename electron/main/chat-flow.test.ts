@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
 
   return {
     handlers,
+    sentEvents: [] as { channel: string; payload: unknown }[],
     home: '',
     /** The session the fake ask_user tool parks its question on. */
     sessionId: '11111111-1111-4111-8111-111111111118',
@@ -52,6 +53,7 @@ const h = vi.hoisted(() => {
       description: string
       parameters: Record<string, unknown>
     }[],
+    toolCalls: [] as { frozen?: readonly string[]; exclude: string[]; shared: boolean }[],
     promptDigests: {
       custom: 'c',
       agent: 'a',
@@ -60,6 +62,8 @@ const h = vi.hoisted(() => {
       toolGuidelines: 't',
       deferredTools: 'd',
       unavailableTools: 'u',
+      delegation: 'del',
+      subagentContext: 'sub',
     },
     ipcMain: {
       handle: (channel: string, handler: Handler) => {
@@ -84,7 +88,19 @@ vi.mock('electron', () => {
       on: noop,
       whenReady: async () => undefined,
     },
-    BrowserWindow: { getAllWindows: () => [], getFocusedWindow: () => null },
+    BrowserWindow: {
+      getAllWindows: () => [
+        {
+          isDestroyed: () => false,
+          webContents: {
+            send: (channel: string, payload: unknown) => {
+              h.sentEvents.push({ channel, payload })
+            },
+          },
+        },
+      ],
+      getFocusedWindow: () => null,
+    },
     dialog: {
       showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
       showSaveDialog: async () => ({ canceled: true, filePath: undefined }),
@@ -178,7 +194,7 @@ vi.mock('./tools/index.js', () => {
         : ({ content: [{ type: 'text', text: 'slow ok' }] } as ToolOutcome)
     },
   }
-  const resolveTools = (host?: import('./tools/types.js').ToolHost) => {
+  const buildAvailable = (host?: import('./tools/types.js').ToolHost) => {
     const available = new Map<string, unknown>([
       ['ask_user', askTool],
       ['bash', bashTool],
@@ -287,9 +303,9 @@ vi.mock('./tools/index.js', () => {
       })
     }
 
-    if (host?.squad) {
-      available.set('squad_note', {
-        name: 'squad_note',
+    if (host?.shared) {
+      available.set('shared_note', {
+        name: 'shared_note',
         description: '',
         parameters: {},
         execute: async (_callId: string, args: unknown) => {
@@ -299,7 +315,7 @@ vi.mock('./tools/index.js', () => {
             content?: string
             expected_updated_at?: string
           }
-          const notes = host.squad!.notes
+          const notes = host.shared!.notes
 
           if (action === 'list') {
             return { content: [{ type: 'text', text: JSON.stringify(notes.list()) }] }
@@ -330,8 +346,23 @@ vi.mock('./tools/index.js', () => {
           return { content: [{ type: 'text', text: 'invalid' }], isError: true }
         },
       })
-      available.set('squad_board', {
-        name: 'squad_board',
+      available.set('shared_task', {
+        name: 'shared_task',
+        description: '',
+        parameters: {},
+        execute: async (_callId: string, args: unknown) => {
+          const { action } = args as { action: 'list' | 'create' | 'update' | 'delete' }
+          const tasks = host.shared!.tasks
+
+          if (action === 'list') {
+            return { content: [{ type: 'text', text: JSON.stringify(tasks.list()) }] }
+          }
+
+          return { content: [{ type: 'text', text: 'ok' }] }
+        },
+      })
+      available.set('shared_board', {
+        name: 'shared_board',
         description: '',
         parameters: {},
         execute: async (_callId: string, args: unknown) => {
@@ -342,7 +373,7 @@ vi.mock('./tools/index.js', () => {
             kind?: 'update' | 'result' | 'error' | 'note'
             body?: string
           }
-          const board = host.squad!.board
+          const board = host.shared!.board
 
           if (action === 'read') {
             return {
@@ -360,14 +391,49 @@ vi.mock('./tools/index.js', () => {
       })
     }
 
+    return available
+  }
+
+  const resolveTools = (
+    host: import('./tools/types.js').ToolHost,
+    options: {
+      frozen?: readonly string[]
+      exclude?: readonly string[]
+      onLoaded?: (tools: unknown[]) => void
+    } = {},
+  ) => {
+    const all = buildAvailable(host)
+    const excluded = new Set(options.exclude ?? [])
+
+    for (const name of excluded) {
+      all.delete(name)
+    }
+
+    h.toolCalls.push({
+      ...(options.frozen ? { frozen: options.frozen } : {}),
+      exclude: [...excluded],
+      shared: Boolean(host?.shared),
+    })
+
+    const entries = [...all.entries()]
+    const declared = options.frozen
+      ? entries.filter(([name]) => options.frozen?.includes(name))
+      : entries
+    const added = options.frozen ? entries.filter(([name]) => !options.frozen?.includes(name)) : []
+    const tools = declared.map(([, tool]) => tool) as { name: string }[]
+    const additions = [
+      ...(options.frozen ? added.map(([, tool]) => tool) : h.toolAdditions),
+      ...(options.frozen ? h.toolAdditions : []),
+    ]
+
     return {
-      tools: [],
-      additions: h.toolAdditions,
+      tools,
+      additions,
       deferred: [],
       unavailable: [],
       guidelines: [],
-      names: [...available.keys()],
-      available,
+      names: tools.map((tool) => tool.name),
+      available: new Map([...declared, ...added]),
       disabled: new Set<string>(),
     }
   }
@@ -378,6 +444,16 @@ vi.mock('./tools/index.js', () => {
     agentToolSnapshot: () => ({ modes: {}, allow: [] }),
     declaredTools: resolveTools,
     isToolReachable: () => true,
+    toolModeOf: () => 'always',
+    createToolsByNames: (host: import('./tools/types.js').ToolHost, names: readonly string[]) => {
+      const all = buildAvailable(host)
+
+      return names.flatMap((name) => {
+        const tool = all.get(name)
+
+        return tool ? [tool] : []
+      })
+    },
     toolReplayOf: () => 'unsafe',
   }
 })
@@ -442,9 +518,6 @@ vi.mock('./chat-title.js', () => ({
   suggestChatTitle: async () => ({ title: '', requests: [] }),
 }))
 
-vi.mock('./chat-suggestions.js', () => ({
-  suggestReplies: async () => ({ items: [], requests: [] }),
-}))
 vi.mock('./agents.js', () => {
   const mockAgents = [
     {
@@ -483,6 +556,24 @@ vi.mock('./agents.js', () => {
       workspace: null,
       writable: false,
     },
+    {
+      id: 'writer',
+      name: 'Writer',
+      description: 'External docs writer',
+      model: null,
+      effort: 'medium',
+      prompt: 'Write docs.',
+      profile: {
+        tools: { read: 'always' },
+        skillScope: 'isolated',
+        skillNames: [],
+        instructionScope: 'inherit',
+      },
+      path: '/builtin/writer.md',
+      source: 'builtin',
+      workspace: null,
+      writable: false,
+    },
   ]
 
   return {
@@ -505,7 +596,7 @@ vi.mock('./squads.js', () => ({
           ],
           peerCommunication: true,
           maxWakeups: 6,
-          prompt: 'Share findings in squad_note.',
+          prompt: 'Share findings in shared_note.',
           path: '/builtin/dev-team.md',
           source: 'builtin',
           workspace: null,
@@ -560,6 +651,12 @@ const toolScript = (toolCall: { id: string; name: string; arguments: unknown }) 
   result: async () => replyMessage('', [toolCall]),
 })
 
+/** What the stop button leaves on the last reply: the streamed words stay and the row is flagged stopped. */
+const markLastReplyStopped = (sessionId: string) =>
+  chatDatabase()
+    .prepare("update messages set stopped = 1 where session_id = ? and role = 'assistant'")
+    .run(sessionId)
+
 const waitFor = async (check: () => boolean | Promise<boolean>, timeoutMs = 3000) => {
   const deadline = Date.now() + timeoutMs
 
@@ -590,6 +687,8 @@ setDataDirForTest(home)
 const { defaultChatContainerId } = await import('../../shared/chat/chat.js')
 const { chatDatabase, closeChatDatabase } = await import('../../shared/chat/chat-db.js')
 const { saveStoredPause } = await import('../../shared/chat/pauses.js')
+const { createSharedTask, deleteSharedTask, listLatestSharedBoard, updateSharedTask } =
+  await import('../../shared/chat/shared-store.js')
 const { readSettingsOr, updateSettings } = await import('../../shared/settings/settings.js')
 const { parseApprovalRules } = await import('../../shared/settings/approvals.js')
 const { settingsKeys } = await import('../../shared/settings/settings-keys.js')
@@ -629,7 +728,12 @@ const nextSessionId = () => {
   return `11111111-1111-4111-8111-${String(sessionSeq).padStart(12, '0')}`
 }
 
-const startSession = (id: string, text: string, squadId?: string) =>
+const startSession = (
+  id: string,
+  text: string,
+  squadId?: string,
+  agentRefs?: { agentId: string; name: string }[],
+) =>
   invoke(
     'chat:start',
     id,
@@ -642,6 +746,7 @@ const startSession = (id: string, text: string, squadId?: string) =>
     undefined,
     undefined,
     squadId,
+    agentRefs,
   ) as Promise<ChatSessionState>
 
 const seedCompactableSession = async () => {
@@ -678,6 +783,7 @@ const seedCompactableSession = async () => {
 
 beforeEach(() => {
   h.scripts.length = 0
+  h.sentEvents.length = 0
   h.scriptFor = null
   h.signals.length = 0
   h.contexts.length = 0
@@ -687,6 +793,7 @@ beforeEach(() => {
   h.openTurn = null
   h.promptUpdate = null
   h.toolAdditions = []
+  h.toolCalls.length = 0
   h.promptDigests = {
     custom: 'c',
     agent: 'a',
@@ -695,6 +802,8 @@ beforeEach(() => {
     toolGuidelines: 't',
     deferredTools: 'd',
     unavailableTools: 'u',
+    delegation: 'del',
+    subagentContext: 'sub',
   }
   h.model.contextWindow = 128_000
   h.model.maxTokens = 8_192
@@ -907,12 +1016,35 @@ describe('chat run flow', () => {
       systemPrompt: string
       messages: { role: string; content?: unknown }[]
     }
+    const turnSeq = (await stateOf(id))?.session.messages.find(
+      (message) => message.content === 'third',
+    )?.seq
 
     expect(changed.systemPrompt).toBe('system prompt')
     expect(changed.messages.at(-1)).toMatchObject({
       role: 'system',
       content: '<context-update>changed AGENTS.md</context-update>',
     })
+    expect(
+      chatDatabase()
+        .prepare('select updates, update_seq from prompt_state where session_id = ?')
+        .get(id),
+    ).toEqual({
+      updates: '<context-update>changed AGENTS.md</context-update>',
+      update_seq: turnSeq,
+    })
+
+    h.scripts.push(textStream('fourth answer'))
+    await invoke('chat:send', id, 'fourth', [], undefined)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'fourth answer'
+    })
+
+    expect(
+      chatDatabase().prepare('select update_seq from prompt_state where session_id = ?').get(id),
+    ).toEqual({ update_seq: turnSeq })
   })
 
   it('announces newly declared tools through the transcript without changing the frozen list', async () => {
@@ -1602,6 +1734,7 @@ describe('chat run flow', () => {
       text: 'one',
       images: [],
       sessionRefs: [],
+      agentRefs: [],
     })
     expect((await stateOf(id))?.queue.map((prompt) => prompt.text)).toEqual(['two'])
 
@@ -1734,6 +1867,7 @@ describe('chat run flow', () => {
       return !isBusy(id) && Boolean(state?.session.messages.some((m) => m.role === 'assistant'))
     })
 
+    markLastReplyStopped(id)
     h.scripts.push(textStream(' continued'))
     await invoke('chat:continueReply', id)
     await waitFor(async () => {
@@ -1760,6 +1894,7 @@ describe('chat run flow', () => {
       return !isBusy(id) && Boolean(state?.session.messages.some((m) => m.role === 'assistant'))
     })
 
+    markLastReplyStopped(id)
     h.contexts.length = 0
     h.scripts.push(textStream(' continued'))
     await invoke('chat:continueReply', id)
@@ -1772,6 +1907,257 @@ describe('chat run flow', () => {
     const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
 
     expect(sent.messages.some((message) => message.role === 'assistant')).toBe(true)
+  })
+
+  it('continues a failed reply from its half-written answer', async () => {
+    const id = nextSessionId()
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'first half' }
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    expect((await stateOf(id))?.session.messages.at(-1)).toMatchObject({
+      content: 'first half',
+      error: 'rate limited',
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('continued'))
+    })
+
+    const last = (await stateOf(id))?.session.messages.at(-1)
+
+    expect(last?.content).toBe('first half continued')
+    expect(last?.error).toBeUndefined()
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+    const assistant = sent.messages.find((message) => message.role === 'assistant') as
+      | { stopReason?: string; content: { type: string; text?: string }[] }
+      | undefined
+
+    expect(assistant).toMatchObject({ stopReason: 'aborted' })
+    expect(assistant?.content[0]).toMatchObject({ type: 'text', text: 'first half' })
+  })
+
+  it('retries the original request when a failed reply wrote nothing', async () => {
+    const id = nextSessionId()
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream('second try'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second try'
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string; content: unknown }[] }
+
+    expect(sent.messages.filter((message) => message.role === 'user')).toHaveLength(1)
+    expect(sent.messages.filter((message) => message.role === 'assistant')).toHaveLength(0)
+  })
+
+  it('keeps the earlier round once and adds only the failed tail when continuing', async () => {
+    const id = nextSessionId()
+    const call = { id: 'call-round-1', name: 'slow', arguments: {} }
+    const failure = {
+      role: 'assistant',
+      content: [],
+      usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 12 },
+      stopReason: 'error',
+      errorMessage: 'rate limited',
+      timestamp: Date.now(),
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'first round' }
+        yield { type: 'toolcall_end', toolCall: call }
+        yield { type: 'done', message: replyMessage('first round', [call]) }
+      },
+      result: async () => replyMessage('first round', [call]),
+    }))
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'second half' }
+        yield { type: 'error', reason: 'error', error: failure }
+      },
+      result: async () => failure,
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.error)
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('continued'))
+    })
+
+    const sent = JSON.stringify((h.contexts.at(-1) as { messages: unknown }).messages)
+
+    expect(sent.match(/first round/g)).toHaveLength(1)
+    expect(sent.match(/second half/g)).toHaveLength(1)
+  })
+
+  it('continues a stopped reply that wrote nothing by retrying the request', async () => {
+    const id = nextSessionId()
+    let started = false
+
+    h.scripts.push((options) => ({
+      async *[Symbol.asyncIterator]() {
+        started = true
+        yield { type: 'text_start', contentIndex: 0 }
+        await new Promise<void>((resolve) => {
+          if (options.signal.aborted) {
+            resolve()
+          } else {
+            options.signal.addEventListener('abort', () => resolve(), { once: true })
+          }
+        })
+      },
+      result: async () => ({ ...replyMessage(''), stopReason: 'aborted' }),
+    }))
+
+    await startSession(id, 'explain')
+    await waitFor(() => started)
+    expect(await invoke('chat:abort', id, 'now')).toBe(true)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && last?.role === 'assistant' && last.stopped === true
+    })
+
+    h.contexts.length = 0
+    h.scripts.push(textStream('second try'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'second try'
+    })
+
+    const sent = h.contexts.at(-1) as { messages: { role: string }[] }
+
+    expect(sent.messages.filter((message) => message.role === 'user')).toHaveLength(1)
+    expect(sent.messages.filter((message) => message.role === 'assistant')).toHaveLength(0)
+  })
+
+  it('continues a reply cut at the output token limit', async () => {
+    const id = nextSessionId()
+    const truncated = {
+      ...replyMessage('cut off here'),
+      usage: { input: 10, output: 8_192, cacheRead: 0, cacheWrite: 0, totalTokens: 8_202 },
+      stopReason: 'length',
+    }
+
+    h.scripts.push(() => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: 'text_delta', delta: 'cut off here' }
+        yield { type: 'done', message: truncated }
+      },
+      result: async () => truncated,
+    }))
+
+    await startSession(id, 'write a long story')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'cut off here'
+    })
+
+    expect((await stateOf(id))?.session.messages.at(-1)?.truncated).toBe(true)
+
+    h.scripts.push(textStream(' and the end'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+      const last = state?.session.messages.at(-1)
+
+      return !isBusy(id) && Boolean(last?.content.includes('and the end'))
+    })
+
+    const last = (await stateOf(id))?.session.messages.at(-1)
+
+    expect(last?.content).toBe('cut off here and the end')
+    expect(last?.truncated).toBeUndefined()
+  })
+
+  it('refuses to continue a finished reply and to regenerate an abnormal one', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('answer'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'answer'
+    })
+
+    await expect(invoke('chat:continueReply', id)).rejects.toMatchObject({
+      code: 'chat.continueMissingReply',
+    })
+
+    markLastReplyStopped(id)
+    await expect(invoke('chat:regenerate', id)).rejects.toMatchObject({
+      code: 'chat.regenerateIncomplete',
+    })
   })
 
   it('writes the streaming answer to the transcript as an aborted entry until its round lands', async () => {
@@ -2546,7 +2932,7 @@ describe('chat run flow', () => {
     h.scripts.push(textStream('Found 3 widgets.'))
     h.scripts.push(textStream('Parent done.'))
 
-    await startSession(id, 'delegate search')
+    await startSession(id, 'delegate search', undefined, [{ agentId: 'explore', name: 'Explore' }])
     await waitFor(async () => {
       const state = await stateOf(id)
 
@@ -2585,6 +2971,55 @@ describe('chat run flow', () => {
 
     expect(childState?.session.parentSessionId).toBe(id)
     expect(childState?.session.messages.at(-1)?.content).toBe('Found 3 widgets.')
+  })
+
+  it('dispatches SubagentStart and SubagentStop hooks for delegated child sessions', async () => {
+    const events: { event: string; sessionId: string; agentType?: string }[] = []
+
+    h.dispatch = async (event, input, ctx) => {
+      const payload = input as { agent_type?: unknown }
+      const context = ctx as { sessionId: string }
+
+      events.push({
+        event,
+        sessionId: context.sessionId,
+        ...(typeof payload.agent_type === 'string' ? { agentType: payload.agent_type } : {}),
+      })
+
+      return { results: [], additionalContext: [], notices: [] }
+    }
+
+    const id = nextSessionId()
+    const exploreCall = {
+      id: 'call-hook-explore',
+      name: 'explore',
+      arguments: { prompt: 'check hooks', title: 'Hook scan' },
+    }
+
+    h.scripts.push(toolScript(exploreCall))
+    h.scripts.push(textStream('Hook scan done.'))
+    h.scripts.push(textStream('Parent finished.'))
+
+    await startSession(id, 'delegate with hooks', undefined, [
+      { agentId: 'explore', name: 'Explore' },
+    ])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Parent finished.'
+    })
+
+    const subagents = (await invoke('chat:listSubagents', id)) as { id: string }[]
+    const childId = subagents[0]!.id
+    const childEvents = events.filter((entry) => entry.sessionId === childId)
+
+    expect(childEvents.map((entry) => entry.event)).toEqual([
+      'SubagentStart',
+      'SubagentStop',
+      'MessageDisplay',
+    ])
+    expect(childEvents[0]?.agentType).toBe('explore')
+    expect(childEvents[1]?.agentType).toBe('explore')
   })
 
   it('cascades parent abort and delete to background child subagents', async () => {
@@ -2627,7 +3062,9 @@ describe('chat run flow', () => {
       }
     }
 
-    await startSession(id, 'start background explore')
+    await startSession(id, 'start background explore', undefined, [
+      { agentId: 'explore', name: 'Explore' },
+    ])
     await waitFor(() => childStarted)
     await waitFor(async () => {
       const state = await stateOf(id)
@@ -2657,7 +3094,7 @@ describe('chat run flow', () => {
     expect(await stateOf(beforeAbort[0]!.id)).toBeNull()
   })
 
-  it('runs an end-to-end squad workflow across delegate, squad_note, @mention handoff, and @leader wakeup', async () => {
+  it('runs an end-to-end squad workflow across delegate, shared_note, @mention handoff, and @leader wakeup', async () => {
     const id = nextSessionId()
     const nonSquadId = nextSessionId()
     let leaderTurns = 0
@@ -2719,7 +3156,7 @@ describe('chat run flow', () => {
         return textStream('Health endpoint ready.')()
       }
 
-      if (joined.includes('<squad-mention')) {
+      if (joined.includes('<shared-mention')) {
         workerTurns += 1
 
         if (joined.includes('findings.md')) {
@@ -2729,7 +3166,7 @@ describe('chat run flow', () => {
         if (workerTurns === 1) {
           return toolScript({
             id: 'call-read-note',
-            name: 'squad_note',
+            name: 'shared_note',
             arguments: { action: 'read', name: 'findings.md' },
           })()
         }
@@ -2741,7 +3178,7 @@ describe('chat run flow', () => {
         if (workerTurns === 2) {
           return toolScript({
             id: 'call-post-leader',
-            name: 'squad_board',
+            name: 'shared_board',
             arguments: {
               action: 'post',
               body: '@leader implemented health route.',
@@ -2757,7 +3194,7 @@ describe('chat run flow', () => {
       if (exploreTurns === 1) {
         return toolScript({
           id: 'call-write-note',
-          name: 'squad_note',
+          name: 'shared_note',
           arguments: {
             action: 'write',
             name: 'findings.md',
@@ -2769,7 +3206,7 @@ describe('chat run flow', () => {
       if (exploreTurns === 2) {
         return toolScript({
           id: 'call-post-worker',
-          name: 'squad_board',
+          name: 'shared_board',
           arguments: {
             action: 'post',
             body: '@worker please implement based on findings.md',
@@ -2801,26 +3238,22 @@ describe('chat run flow', () => {
     expect(workerSawMention).toBe(true)
     expect(workerSawFindings).toBe(true)
 
-    const notes = (await invoke('chat:squadNotes', id)) as { name: string; content: string }[]
+    const notes = (await invoke('chat:sharedNotes', id)) as { name: string; content: string }[]
     expect(notes).toHaveLength(1)
     expect(notes[0]).toMatchObject({
       name: 'findings.md',
       content: 'Routes live in src/routes.ts',
     })
 
-    const renamed = (await invoke('chat:renameSquadNote', id, 'findings.md', 'report.md')) as {
+    const renamed = (await invoke('chat:renameSharedNote', id, 'findings.md', 'report.md')) as {
       name: string
       content: string
     }
     expect(renamed).toMatchObject({ name: 'report.md', content: 'Routes live in src/routes.ts' })
-    const afterRename = (await invoke('chat:squadNotes', id)) as { name: string }[]
+    const afterRename = (await invoke('chat:sharedNotes', id)) as { name: string }[]
     expect(afterRename.map((note) => note.name)).toEqual(['report.md'])
 
-    const board = (await invoke('chat:squadBoard', id)) as {
-      kind: string
-      authorAgentId: string | null
-      body: string
-    }[]
+    const board = listLatestSharedBoard(id, 500)
     expect(board.some((entry) => entry.kind === 'dispatch')).toBe(true)
     expect(
       board.some(
@@ -2850,11 +3283,460 @@ describe('chat run flow', () => {
           entry.body.includes('Implemented health route.'),
       ),
     ).toBe(true)
-
-    await expect(invoke('chat:squadBoard', id, Number.NaN)).rejects.toThrow()
-    await expect(invoke('chat:squadNotes', nonSquadId)).rejects.toThrow()
+    expect(await invoke('chat:sharedNotes', nonSquadId)).toEqual([])
 
     await invoke('chat:delete', id)
-    await expect(invoke('chat:squadNotes', id)).rejects.toThrow()
+    await expect(invoke('chat:sharedNotes', id)).rejects.toThrow()
+  })
+
+  it('keeps delegation off in a plain conversation and unlocks it when an agent is mentioned', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('plain answer'))
+    await startSession(id, 'hello')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'plain answer'
+    })
+
+    expect(h.toolCalls[0]?.exclude).toEqual(
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
+    )
+
+    const stored = () =>
+      (
+        chatDatabase().prepare('select tool_names from sessions where id = ?').get(id) as {
+          tool_names: string
+        }
+      ).tool_names
+    const frozen = JSON.parse(stored()) as string[]
+
+    expect(frozen).not.toContain('delegate')
+    expect(frozen).not.toContain('subagent')
+    expect(frozen).not.toContain('shared_note')
+    expect(frozen).not.toContain('shared_task')
+    expect(frozen).not.toContain('shared_board')
+
+    h.scripts.push(
+      toolScript({
+        id: 'call-worker',
+        name: 'delegate',
+        arguments: { agent: 'worker', prompt: 'fix auth' },
+      }),
+    )
+    h.scripts.push(textStream('Worker finished'))
+    h.scripts.push(textStream('Done via worker'))
+    await invoke('chat:send', id, 'fix the auth bug', [], undefined, undefined, [
+      { agentId: 'worker', name: 'Worker' },
+    ])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Done via worker'
+    })
+
+    expect(h.toolCalls[1]?.exclude).not.toContain('delegate')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_note')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_task')
+    expect(h.toolCalls[1]?.exclude).not.toContain('shared_board')
+    expect(h.toolCalls[1]?.exclude).toContain('todo_list')
+    expect(JSON.parse(stored())).toEqual(frozen)
+
+    const sent = h.contexts.at(-1) as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+    const addedNames = sent.messages
+      .filter((message) => message.role === 'system')
+      .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
+
+    expect(addedNames).toEqual(
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
+    )
+    expect(JSON.stringify(sent.messages)).toContain('<mentioned-agents>')
+    expect(JSON.stringify(sent.messages)).toContain('Shared workspace tools are available')
+
+    const children = (await invoke('chat:listSubagents', id)) as { agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('worker')
+
+    await waitFor(async () => {
+      const board = listLatestSharedBoard(id, 500)
+
+      return (
+        board.some((entry) => entry.kind === 'dispatch' && entry.targetAgentId === 'worker') &&
+        board.some((entry) => entry.authorAgentId === 'worker' && entry.kind === 'result')
+      )
+    })
+
+    await invoke('chat:saveSharedNote', id, 'constraints.md', 'Do not touch auth')
+    expect(await invoke('chat:sharedNotes', id)).toHaveLength(1)
+
+    const { task } = createSharedTask(id, {
+      title: 'Fix auth bug',
+      owner: 'worker',
+      files: ['src/auth.ts'],
+    })
+    expect(task).toMatchObject({ id: 1, status: 'pending' })
+
+    const { task: updated } = updateSharedTask(id, task.id, {
+      status: 'done',
+    })
+    expect(updated).toMatchObject({ id: 1, status: 'done' })
+    expect(await invoke('chat:sharedTasks', id)).toHaveLength(1)
+
+    expect(deleteSharedTask(id, task.id)).toBe(true)
+    expect(await invoke('chat:sharedTasks', id)).toEqual([])
+  })
+
+  it('notifies the parent session automatically when a failed background child is retried', async () => {
+    const id = nextSessionId()
+    let leaderTurns = 0
+    let workerTurns = 0
+    let sawRecovered = false
+
+    const contextText = (context: unknown) => {
+      const messages =
+        (context as { messages?: { role?: string; content?: unknown }[] })?.messages ?? []
+
+      return messages
+        .map((message) => {
+          if (typeof message.content === 'string') {
+            return message.content
+          }
+
+          if (Array.isArray(message.content)) {
+            return message.content
+              .map((block) =>
+                block && typeof block === 'object' && 'text' in block ? String(block.text) : '',
+              )
+              .join('\n')
+          }
+
+          return ''
+        })
+        .join('\n')
+    }
+
+    h.scriptFor = (options, context) => {
+      if (options.sessionId === id) {
+        leaderTurns += 1
+
+        if (leaderTurns === 1) {
+          return toolScript({
+            id: 'call-bg-worker-retry',
+            name: 'delegate',
+            arguments: {
+              agent: 'worker',
+              prompt: 'Implement retry target',
+              title: 'Retry worker',
+              background: true,
+            },
+          })()
+        }
+
+        if (leaderTurns === 2) {
+          return textStream('Worker started in background.')()
+        }
+
+        if (contextText(context).includes('Recovered worker result.')) {
+          sawRecovered = true
+          return textStream('Updated synthesis with recovered worker.')()
+        }
+
+        return textStream('Worker failed; awaiting retry.')()
+      }
+
+      workerTurns += 1
+
+      if (workerTurns === 1) {
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield {
+              type: 'done',
+              message: {
+                ...replyMessage(''),
+                stopReason: 'error',
+                errorMessage: 'rate limit exceeded',
+              },
+            }
+          },
+          result: async () => ({
+            ...replyMessage(''),
+            stopReason: 'error',
+            errorMessage: 'rate limit exceeded',
+          }),
+        }
+      }
+
+      return textStream('Recovered worker result.')()
+    }
+
+    await startSession(id, 'Run background worker', 'dev-team')
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(id) &&
+        state?.session.messages.some((m) => m.content === 'Worker failed; awaiting retry.') === true
+      )
+    })
+
+    const subagents = (await invoke('chat:listSubagents', id)) as {
+      id: string
+      agentId: string
+      running: boolean
+      runStatus: string | null
+    }[]
+
+    expect(subagents).toHaveLength(1)
+    expect(subagents[0]).toMatchObject({ agentId: 'worker', running: false, runStatus: 'error' })
+
+    const childId = subagents[0]!.id
+
+    await invoke('chat:continueReply', childId)
+
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return (
+        !isBusy(childId) &&
+        !isBusy(id) &&
+        state?.session.messages.some(
+          (m) => m.content === 'Updated synthesis with recovered worker.',
+        ) === true
+      )
+    })
+
+    expect(sawRecovered).toBe(true)
+
+    const board = listLatestSharedBoard(id, 50)
+    expect(
+      board.some(
+        (entry) =>
+          entry.authorAgentId === 'worker' &&
+          entry.kind === 'result' &&
+          entry.body.includes('Recovered worker result.'),
+      ),
+    ).toBe(true)
+  })
+
+  it('unlocks delegation for a steered mention mid-run', async () => {
+    const id = nextSessionId()
+    const gate = deferred()
+    let toolStarted = false
+
+    h.slowRun = async () => {
+      toolStarted = true
+      await gate.promise
+
+      return { content: [{ type: 'text', text: 'slow ok' }] }
+    }
+    h.scripts.push(toolScript({ id: 'call-slow', name: 'slow', arguments: {} }))
+    h.scripts.push(
+      toolScript({
+        id: 'call-steer-explore',
+        name: 'delegate',
+        arguments: { agent: 'explore', prompt: 'scan' },
+      }),
+    )
+    h.scripts.push(textStream('Found via explore'))
+    h.scripts.push(textStream('Steer complete'))
+
+    await startSession(id, 'work')
+    await waitFor(() => toolStarted)
+    expect(
+      await invoke('chat:steer', id, 'also check the widget', [], undefined, undefined, [
+        { agentId: 'explore', name: 'Explore' },
+      ]),
+    ).toBe(true)
+
+    gate.resolve()
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Steer complete'
+    })
+
+    const steered = h.contexts[1] as {
+      messages: { role: string; toolsAdded?: { name: string }[] }[]
+    }
+    const addedNames = steered.messages
+      .filter((message) => message.role === 'system')
+      .flatMap((message) => (message.toolsAdded ?? []).map((tool) => tool.name))
+
+    expect(addedNames).toEqual(
+      expect.arrayContaining([
+        'delegate',
+        'subagent',
+        'shared_note',
+        'shared_task',
+        'shared_board',
+      ]),
+    )
+    expect(JSON.stringify(steered.messages)).toContain('<mentioned-agents>')
+    expect(JSON.stringify(steered.messages)).toContain('Shared workspace tools are available')
+
+    const children = (await invoke('chat:listSubagents', id)) as { agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('explore')
+  })
+
+  it('runs an out-of-squad mentioned agent as a shared child session', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(
+      toolScript({
+        id: 'call-writer',
+        name: 'delegate',
+        arguments: { agent: 'writer', prompt: 'draft notes' },
+      }),
+    )
+    h.scripts.push(textStream('Draft ready'))
+    h.scripts.push(textStream('Squad finished'))
+
+    await startSession(id, 'ask writer', 'dev-team', [{ agentId: 'writer', name: 'Writer' }])
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'Squad finished'
+    })
+
+    const children = (await invoke('chat:listSubagents', id)) as { id: string; agentId: string }[]
+
+    expect(children).toHaveLength(1)
+    expect(children[0]?.agentId).toBe('writer')
+
+    const childState = await stateOf(children[0]!.id)
+
+    expect(childState?.session.squadId).toBeNull()
+
+    const board = listLatestSharedBoard(id, 500)
+
+    expect(board.some((entry) => entry.authorAgentId === 'writer')).toBe(true)
+    expect(board.some((entry) => entry.targetAgentId === 'writer')).toBe(true)
+  })
+
+  it('emits incremental remove ops on continueReply and regenerate and supports chat:get fromSeq', async () => {
+    const id = nextSessionId()
+
+    h.scripts.push(textStream('first answer'))
+    await startSession(id, 'explain')
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'first answer'
+    })
+
+    const initialReplyId = (await stateOf(id))?.session.messages.at(-1)?.id ?? ''
+
+    markLastReplyStopped(id)
+    h.sentEvents.length = 0
+    h.scripts.push(textStream(' continued'))
+    await invoke('chat:continueReply', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && Boolean(state?.session.messages.at(-1)?.content.includes('continued'))
+    })
+
+    const continueOps = h.sentEvents
+      .filter((entry) => entry.channel === 'chat:event')
+      .map(
+        (entry) =>
+          entry.payload as {
+            type: string
+            sessionId?: string
+            ops?: { op: string; id?: string; message?: { role: string } }[]
+          },
+      )
+      .filter((event) => event.type === 'messages' && event.sessionId === id)
+      .flatMap((event) => event.ops ?? [])
+
+    expect(continueOps[0]).toEqual({ op: 'remove', id: initialReplyId })
+    expect(continueOps.some((op) => op.op === 'reset')).toBe(false)
+    expect(continueOps.some((op) => op.op === 'append' && op.message?.role === 'user')).toBe(false)
+
+    h.sentEvents.length = 0
+    h.scripts.push(textStream('regenerated answer'))
+    await invoke('chat:regenerate', id)
+    await waitFor(async () => {
+      const state = await stateOf(id)
+
+      return !isBusy(id) && state?.session.messages.at(-1)?.content === 'regenerated answer'
+    })
+
+    const regenerateOps = h.sentEvents
+      .filter((entry) => entry.channel === 'chat:event')
+      .map(
+        (entry) =>
+          entry.payload as {
+            type: string
+            sessionId?: string
+            ops?: { op: string; id?: string }[]
+          },
+      )
+      .filter((event) => event.type === 'messages' && event.sessionId === id)
+      .flatMap((event) => event.ops ?? [])
+
+    expect(regenerateOps[0]).toEqual({ op: 'remove', id: initialReplyId })
+    expect(regenerateOps.some((op) => op.op === 'reset')).toBe(false)
+
+    const { chatHistoryPageChars, messageMetaOf } = await import('../../shared/chat/chat.js')
+    const insert = chatDatabase().prepare(
+      `insert into messages (id, session_id, seq, role, created_at, parts, shown_len, toc_preview, image_count, tool_call_count)
+       values (?, ?, ?, 'user', ?, ?, ?, ?, ?, ?)`,
+    )
+    const bigParts = [
+      { id: 'big-text', type: 'text' as const, text: 'x'.repeat(chatHistoryPageChars + 10) },
+    ]
+    const bigMeta = messageMetaOf('user', bigParts)
+    const big = JSON.stringify(bigParts)
+
+    insert.run(
+      '33333333-3333-4333-8333-333333333301',
+      id,
+      3,
+      new Date().toISOString(),
+      big,
+      bigMeta.shownLen,
+      bigMeta.tocPreview,
+      bigMeta.imageCount,
+      bigMeta.toolCallCount,
+    )
+    insert.run(
+      '33333333-3333-4333-8333-333333333302',
+      id,
+      4,
+      new Date().toISOString(),
+      big,
+      bigMeta.shownLen,
+      bigMeta.tocPreview,
+      bigMeta.imageCount,
+      bigMeta.toolCallCount,
+    )
+
+    const paged = (await invoke('chat:get', id)) as ChatSessionState
+    expect(paged.session.messages.map((message) => message.seq)).toEqual([4])
+    expect(paged.session.history.hasEarlier).toBe(true)
+
+    const kept = (await invoke('chat:get', id, 1)) as ChatSessionState
+    expect(kept.session.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4])
+    expect(kept.session.history.hasEarlier).toBe(false)
   })
 })

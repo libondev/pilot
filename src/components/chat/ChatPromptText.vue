@@ -20,7 +20,7 @@ const scheduleMeasure = (measure: () => void) => {
 
 <script setup lang="ts">
 import { useResizeObserver } from 'pxd/composables/use-resize-observer'
-import { nextTick, onMounted, shallowRef, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerChevronDown from '~icons/tabler/chevron-down'
 import ChatMarkdown from './ChatMarkdown.vue'
 
@@ -64,11 +64,17 @@ watch(
 
 useResizeObserver(clipRef, () => scheduleMeasure(measure))
 
-onMounted(() => scheduleMeasure(measure))
+onMounted(measure)
+
+onUnmounted(() => pendingMeasures.delete(measure))
 </script>
 
 <template>
-  <div v-if="text" class="chat-prompt-text flex min-w-0 flex-col" @chat-find-reveal="expand">
+  <div
+    v-if="text"
+    class="chat-prompt-text flex bg-inherit min-w-0 flex-col overflow-clip"
+    @chat-find-reveal="expand"
+  >
     <div
       ref="clipRef"
       class="min-w-0 overflow-hidden"
@@ -77,20 +83,20 @@ onMounted(() => scheduleMeasure(measure))
         'chat-prompt-text--faded': !expanded && overflowing,
       }"
     >
-      <ChatMarkdown :value="text" searchable />
+      <ChatMarkdown :value="text" searchable compact />
     </div>
 
     <button
       v-if="overflowing"
       type="button"
       :aria-expanded="expanded"
-      class="chat-prompt-text--toggle bg-gray-100 aria-expanded:sticky aria-expanded:bottom-0 pbs-2 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground motion-safe:transition-colors"
+      class="chat-prompt-text--toggle bg-inherit aria-expanded:sticky aria-expanded:bottom-0 pbs-2 ps-1 w-full flex justify-start cursor-pointer items-center gap-1 self-start text-sm text-foreground-secondary self-focus-ring hover:text-foreground transition-colors motion-reduced:transition-none"
       @click="toggle"
     >
       <span>{{ expanded ? t('chat.prompt.less') : t('chat.prompt.more') }}</span>
       <ITablerChevronDown
         aria-hidden="true"
-        class="size-3 transition-transform"
+        class="size-3 transition-transform motion-reduced:transition-none"
         :class="{ 'rotate-180': expanded }"
       />
     </button>
@@ -111,7 +117,7 @@ onMounted(() => scheduleMeasure(measure))
   content: '';
   position: absolute;
   z-index: -1;
-  left: 0;
+  inset-inline-start: 0;
   top: 0;
   width: 100%;
   height: 200%;

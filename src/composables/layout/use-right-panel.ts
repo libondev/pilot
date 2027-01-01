@@ -1,5 +1,5 @@
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import { ref, shallowRef } from 'vue'
+import { shallowRef } from 'vue'
 import { fileNameOf } from '../../../shared/core/file-name.js'
 import { isLocalConnectionId } from '../../../shared/workspace/connections.js'
 import { electronApi } from '../../ipc/electron-api.js'
@@ -27,7 +27,7 @@ export type PanelTarget =
   /** One conversation's context usage; `title` is what its tab shows. */
   | { kind: 'context'; sessionId: string; title: string }
   /** The conversation's child subagents; `title` is what its tab shows, the default being the view's name. */
-  | { kind: 'subagents'; sessionId: string; squad?: boolean; title?: string }
+  | { kind: 'subagents'; sessionId: string; shared?: boolean; title?: string; childId?: string }
   /** The usage overview over every conversation, archived ones included. */
   | { kind: 'usage' }
   /** The entry page with the open-file and open-browser actions. */
@@ -96,7 +96,7 @@ const titleOf = (target: PanelTarget) => {
 let nextId = 0
 
 export const useRightPanel = (options: { reveal: () => void; conceal: () => void }) => {
-  const tabs = ref<PanelTab[]>([])
+  const tabs = shallowRef<PanelTab[]>([])
   const activeId = shallowRef('')
 
   const activate = (id: string) => {
@@ -110,11 +110,11 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
 
     if (existing) {
       // A diff tab stands for the newest patch of that file, not the one it opened with
-      existing.target = target
       // A conversation can be renamed while its tab stays open
-      existing.title = titleOf(target)
+      const updated = { ...existing, target, title: titleOf(target) }
+      tabs.value = tabs.value.map((tab) => (tab.key === key ? updated : tab))
 
-      return existing
+      return updated
     }
 
     const tab: PanelTab = {
@@ -142,7 +142,7 @@ export const useRightPanel = (options: { reveal: () => void; conceal: () => void
     const tab = tabs.value.find((entry) => entry.id === id)
 
     if (tab && tab.title !== title) {
-      tab.title = title
+      tabs.value = tabs.value.map((entry) => (entry.id === id ? { ...entry, title } : entry))
     }
   }
 

@@ -8,14 +8,13 @@ import type { ToolGroup, ToolInfo, ToolMode } from '../../../shared/tools/tool-c
 import type { WebFetchProviderId } from '../../../shared/tools/web-fetch.js'
 import type { WebKeyProviderId } from '../../../shared/tools/web-keys.js'
 import type { WebSearchProviderId } from '../../../shared/tools/web-search.js'
-import { computed, markRaw, onMounted, ref, shallowRef } from 'vue'
+import { computed, markRaw, onMounted, shallowRef } from 'vue'
 import ITablerBan from '~icons/tabler/ban'
 import ITablerBolt from '~icons/tabler/bolt'
 import ITablerPackage from '~icons/tabler/package'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { chatThinkingLevels, isChatThinkingLevel, modelValueOf } from '../../../shared/chat/chat.js'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
-import { advisorTurnsBounds, clampAdvisorTurns } from '../../../shared/tools/advisor-context.js'
 import {
   isToolMode,
   toolModes,
@@ -54,7 +53,7 @@ const { t, te } = useI18n()
 const groups: ToolGroup[] = ['workspace', 'web', 'app', 'chat']
 
 // The mode toggles mutate row.mode in place and the rows render it, so the list needs deep reactivity
-const rows = ref<ToolInfo[]>([])
+const rows = shallowRef<ToolInfo[]>([])
 const error = shallowRef('')
 
 const credentialEntries = shallowRef<Record<string, CredentialInfo>>({})
@@ -259,7 +258,9 @@ const setMode = async (row: ToolInfo, value: unknown) => {
   const toggles = { ...appSettings.value.toolToggles }
   putMode(toggles, row, value)
   // The row answers the click immediately; the main process reads the file on the next run
-  row.mode = value
+  rows.value = rows.value.map((entry) =>
+    entry.name === row.name ? { ...entry, mode: value } : entry,
+  )
   await setSetting('toolToggles', toggles)
 
   // A rejected write rolls the setting back, so re-read rather than keep the clicked value
@@ -270,16 +271,20 @@ const setMode = async (row: ToolInfo, value: unknown) => {
 
 const setAll = async (mode: ToolMode) => {
   const toggles = { ...appSettings.value.toolToggles }
-  const targets = rows.value.filter((row) => !row.locked)
+  const nextRows = rows.value.map((row) => {
+    if (row.locked) {
+      return row
+    }
 
-  for (const row of targets) {
     putMode(toggles, row, mode)
-    row.mode = mode
-  }
+
+    return { ...row, mode }
+  })
+  rows.value = nextRows
 
   await setSetting('toolToggles', toggles)
 
-  if (targets.some((row) => storedModeOf(row) !== mode)) {
+  if (rows.value.some((row) => !row.locked && storedModeOf(row) !== mode)) {
     await loadTools()
   }
 }
@@ -336,7 +341,6 @@ const setSideEffort = (key: 'toolsAdvisorEffort', value: unknown) => {
   }
 }
 const titleModelValue = computed(() => knownModel(appSettings.value.toolsTitleModel))
-const suggestionModelValue = computed(() => knownModel(appSettings.value.toolsSuggestionModel))
 
 const imageModelOptions = computed(() => [
   { value: '', label: t('settings.tools.imageModel.auto') },
@@ -371,12 +375,7 @@ const decisionModelValue = computed(() =>
 )
 
 const setModelSetting = (
-  key:
-    | 'toolsTitleModel'
-    | 'toolsSuggestionModel'
-    | 'toolsAdvisorModel'
-    | 'toolsImageModel'
-    | 'toolsDecisionModel',
+  key: 'toolsTitleModel' | 'toolsAdvisorModel' | 'toolsImageModel' | 'toolsDecisionModel',
   value: unknown,
 ) => {
   if (typeof value === 'string') {
@@ -386,16 +385,6 @@ const setModelSetting = (
 
 const setAutoTitles = (value: unknown) => {
   void setSetting('toolsAutoTitles', Boolean(value))
-}
-
-const setFollowUpSuggestions = (value: unknown) => {
-  void setSetting('toolsFollowUpSuggestions', Boolean(value))
-}
-
-const setAdvisorTurns = (value: unknown) => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    void setSetting('toolsAdvisorTurns', clampAdvisorTurns(value))
-  }
 }
 
 const setToolLimitsEnabled = (value: unknown) => {
@@ -522,32 +511,6 @@ const revoke = (rule: ApprovalRule) => {
       </h3>
 
       <div class="divide-y rounded-lg border bg-background-100">
-        <SettingRow
-          :label="t('settings.tools.followUpSuggestions.label')"
-          :hint="t('settings.tools.followUpSuggestions.hint')"
-        >
-          <template #default="{ labelId }">
-            <div class="flex items-center gap-2">
-              <PSwitch
-                :model-value="appSettings.toolsFollowUpSuggestions"
-                :aria-labelledby="labelId"
-                @change="setFollowUpSuggestions"
-              />
-
-              <PSelect
-                class="w-40"
-                filterable
-                position="bottom-end"
-                :disabled="!appSettings.toolsFollowUpSuggestions"
-                :aria-label="t('settings.tools.followUpSuggestions.model.label')"
-                :model-value="suggestionModelValue"
-                :options="modelOptions"
-                @update:model-value="(value) => setModelSetting('toolsSuggestionModel', value)"
-              />
-            </div>
-          </template>
-        </SettingRow>
-
         <SettingRow
           :label="t('settings.tools.autoTitles.label')"
           :hint="t('settings.tools.autoTitles.hint')"
@@ -721,21 +684,6 @@ const revoke = (rule: ApprovalRule) => {
             />
           </template>
         </SettingRow>
-        <SettingRow
-          :label="t('settings.tools.advisorTurns.label')"
-          :hint="t('settings.tools.advisorTurns.hint')"
-        >
-          <template #default="{ labelId }">
-            <PInputNumber
-              :model-value="appSettings.toolsAdvisorTurns"
-              :min="advisorTurnsBounds.min"
-              :max="advisorTurnsBounds.max"
-              class="w-40"
-              :aria-labelledby="labelId"
-              @change="setAdvisorTurns"
-            />
-          </template>
-        </SettingRow>
       </div>
     </div>
 
@@ -809,7 +757,7 @@ const revoke = (rule: ApprovalRule) => {
 
       <div
         v-else
-        class="rounded-lg border bg-background-100 p-3 text-[13px] text-foreground-secondary"
+        class="rounded-lg border bg-background-100 p-3 text-ui-sm text-foreground-secondary"
       >
         {{ t('settings.tools.approvals.empty') }}
       </div>

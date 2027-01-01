@@ -16,31 +16,39 @@ export const useWorkspaceResourceList = <T>(
 
   // A slow answer must not overwrite the list a newer request already produced
   let generation = 0
+  let activeKey: string | null = null
+  let inflight: Promise<void> | null = null
 
-  const refresh = async () => {
+  const refresh = () => {
     if (!list) {
       loading.value = false
-      return
+      return Promise.resolve()
     }
 
     const current = (generation += 1)
+    const task = (async () => {
+      try {
+        const next = await list(workspaces.value)
 
-    try {
-      const next = await list(workspaces.value)
+        if (current === generation) {
+          rows.value = next
+          error.value = ''
+        }
+      } catch (cause) {
+        if (current === generation) {
+          error.value = errorText(cause)
+        }
+      } finally {
+        if (current === generation) {
+          loading.value = false
+          inflight = null
+        }
+      }
+    })()
 
-      if (current === generation) {
-        rows.value = next
-        error.value = ''
-      }
-    } catch (cause) {
-      if (current === generation) {
-        error.value = errorText(cause)
-      }
-    } finally {
-      if (current === generation) {
-        loading.value = false
-      }
-    }
+    inflight = task
+
+    return task
   }
 
   // The list is keyed by what the answer depends on, so a workspace switch is a reload, not a cache
@@ -52,15 +60,43 @@ export const useWorkspaceResourceList = <T>(
           .sort()
           .join('|')
 
+  const reload = (nextKey: string) => {
+    activeKey = nextKey
+    rows.value = []
+    error.value = ''
+    loading.value = true
+
+    return refresh()
+  }
+
   watch(
     key,
     (value) => {
-      if (value !== null) {
-        void refresh()
+      if (value === null) {
+        activeKey = null
+        return
+      }
+
+      if (value !== activeKey) {
+        void reload(value)
       }
     },
     { immediate: true },
   )
+
+  const whenReady = () => {
+    const value = key()
+
+    if (value === null) {
+      return Promise.resolve()
+    }
+
+    if (value !== activeKey) {
+      return reload(value)
+    }
+
+    return inflight ?? Promise.resolve()
+  }
 
   const release = onChange?.(() => {
     if (!enabled || enabled.value) {
@@ -70,7 +106,7 @@ export const useWorkspaceResourceList = <T>(
 
   onScopeDispose(() => release?.())
 
-  return { rows, loading, error, refresh }
+  return { rows, loading, error, refresh, whenReady }
 }
 
 type BuiltinRow = {
@@ -78,6 +114,7 @@ type BuiltinRow = {
   name: string
   description: string
   source: 'workspace' | 'global' | 'builtin'
+  overridden?: unknown
 }
 
 /** A builtin entry's name and description are UI copy; the file's text is the model-facing one. */
@@ -86,8 +123,15 @@ export const useBuiltinCopy = (prefix: string) => {
 
   const textOf = (row: BuiltinRow, field: 'name' | 'description') => {
     const key = `${prefix}.${row.id}.${field}`
+    const edited =
+      field === 'description' &&
+      typeof row.overridden === 'object' &&
+      row.overridden !== null &&
+      'description' in row.overridden &&
+      typeof row.overridden.description === 'string' &&
+      row.description !== row.overridden.description
 
-    return row.source === 'builtin' && i18n.te(key) ? i18n.t(key) : row[field]
+    return row.source === 'builtin' && !edited && i18n.te(key) ? i18n.t(key) : row[field]
   }
 
   return {

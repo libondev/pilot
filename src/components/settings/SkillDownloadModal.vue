@@ -5,8 +5,8 @@ import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
 import { errorPayload } from '../../../shared/core/app-error.js'
 import { localConnectionId } from '../../../shared/workspace/connections.js'
-import { lastChat } from '../../composables/chat/state.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
+import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 
@@ -23,14 +23,24 @@ const showMessage = useMessage
 const workspaces = useSettingsWorkspaces()
 
 const source = shallowRef('')
-const scope = shallowRef<'global' | 'workspace'>('global')
-const workspaceId = shallowRef('')
 const catalog = shallowRef<RemoteSkillCatalog | null>(null)
 const picked = shallowRef<string[]>([])
 const scanning = shallowRef(false)
 const installing = shallowRef(false)
 // The exact request the user was warned about; only a repeat of it may replace installed skills
 const overwriteFor = shallowRef('')
+
+const { target, scope, targetOptions, targetWorkspace, workspaceMissing, initScope } =
+  useTargetWorkspaceScope(
+    () => workspaces.value,
+    computed(() => true),
+    {
+      labels: {
+        global: 'settings.skills.download.scopeGlobal',
+        workspace: 'settings.skills.download.workspace',
+      },
+    },
+  )
 
 const foundParams = computed(() => ({
   count: catalog.value?.skills.length ?? 0,
@@ -46,17 +56,8 @@ const choiceOptions = computed(() =>
   })),
 )
 
-const scopeOptions = computed(() => [
-  { value: 'global', label: t('settings.skills.download.scopeGlobal') },
-  { value: 'workspace', label: t('settings.skills.download.scopeWorkspace') },
-])
-
-const workspaceOptions = computed(() =>
-  workspaces.value.map((entry) => ({ value: entry.id, label: entry.name })),
-)
-
 const roots = computed<WorkspaceLocation[]>(() => {
-  const workspace = workspaces.value.find((entry) => entry.id === workspaceId.value)
+  const workspace = targetWorkspace.value
 
   if (!workspace) {
     return []
@@ -68,9 +69,6 @@ const roots = computed<WorkspaceLocation[]>(() => {
   )
 })
 
-const workspaceMissing = computed(() => scope.value === 'workspace' && !roots.value.length)
-
-// The conversation last opened is the workspace the user means; the first saved one is the fallback
 watch(
   open,
   (visible) => {
@@ -82,12 +80,7 @@ watch(
     catalog.value = null
     picked.value = []
     overwriteFor.value = ''
-    scope.value = 'global'
-
-    const recent = lastChat.value?.containerId
-    const known = workspaces.value.some((entry) => entry.id === recent)
-
-    workspaceId.value = known ? (recent ?? '') : (workspaces.value[0]?.id ?? '')
+    initScope(false)
   },
   { immediate: true },
 )
@@ -185,19 +178,9 @@ const install = async () => {
         </div>
       </PFormItem>
 
-      <div class="grid gap-2 sm:grid-cols-2">
-        <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
-          <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-        </PFormItem>
-
-        <PFormItem
-          v-if="scope === 'workspace'"
-          :label="t('settings.skills.download.workspace')"
-          label-class="text-xs font-medium"
-        >
-          <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-        </PFormItem>
-      </div>
+      <PFormItem :label="t('settings.skills.download.scope')" label-class="text-xs font-medium">
+        <PSelect v-model="target" filterable class="w-full" :options="targetOptions" />
+      </PFormItem>
 
       <p v-if="scope === 'workspace' && roots.length > 1" class="text-xs text-foreground-secondary">
         {{ t('settings.skills.download.roots', { count: roots.length }, roots.length) }}

@@ -5,11 +5,6 @@ import { pathSegmentsOf } from './path-text.js'
  * the folder before it, not an empty name. */
 export const fileNameOf = (path: string) => pathSegmentsOf(path).pop() ?? path
 
-const entityIdPattern = /^[A-Za-z0-9_-]{1,64}$/
-
-export const isEntityId = (value: unknown): value is string =>
-  typeof value === 'string' && entityIdPattern.test(value)
-
 const entitySlug = (value: string) =>
   value
     .toLowerCase()
@@ -17,9 +12,12 @@ const entitySlug = (value: string) =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 40)
 
+/** The name a markdown file is known by when its frontmatter declares none. */
+export const markdownStem = (path: string) => fileNameOf(path).replace(/\.md$/i, '')
+
 /** File stem plus a path digest, so identically named files across folders keep distinct ids. */
 export const fallbackEntityId = (path: string, fallback: string): string => {
-  const stem = fileNameOf(path).replace(/\.md$/i, '')
+  const stem = markdownStem(path)
   const hash = fnv1a(path)
 
   return `${entitySlug(stem) || fallback}-${hash.toString(16).padStart(8, '0').slice(0, 8)}`

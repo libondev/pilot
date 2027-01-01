@@ -1,6 +1,7 @@
 import type { HookConfig, HookEvent, HookMatcherGroup, HookSource } from './types.js'
 // Shared storage only: the CLI and both Electron processes read the same file without an IPC hop.
 import { parse, type ParseError } from 'jsonc-parser'
+import { stripBom } from '../core/text-format.js'
 import { dataPath, patchJsonFile, readJson, type JsonChange } from '../storage/json-file.js'
 import { emptyHooksConfig, parseHooksFile, type ParsedHooks } from './config-schema.js'
 
@@ -8,12 +9,9 @@ export const hooksFile = () => dataPath('hooks.json')
 
 export const readHooks = (): ParsedHooks => parseHooksFile(readJson<unknown>(hooksFile()))
 
-export const readHooksAt = (file: string, source: HookSource): ParsedHooks =>
-  parseHooksFile(readJson<unknown>(file), source)
-
 export const parseHooksText = (text: string, source: HookSource): ParsedHooks => {
   const errors: ParseError[] = []
-  const value = parse(text, errors, { allowTrailingComma: true }) as unknown
+  const value = parse(stripBom(text), errors, { allowTrailingComma: true }) as unknown
 
   if (errors.length) {
     throw new Error(`invalid JSON at offset ${errors[0]!.offset}`)

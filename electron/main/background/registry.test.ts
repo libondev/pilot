@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
@@ -9,6 +9,7 @@ import {
   localUrlOf,
   onBackgroundChanged,
   outputBackground,
+  setBackgroundStartWindowForTest,
   startBackground,
   stopAllBackground,
   stopBackground,
@@ -39,8 +40,9 @@ const alive = (pid: number) => {
 }
 
 afterEach(async () => {
+  setBackgroundStartWindowForTest()
   await stopAllBackground()
-})
+}, 20_000)
 
 describe('localUrlOf', () => {
   it('reads the last local address even through ANSI colours', () => {
@@ -120,7 +122,13 @@ describe('background registry', () => {
       const sessionId = randomUUID()
       const started = await startBackground({ sessionId, cwd: dir, command: './serve.sh' })
 
-      await waitFor(() => existsSync(pidFile))
+      await waitFor(() => {
+        try {
+          return Number(readFileSync(pidFile, 'utf8')) > 0
+        } catch {
+          return false
+        }
+      })
 
       const childPid = Number(readFileSync(pidFile, 'utf8'))
       const stopped = await stopBackground(started.process.id, sessionId)
@@ -128,12 +136,15 @@ describe('background registry', () => {
       expect(stopped.status).toBe('stopped')
       expect(alive(childPid)).toBe(false)
     } finally {
-      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     }
   }, 20_000)
 
   it('records a command that exits before the start grace ends', async () => {
     const sessionId = randomUUID()
+
+    setBackgroundStartWindowForTest({ graceMs: 10_000, settleMs: 2_000 })
+
     const started = await startBackground({
       sessionId,
       cwd,

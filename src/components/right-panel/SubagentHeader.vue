@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import type { ChatSubagentSummary } from '../../../shared/chat/chat.js'
-import type { SubagentStatus } from '../../../shared/chat/subagent-status.js'
+import type { SubagentStatus } from './subagent-status.js'
 import { computed } from 'vue'
-import ITablerPlayerStopFilled from '~icons/tabler/player-stop-filled'
-import { subagentStatusOf } from '../../../shared/chat/subagent-status.js'
+import ITablerChevronDown from '~icons/tabler/chevron-down'
+import ITablerHistory from '~icons/tabler/history'
+import { partitionSubagentHeader } from './subagent-header.js'
+import { subagentStatusOf } from './subagent-status.js'
 
 const props = defineProps<{ items: readonly ChatSubagentSummary[]; selectedId: string }>()
 
-const emit = defineEmits<{ select: [id: string]; stop: [id: string] }>()
+const emit = defineEmits<{ select: [id: string] }>()
 
 const { t } = useI18n()
 
@@ -19,7 +21,15 @@ const statusClass = {
   done: 'text-foreground-secondary',
 } as const satisfies Record<SubagentStatus, string>
 
-const selected = computed(() => props.items.find((item) => item.id === props.selectedId))
+const partition = computed(() => partitionSubagentHeader(props.items, props.selectedId))
+
+const itemById = computed(() => new Map(props.items.map((item) => [item.id, item] as const)))
+
+const statusClassOf = (value: unknown) => {
+  const item = typeof value === 'string' ? itemById.value.get(value) : undefined
+
+  return item ? statusClass[subagentStatusOf(item)] : statusClass.done
+}
 
 const onPick = (value: unknown) => {
   if (typeof value === 'string' && value !== props.selectedId) {
@@ -29,7 +39,7 @@ const onPick = (value: unknown) => {
 </script>
 
 <template>
-  <div class="flex shrink-0 items-center gap-1 border-b p-1">
+  <div class="flex shrink-0 items-start gap-1 border-b p-1">
     <div class="min-w-0 flex-1">
       <PToggleButtonGroup
         :model-value="selectedId"
@@ -43,7 +53,7 @@ const onPick = (value: unknown) => {
         <slot name="extra" />
 
         <PToggleButton
-          v-for="item in items"
+          v-for="item in partition.inlineItems"
           :key="item.id"
           :value="item.id"
           class="min-w-0 max-w-full shrink gap-1.5"
@@ -58,16 +68,37 @@ const onPick = (value: unknown) => {
       </PToggleButtonGroup>
     </div>
 
-    <PButton
-      v-if="selected?.running"
-      icon-only
-      size="xs"
-      variant="error-subtle"
-      :title="t('chat.subagents.stop')"
-      :aria-label="t('chat.subagents.stop')"
-      @click="emit('stop', selected.id)"
+    <PDropdown
+      v-if="partition.collapsed"
+      position="bottom-end"
+      :options="partition.archivedOptions"
+      @change="onPick"
     >
-      <ITablerPlayerStopFilled />
-    </PButton>
+      <PButton
+        size="xs"
+        variant="ghost"
+        class="shrink-0 gap-1 tabular-nums"
+        :title="t('rightPanel.subagents.history')"
+        :aria-label="
+          t('rightPanel.subagents.historyCount', { count: partition.archivedItems.length })
+        "
+      >
+        <ITablerHistory class="size-em" />
+        {{ partition.archivedItems.length }}
+        <template #suffix>
+          <ITablerChevronDown class="size-3 text-foreground-secondary" />
+        </template>
+      </PButton>
+
+      <template #item="{ item }">
+        <span class="flex min-w-0 max-w-64 items-center gap-1.5">
+          <span
+            class="size-1.5 shrink-0 rounded-full bg-current"
+            :class="statusClassOf(item.value)"
+          />
+          <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+        </span>
+      </template>
+    </PDropdown>
   </div>
 </template>

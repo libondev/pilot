@@ -7,6 +7,7 @@ import type {
 } from '@earendil-works/pi-ai'
 import { isRecord } from '../core/guards.js'
 import { imageMimeTypeOf, inlineImageOf } from '../core/image-bytes.js'
+import { googleBlockMessageOf } from './google-decisions.js'
 import { buildImageUsage, countOf, createHttpImageApi, hasHeader } from './http-image-api.js'
 import { googleImageThinkingConfig } from './image-thinking.js'
 
@@ -80,7 +81,9 @@ const resolvedMimeOf = (
   return imageMimeTypeOf(data)
 }
 
-const inlineDataOf = (part: Record<string, unknown>) => {
+export const googleInlineImageOf = (
+  part: Record<string, unknown>,
+): { mimeType: string | undefined; inlineMime: string | undefined; data: string } | undefined => {
   const raw = rawInlineDataOf(part)
 
   if (!raw) {
@@ -94,9 +97,23 @@ const inlineDataOf = (part: Record<string, unknown>) => {
   }
 
   return {
+    mimeType: declaredMimeOf(raw),
+    inlineMime: inline.mimeType,
+    data: inline.data,
+  }
+}
+
+const inlineDataOf = (part: Record<string, unknown>) => {
+  const inline = googleInlineImageOf(part)
+
+  if (!inline) {
+    return undefined
+  }
+
+  return {
     type: 'image' as const,
     data: inline.data,
-    mimeType: resolvedMimeOf(declaredMimeOf(raw), inline.mimeType, inline.data),
+    mimeType: resolvedMimeOf(inline.mimeType, inline.inlineMime, inline.data),
   }
 }
 
@@ -141,22 +158,6 @@ const usageOf = (raw: Record<string, unknown>, model: ImageModel<ImageApi>) => {
     totalTokens: countOf(raw.totalTokenCount) ?? input + output,
     ...(imageOutput !== undefined ? { imageOutput } : {}),
   })
-}
-
-const blockMessageOf = (body: unknown): string | undefined => {
-  if (
-    !isRecord(body) ||
-    !isRecord(body.promptFeedback) ||
-    typeof body.promptFeedback.blockReason !== 'string' ||
-    !body.promptFeedback.blockReason
-  ) {
-    return undefined
-  }
-
-  return typeof body.promptFeedback.blockReasonMessage === 'string' &&
-    body.promptFeedback.blockReasonMessage
-    ? body.promptFeedback.blockReasonMessage
-    : `Request blocked: ${body.promptFeedback.blockReason}`
 }
 
 const googleImageStrategy: HttpImageStrategy = {
@@ -206,7 +207,7 @@ const googleImageStrategy: HttpImageStrategy = {
   frameRefused: (message) =>
     /image_?config|image_?size|aspect_?ratio|size|dimension|resolution/i.test(message),
   parse: (body, model) => {
-    const blocked = blockMessageOf(body)
+    const blocked = googleBlockMessageOf(body)
 
     if (blocked) {
       return { ok: false, errorMessage: blocked }

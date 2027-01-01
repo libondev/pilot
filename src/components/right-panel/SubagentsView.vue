@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import type { SquadNote } from '../../../shared/chat/chat.js'
+import type { SharedNote } from '../../../shared/chat/chat.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import ITablerFileText from '~icons/tabler/file-text'
+import ITablerListCheck from '~icons/tabler/list-check'
+import ITablerPencil from '~icons/tabler/pencil'
 import ITablerPlus from '~icons/tabler/plus'
-import ITablerSend from '~icons/tabler/send'
 import ITablerTimeline from '~icons/tabler/timeline'
 import ITablerX from '~icons/tabler/x'
-import { useSquadWorkspace } from '../../composables/chat/use-squad-workspace.js'
+import { useSharedWorkspace } from '../../composables/chat/use-shared-workspace.js'
 import { useSubagents } from '../../composables/chat/use-subagents.js'
 import { useInlineRename } from '../../composables/layout/use-inline-rename.js'
 import { errorText } from '../../i18n/errors.js'
-import { electronApi } from '../../ipc/electron-api.js'
 import SubagentHeader from './SubagentHeader.vue'
+import SubagentTasks from './SubagentTasks.vue'
 import SubagentThread from './SubagentThread.vue'
 import SubagentTimeline from './SubagentTimeline.vue'
 
@@ -22,28 +23,30 @@ const props = defineProps<{ target: PanelTarget }>()
 const { t } = useI18n()
 
 const parentId = computed(() => (props.target.kind === 'subagents' ? props.target.sessionId : ''))
-const isSquad = computed(() => props.target.kind === 'subagents' && props.target.squad === true)
+const shared = computed(() => props.target.kind === 'subagents' && props.target.shared === true)
 
-const activeTab = shallowRef<'members' | 'notes' | 'timeline'>('timeline')
+const activeTab = shallowRef<'members' | 'tasks' | 'notes' | 'timeline'>('timeline')
 const selectedId = shallowRef('')
 const { items } = useSubagents(() => parentId.value)
 const {
   notes,
+  tasks,
   saveNote,
   renameNote: renameSavedNote,
   deleteNote,
-  postBoard,
-} = useSquadWorkspace(
+} = useSharedWorkspace(
   () => parentId.value,
-  () => isSquad.value,
+  () => shared.value,
 )
+
+const doneTaskCount = computed(() => tasks.value.filter((task) => task.status === 'done').length)
 
 const viewValue = computed(() =>
   activeTab.value === 'members' ? selectedId.value : activeTab.value,
 )
 
 const handleSelect = (value: string) => {
-  if (value === 'notes' || value === 'timeline') {
+  if (value === 'tasks' || value === 'notes' || value === 'timeline') {
     activeTab.value = value
     return
   }
@@ -54,8 +57,14 @@ const handleSelect = (value: string) => {
 
 // The reader's pick sticks while the member exists; otherwise the one that needs them comes first.
 watch(
-  items,
-  (list) => {
+  [items, () => (props.target.kind === 'subagents' ? props.target.childId : undefined)],
+  ([list, focusId]) => {
+    if (focusId && list.some((item) => item.id === focusId)) {
+      activeTab.value = 'members'
+      selectedId.value = focusId
+      return
+    }
+
     if (list.some((item) => item.id === selectedId.value)) {
       return
     }
@@ -68,10 +77,6 @@ watch(
   { immediate: true },
 )
 
-const stop = (id: string) => {
-  void electronApi?.chat.abort(id, 'now')
-}
-
 // Notes state
 const activeNoteName = shallowRef('')
 const noteContentDraft = shallowRef('')
@@ -83,8 +88,8 @@ const saveState = shallowRef<'idle' | 'saving' | 'saved'>('idle')
 
 const saveLabel = computed(() =>
   saveState.value === 'saving'
-    ? t('rightPanel.squad.notes.saving')
-    : t('rightPanel.squad.notes.saved'),
+    ? t('rightPanel.shared.notes.saving')
+    : t('rightPanel.shared.notes.saved'),
 )
 
 let contentTimer: ReturnType<typeof setTimeout> | undefined
@@ -157,7 +162,7 @@ watch(noteContentDraft, (content) => {
   }, 500)
 })
 
-const openNote = (note: SquadNote) => {
+const openNote = (note: SharedNote) => {
   flushContent()
   activeNoteName.value = note.name
   syncedContent.value = note.content
@@ -165,12 +170,24 @@ const openNote = (note: SquadNote) => {
   saveState.value = 'idle'
 }
 
+const pickNote = (value: unknown) => {
+  if (typeof value !== 'string' || value === activeNoteName.value) {
+    return
+  }
+
+  const note = notes.value.find((entry) => entry.name === value)
+
+  if (note) {
+    openNote(note)
+  }
+}
+
 const renameNote = async (oldName: string, next: string) => {
   clearTimeout(contentTimer)
   contentTimer = undefined
 
   if (notes.value.some((note) => note.name === next)) {
-    useMessage(t('rightPanel.squad.notes.exists', { name: next }), { variant: 'error' })
+    useMessage(t('rightPanel.shared.notes.exists', { name: next }), { variant: 'error' })
     void discardPendingNewNote(oldName)
     return
   }
@@ -248,9 +265,23 @@ const commitNoteRename = () => {
   const next = renameText.value.trim()
   commitRename()
 
-  if (!next || next === name) {
+  if (!next) {
     void discardPendingNewNote(name)
+    return
   }
+
+  if (next === name && pendingNewNote.value === name) {
+    pendingNewNote.value = ''
+  }
+}
+
+const commitNoteRenameOnEnter = (event: KeyboardEvent) => {
+  if (event.isComposing) {
+    return
+  }
+
+  event.preventDefault()
+  commitNoteRename()
 }
 
 const setRenameInput = (element: unknown) => {
@@ -319,7 +350,7 @@ watch(notes, (list) => {
   }
 
   syncedContent.value = updated.content
-  useMessage(t('rightPanel.squad.notes.updatedExternally', { name: updated.name }), {
+  useMessage(t('rightPanel.shared.notes.updatedExternally', { name: updated.name }), {
     variant: 'warning',
   })
 
@@ -336,7 +367,7 @@ watch(notes, (list) => {
 })
 
 const deleteDescription = computed(() =>
-  t('rightPanel.squad.notes.deleteDescription', { name: pendingDeleteNote.value }),
+  t('rightPanel.shared.notes.deleteDescription', { name: pendingDeleteNote.value }),
 )
 
 const handleDeleteNote = async () => {
@@ -361,74 +392,35 @@ const handleDeleteNote = async () => {
     useMessage(errorText(cause), { variant: 'error' })
   }
 }
-
-// Board state
-const boardDraft = shallowRef('')
-const boardPosting = shallowRef(false)
-const boardInputRef = shallowRef<{ focus: () => void }>()
-
-const quickMentionTargets = computed(() => {
-  const seen = new Set<string>(['leader'])
-  const targets = ['leader']
-
-  for (const item of items.value) {
-    if (item.agentId && !seen.has(item.agentId)) {
-      seen.add(item.agentId)
-      targets.push(item.agentId)
-    }
-  }
-
-  return targets
-})
-
-const insertMention = (target: string) => {
-  const token = `@${target} `
-  const current = boardDraft.value
-
-  boardDraft.value =
-    current && !current.endsWith(' ') ? `${current} ${token}` : `${current}${token}`
-  boardInputRef.value?.focus()
-}
-
-const handlePostBoard = async () => {
-  const body = boardDraft.value.trim()
-
-  if (!body || boardPosting.value) {
-    return
-  }
-
-  boardPosting.value = true
-
-  try {
-    await postBoard(body)
-    boardDraft.value = ''
-  } catch (cause) {
-    useMessage(errorText(cause), { variant: 'error' })
-  } finally {
-    boardPosting.value = false
-  }
-}
 </script>
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
     <SubagentHeader
-      v-if="isSquad || items.length"
+      v-if="shared || items.length"
       :items="items"
       :selected-id="viewValue"
       @select="handleSelect"
-      @stop="stop"
     >
       <template #extra>
         <PToggleButton value="timeline">
           <ITablerTimeline class="size-em" />
           {{ t('rightPanel.subagents.timeline') }}
         </PToggleButton>
-        <PToggleButton v-if="isSquad" value="notes">
-          <ITablerFileText class="size-em" />
-          {{ t('rightPanel.squad.tabs.notes') }}
+        <PToggleButton v-if="shared" value="tasks">
+          <ITablerListCheck class="size-em" />
+          {{ t('rightPanel.shared.tabs.tasks') }}
+          <span v-if="tasks.length" class="text-foreground-secondary tabular-nums">
+            {{
+              t('rightPanel.shared.tasks.progress', { done: doneTaskCount, total: tasks.length })
+            }}
+          </span>
         </PToggleButton>
-        <span class="h-4 w-px shrink-0 self-center bg-gray-400" />
+        <PToggleButton v-if="shared" value="notes">
+          <ITablerFileText class="size-em" />
+          {{ t('rightPanel.shared.tabs.notes') }}
+        </PToggleButton>
+        <span class="h-4 w-px shrink-0 self-center bg-gray-400 last:hidden" />
       </template>
     </SubagentHeader>
 
@@ -443,79 +435,101 @@ const handlePostBoard = async () => {
       <SubagentThread v-else-if="selectedId" :session-id="selectedId" class="min-h-0 flex-1" />
     </template>
 
+    <template v-else-if="activeTab === 'tasks'">
+      <SubagentTasks :tasks="tasks" class="min-h-0 flex-1" />
+    </template>
+
     <template v-else-if="activeTab === 'notes'">
       <div class="flex min-h-0 flex-1 flex-col">
         <PPopconfirm
           trigger-selector="[data-remove-note]"
-          :heading="t('rightPanel.squad.notes.delete')"
+          :heading="t('rightPanel.shared.notes.delete')"
           :description="deleteDescription"
-          :confirm-text="t('rightPanel.squad.notes.deleteConfirm')"
+          :confirm-text="t('rightPanel.shared.notes.deleteConfirm')"
           confirm-variant="error"
           position="bottom-end"
+          @confirm="handleDeleteNote"
         >
-          <div class="flex w-full min-w-0 flex-wrap items-center gap-1 border-b p-2">
+          <div class="flex min-h-10.25 w-full min-w-0 flex-wrap items-center gap-1 border-b p-1.5">
             <PButton
-              icon-only
               size="xs"
+              icon-only
               variant="ghost"
-              :title="t('rightPanel.squad.notes.new')"
-              :aria-label="t('rightPanel.squad.notes.new')"
+              :title="t('rightPanel.shared.notes.new')"
+              :aria-label="t('rightPanel.shared.notes.new')"
               @click="newNote"
             >
               <ITablerPlus />
             </PButton>
 
-            <div
-              v-for="note in notes"
-              :key="note.name"
-              class="group flex max-w-full items-center rounded-sm border"
-              :class="
-                activeNoteName === note.name
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-transparent hover:bg-background-hover'
-              "
+            <PButton
+              size="xs"
+              icon-only
+              variant="ghost"
+              :disabled="!activeNoteName || Boolean(renaming)"
+              :title="t('rightPanel.shared.notes.rename')"
+              :aria-label="t('rightPanel.shared.notes.rename')"
+              @click="beginRename(activeNoteName)"
             >
-              <input
-                v-if="renaming === note.name"
-                :ref="setRenameInput"
-                v-model="renameText"
-                spellcheck="false"
-                :placeholder="t('rightPanel.squad.notes.namePlaceholder')"
-                class="h-7 w-36 min-w-0 appearance-none bg-transparent px-1.5 text-xs outline-none"
-                @click.stop
-                @keydown.stop
-                @blur.stop="commitNoteRename"
-                @keydown.escape.prevent="abortRename"
-                @keydown.enter.prevent="commitNoteRename"
-              />
-              <button
-                v-else
-                type="button"
-                class="h-7 min-w-0 cursor-pointer truncate px-1.5 text-xs outline-none self-focus-ring"
-                :title="note.name"
-                @click="openNote(note)"
-                @dblclick="beginRename(note.name)"
-              >
-                {{ note.name }}
-              </button>
-              <button
-                v-if="renaming !== note.name"
-                type="button"
-                class="h-7 w-5 shrink-0 cursor-pointer flex items-center justify-center rounded-sm outline-none self-focus-ring"
-                :class="
-                  activeNoteName === note.name
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                "
-                data-remove-note
-                :data-agent-confirm="t('rightPanel.squad.notes.deleteConfirm')"
-                :title="t('rightPanel.squad.notes.delete')"
-                :aria-label="t('rightPanel.squad.notes.delete')"
-                @click="pendingDeleteNote = note.name"
-              >
-                <ITablerX class="size-3" />
-              </button>
-            </div>
+              <ITablerPencil />
+            </PButton>
+
+            <PToggleButtonGroup
+              :model-value="activeNoteName"
+              :multiple="false"
+              variant="ghost"
+              gap="1"
+              size="xs"
+              class="min-w-0 flex-1"
+              @update:model-value="pickNote"
+            >
+              <template v-for="note in notes" :key="note.name">
+                <input
+                  v-if="renaming === note.name"
+                  :ref="setRenameInput"
+                  v-model="renameText"
+                  spellcheck="false"
+                  :placeholder="t('rightPanel.shared.notes.namePlaceholder')"
+                  class="h-7 w-max min-w-0 appearance-none rounded-sm border px-1.5 text-xs outline-none"
+                  :class="
+                    activeNoteName === note.name
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-gray-400 bg-background-100'
+                  "
+                  @click.stop
+                  @keydown.stop
+                  @blur.stop="commitNoteRename"
+                  @keydown.escape.prevent="abortRename"
+                  @keydown.enter="commitNoteRenameOnEnter"
+                />
+                <div v-else class="group/note min-w-0 max-w-full flex items-center">
+                  <PToggleButton
+                    :value="note.name"
+                    :title="note.name"
+                    class="min-w-0 max-w-full shrink gap-1 ps-1.5 pe-0.5"
+                    @dblclick="beginRename(note.name)"
+                  >
+                    <span class="min-w-0 truncate">{{ note.name }}</span>
+                  </PToggleButton>
+                  <button
+                    type="button"
+                    class="h-full w-4 shrink-0 cursor-pointer flex items-center justify-center rounded-sm outline-none self-focus-ring"
+                    :class="
+                      activeNoteName === note.name
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/note:opacity-100 group-focus-within/note:opacity-100 focus-visible:opacity-100'
+                    "
+                    data-remove-note
+                    :data-agent-confirm="t('rightPanel.shared.notes.deleteConfirm')"
+                    :title="t('rightPanel.shared.notes.delete')"
+                    :aria-label="t('rightPanel.shared.notes.delete')"
+                    @click.stop="pendingDeleteNote = note.name"
+                  >
+                    <ITablerX class="size-3" />
+                  </button>
+                </div>
+              </template>
+            </PToggleButtonGroup>
 
             <span
               v-if="saveState !== 'idle'"
@@ -531,12 +545,8 @@ const handlePostBoard = async () => {
             v-model="noteContentDraft"
             class="min-h-0 flex-1"
             :rows="12"
-            :placeholder="t('rightPanel.squad.notes.contentPlaceholder')"
+            :placeholder="t('rightPanel.shared.notes.contentPlaceholder')"
           />
-
-          <p v-if="!notes.length" class="text-xs text-foreground-secondary">
-            {{ t('rightPanel.squad.notes.empty') }}
-          </p>
         </div>
       </div>
     </template>
@@ -546,39 +556,8 @@ const handlePostBoard = async () => {
         <SubagentTimeline
           :session-id="parentId"
           :empty-text="t('rightPanel.subagents.timelineEmpty')"
+          @select="handleSelect"
         />
-
-        <div v-if="isSquad" class="shrink-0 border-t bg-background-100 p-2 flex flex-col gap-1.5">
-          <div class="flex flex-wrap items-center gap-1">
-            <PButton
-              v-for="target in quickMentionTargets"
-              :key="target"
-              size="xxs"
-              variant="ghost"
-              class="px-1"
-              @click="insertMention(target)"
-            >
-              @{{ target }}
-            </PButton>
-          </div>
-
-          <div class="flex items-center gap-1.5">
-            <PInput
-              ref="boardInputRef"
-              v-model="boardDraft"
-              class="min-w-0 flex-1"
-              :placeholder="t('rightPanel.squad.board.placeholder')"
-              @keydown.enter.exact.prevent="handlePostBoard"
-            />
-            <PButton
-              :loading="boardPosting"
-              :disabled="!boardDraft.trim()"
-              @click="handlePostBoard"
-            >
-              <ITablerSend class="size-em" />
-            </PButton>
-          </div>
-        </div>
       </div>
     </template>
   </div>

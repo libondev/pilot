@@ -20,6 +20,7 @@ export type MessageRow = {
   error: string | null
   interrupted: number
   stopped: number
+  truncated: number
   finished: number
   input_tokens: number | null
   output_tokens: number | null
@@ -29,7 +30,6 @@ export type MessageRow = {
   context_breakdown: string | null
   usage_totals: string | null
   duration_ms: number | null
-  response_ms: number | null
   ttft_ms: number | null
   variant_index: number
   variant_count: number
@@ -95,6 +95,47 @@ const picturesOf = (part: ChatPart) => {
 }
 
 /**
+ * Moves embedded picture bytes to `message_images`. `replace` drops existing image rows first;
+ * `merge` only inserts new ones so streaming snapshots skip redundant blob writes and lookups.
+ */
+export const storePartImages = (
+  db: DatabaseSync,
+  messageId: string,
+  parts: readonly ChatPart[],
+  mode: 'merge' | 'replace',
+): void => {
+  if (mode === 'replace') {
+    db.prepare('delete from message_images where message_id = ?').run(messageId)
+  }
+
+  const pictures = parts.flatMap(picturesOf).filter((picture) => picture.data !== undefined)
+
+  if (!pictures.length) {
+    return
+  }
+
+  const existing = new Set(
+    (
+      db.prepare('select part_id from message_images where message_id = ?').all(messageId) as {
+        part_id: string
+      }[]
+    ).map((row) => row.part_id),
+  )
+  const insert = db.prepare(
+    'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
+  )
+
+  for (const picture of pictures) {
+    if (existing.has(picture.id)) {
+      continue
+    }
+
+    insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data!, 'base64'))
+    existing.add(picture.id)
+  }
+}
+
+/**
  * A picture's bytes move to `message_images` and the JSON keeps the reference. `replace` drops the image
  * rows first; `merge` only adds what is new, so a snapshot does not rewrite a picture every tick.
  */
@@ -104,33 +145,7 @@ export const storeParts = (
   parts: readonly ChatPart[],
   mode: 'merge' | 'replace',
 ): string | null => {
-  if (mode === 'replace') {
-    db.prepare('delete from message_images where message_id = ?').run(messageId)
-  }
-
-  const pictures = parts.flatMap(picturesOf)
-
-  if (pictures.length) {
-    const existing = new Set(
-      (
-        db.prepare('select part_id from message_images where message_id = ?').all(messageId) as {
-          part_id: string
-        }[]
-      ).map((row) => row.part_id),
-    )
-    const insert = db.prepare(
-      'insert into message_images (message_id, part_id, mime_type, bytes) values (?, ?, ?, ?)',
-    )
-
-    for (const picture of pictures) {
-      if (picture.data === undefined || existing.has(picture.id)) {
-        continue
-      }
-
-      insert.run(messageId, picture.id, picture.mimeType, Buffer.from(picture.data, 'base64'))
-      existing.add(picture.id)
-    }
-  }
+  storePartImages(db, messageId, parts, mode)
 
   const refs = parts.map(persistedPartOf)
 

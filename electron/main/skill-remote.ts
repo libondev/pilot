@@ -6,7 +6,8 @@ import type {
 import type { ConnectionId } from '../../shared/workspace/connections.js'
 import type { SkillsConfig, SkillSource } from 'skills'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
@@ -15,8 +16,12 @@ import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { isRecord, messageOf } from '../../shared/core/guards.js'
 import { isLocalConnectionId } from '../../shared/workspace/connections.js'
 import { logWarn } from './log.js'
-import { invalidatePromptInputs } from './prompt-invalidation.js'
-import { isMissingFsError, normalizeLocationPath } from './workspace/locations.js'
+import { globalSkillsDir } from './skill-roots.js'
+import {
+  invalidatePromptInputs,
+  isMissingFsError,
+  normalizeLocationPath,
+} from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
 
 type SkillsSdk = typeof import('skills')
@@ -271,8 +276,6 @@ const installRequestOf = (value: unknown): SkillInstallRequest => {
   }
 }
 
-const globalSkillsDir = () => join(homedir(), '.agents', 'skills')
-
 const globalAgentId = (sdk: SkillsSdk) => {
   const agent = sdk.getSupportedAgents().find((entry) => entry.id === 'pi')
 
@@ -392,16 +395,19 @@ const targetHasSkill = async (target: InstallTarget, name: string): Promise<bool
   })
 }
 
-const localSkillFiles = (dir: string, base = ''): { path: string; mode: number }[] => {
+const localSkillFiles = async (
+  dir: string,
+  base = '',
+): Promise<{ path: string; mode: number }[]> => {
   const files: { path: string; mode: number }[] = []
 
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
     const relativePath = base ? `${base}/${entry.name}` : entry.name
-    const stats = statSync(full)
+    const stats = await stat(full)
 
     if (stats.isDirectory()) {
-      files.push(...localSkillFiles(full, relativePath))
+      files.push(...(await localSkillFiles(full, relativePath)))
     } else if (stats.isFile()) {
       files.push({ path: relativePath, mode: stats.mode & 0o777 })
     }
@@ -422,7 +428,7 @@ const uploadSkillDir = async (
   try {
     await backend.fs.mkdir(tempLocation, { recursive: true })
 
-    const files = localSkillFiles(sourceDir)
+    const files = await localSkillFiles(sourceDir)
     const destinations = files.map((file) => ({
       ...file,
       destination: posix.join(tempDir, file.path),
@@ -437,7 +443,7 @@ const uploadSkillDir = async (
       try {
         await backend.fs.writeFile(
           { connectionId, path: file.destination },
-          readFileSync(join(sourceDir, file.path)),
+          await readFile(join(sourceDir, file.path)),
           { createMode: file.mode & 0o111 ? 0o755 : 0o644, preserveMode: false },
         )
         return { ok: true as const }

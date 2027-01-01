@@ -17,6 +17,8 @@ const props = defineProps<{
   emptyText: string
 }>()
 
+const emit = defineEmits<{ select: [sessionId: string] }>()
+
 const { t } = useI18n()
 
 const summaryChars = 24
@@ -68,7 +70,7 @@ watch(
 const stopListening = electronApi?.chat.onEvent((event) => {
   const id = props.sessionId
 
-  if (event.type === 'squad-board' && event.sessionId === id) {
+  if (event.type === 'shared-board' && event.sessionId === id) {
     void load()
     return
   }
@@ -93,11 +95,12 @@ const memberColors: readonly SubagentsColor[] = ['teal', 'purple', 'amber', 'pin
 const kindStyle: Record<SubagentActivityKind, { color?: SubagentsColor; badge: TagVariant }> = {
   turn: { badge: 'blue-subtle' },
   task: { badge: 'teal-subtle' },
-  dispatch: { color: 'blue', badge: 'blue-subtle' },
-  update: { color: 'teal', badge: 'teal-subtle' },
-  result: { color: 'green', badge: 'green-subtle' },
+  dispatch: { badge: 'blue-subtle' },
+  update: { badge: 'teal-subtle' },
+  result: { badge: 'green-subtle' },
   error: { color: 'red', badge: 'red-subtle' },
-  note: { color: 'gray', badge: 'gray-subtle' },
+  aborted: { badge: 'gray-subtle' },
+  note: { badge: 'gray-subtle' },
 }
 
 const agents = computed<SubagentsAgent[]>(() => {
@@ -165,16 +168,14 @@ const tasks = computed<SubagentsTask[]>(() => {
   const origin = Date.parse(list[0]!.startedAt)
   const now = Date.now()
 
-  return list.map((activity, index) => {
+  return list.map((activity) => {
     const start = Math.max(0, Date.parse(activity.startedAt) - origin)
-    const next = list[index + 1]
+    // A point activity has no end of its own: give it a fixed stub instead of stretching it to the next one.
     const end = activity.endedAt
       ? Math.max(start, Date.parse(activity.endedAt) - origin)
       : activity.open
         ? Math.max(start, now - origin)
-        : next
-          ? Math.max(start, Date.parse(next.startedAt) - origin)
-          : start + tailMs
+        : start + tailMs
     const style = kindStyle[activity.kind]
     const color = activity.status === 'error' ? 'red' : style.color
     const status = taskStatusOf(activity)
@@ -196,23 +197,54 @@ const selectTask = (value: string | number | null) => {
   selectedId.value = typeof value === 'string' ? value : null
 }
 
+const activityById = computed(
+  () => new Map(timeline.value.activities.map((activity) => [activity.id, activity] as const)),
+)
+
+// PSubagents binds native button click directly, so MouseEvent.detail >= 2 detects double-click without altering PXD.
+const onTaskClick = (task: SubagentsTask, event: MouseEvent) => {
+  if (event.detail < 2) {
+    return
+  }
+
+  const sessionId = activityById.value.get(String(task.id))?.sessionId
+
+  if (sessionId) {
+    emit('select', sessionId)
+  }
+}
+
 const selectedActivity = computed(() =>
-  timeline.value.activities.find((activity) => activity.id === selectedId.value),
+  selectedId.value ? activityById.value.get(selectedId.value) : undefined,
 )
 
 const laneLabels = computed(
   () => new Map(timeline.value.lanes.map((lane) => [lane.id, lane.label] as const)),
 )
 
-const authorLabel = computed(() =>
-  selectedActivity.value
-    ? (laneLabels.value.get(selectedActivity.value.laneId) ?? selectedActivity.value.laneId)
-    : '',
-)
+const authorLabel = computed(() => {
+  const activity = selectedActivity.value
+
+  if (!activity) {
+    return ''
+  }
+
+  const laneId = activity.authorLaneId ?? activity.laneId
+
+  return laneLabels.value.get(laneId) ?? laneId
+})
 
 const targetLabels = computed(() =>
   (selectedActivity.value?.targetLaneIds ?? []).map((id) => laneLabels.value.get(id) ?? id),
 )
+
+const incrementalResult = computed(() => {
+  const activity = selectedActivity.value
+
+  return activity?.kind === 'result' && activity.files !== undefined && activity.text === ''
+    ? activity
+    : null
+})
 
 const badgeVariant = (activity: SubagentActivity): TagVariant =>
   activity.status === 'error' ? 'red-subtle' : kindStyle[activity.kind].badge
@@ -227,14 +259,18 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
       mode="overview"
       :empty-text="emptyText"
       @update:model-value="selectTask"
+      @task-click="onTaskClick"
     />
 
     <div
       v-if="selectedActivity"
       class="flex flex-col gap-2 rounded-lg border bg-background-100 p-3"
     >
-      <div class="flex items-start gap-2">
+      <div class="flex items-center gap-2">
         <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-xs">
+          <PTag :variant="badgeVariant(selectedActivity)">
+            {{ kindLabel(selectedActivity.kind) }}
+          </PTag>
           <span class="font-medium">{{ authorLabel }}</span>
           <template v-if="targetLabels.length">
             <span class="text-foreground-secondary">→</span>
@@ -245,24 +281,39 @@ const badgeVariant = (activity: SubagentActivity): TagVariant =>
           <span v-else-if="selectedActivity.broadcast" class="text-foreground-secondary">
             {{ t('rightPanel.timeline.broadcast') }}
           </span>
-          <PTag :variant="badgeVariant(selectedActivity)">
-            {{ kindLabel(selectedActivity.kind) }}
-          </PTag>
           <span v-if="selectedActivity.seq !== undefined" class="text-foreground-secondary">
             #{{ selectedActivity.seq }}
           </span>
         </div>
-        <button
-          type="button"
-          class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none self-focus-ring"
+
+        <PButton
+          size="xs"
+          icon-only
+          variant="ghost"
           :aria-label="t('rightPanel.timeline.close')"
           :title="t('rightPanel.timeline.close')"
           @click="selectedId = null"
         >
           <ITablerX class="size-3" />
-        </button>
+        </PButton>
       </div>
-      <ChatMarkdown :value="selectedActivity.text" compact />
+
+      <div v-if="incrementalResult" class="flex flex-col gap-1.5 text-xs">
+        <span class="font-medium text-foreground">{{
+          t('rightPanel.timeline.resultCompleted')
+        }}</span>
+        <template v-if="incrementalResult.files?.length">
+          <span class="text-foreground-secondary">{{ t('rightPanel.timeline.resultFiles') }}</span>
+          <ul class="flex flex-col gap-0.5 font-mono break-all">
+            <li v-for="file in incrementalResult.files" :key="file">{{ file }}</li>
+          </ul>
+        </template>
+        <span v-else class="text-foreground-secondary">
+          {{ t('rightPanel.timeline.resultNoFiles') }}
+        </span>
+      </div>
+
+      <ChatMarkdown v-else-if="selectedActivity.text" :value="selectedActivity.text" compact />
     </div>
   </div>
 </template>

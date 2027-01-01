@@ -10,6 +10,7 @@ import ITablerTerminal2 from '~icons/tabler/terminal-2'
 import ITablerX from '~icons/tabler/x'
 import { useChatSessionContext } from '../../contexts/chat-session.js'
 import ChatBackgroundProcesses from './ChatBackgroundProcesses.vue'
+import { queuedPromptLabel } from './part-rules.js'
 
 type RunPanelId = 'background' | 'questionnaire' | 'todos' | 'queue'
 
@@ -21,21 +22,8 @@ const queueItemLabel = (item: {
   text: string
   imageCount: number
   sessionRefCount?: number
-}) => {
-  if (item.display) {
-    return item.display
-  }
-
-  if (item.text) {
-    return item.text
-  }
-
-  if (item.imageCount) {
-    return t('chat.imageCount', { count: item.imageCount })
-  }
-
-  return t('chat.sessionRef.count', { count: item.sessionRefCount ?? 0 }, item.sessionRefCount ?? 0)
-}
+  agentRefCount?: number
+}) => queuedPromptLabel(item, t)
 
 const chat = useChatSessionContext()
 const { t } = useI18n()
@@ -131,9 +119,9 @@ watch(
 </script>
 
 <template>
-  <div class="relative h-8 shrink-0">
+  <div class="relative shrink-0">
     <div
-      class="flex h-full min-w-0 items-center gap-1 overflow-x-auto overscroll-contain px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      class="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-contain px-1 pbe-1 scrollbar-none empty:hidden"
     >
       <button
         v-if="available.background"
@@ -195,7 +183,7 @@ watch(
       </button>
     </div>
 
-    <div id="chat-run-panel" class="absolute inset-x-1 bottom-full z-20 mb-1">
+    <div id="chat-run-panel" class="absolute inset-x-1 bottom-full z-20 pbe-1">
       <section
         v-show="expanded === 'background' && available.background"
         role="region"
@@ -284,6 +272,7 @@ watch(
                 </PButton>
 
                 <PButton
+                  v-if="!item.internal"
                   icon-only
                   size="xxs"
                   variant="ghost"

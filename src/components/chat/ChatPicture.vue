@@ -231,7 +231,7 @@ const placeholderClass = computed(() => (fill.value ? 'size-full' : 'size-48'))
       <span
         v-else
         class="flex size-full items-center justify-center rounded-md bg-background-200 text-foreground-secondary"
-        :class="{ 'animate-pulse': !failed }"
+        :class="{ 'animate-pulse motion-reduced:animate-none!': !failed }"
       >
         <ITablerPhotoOff v-if="failed" class="size-4" />
       </span>
@@ -263,13 +263,13 @@ const placeholderClass = computed(() => (fill.value ? 'size-full' : 'size-48'))
 
       <span
         v-else
-        class="block animate-pulse rounded-md bg-background-200"
+        class="block animate-pulse motion-reduced:animate-none! rounded-md bg-background-200"
         :class="placeholderClass"
       />
 
       <div
         v-if="actions && stored && shown"
-        class="end-2 top-2 absolute flex gap-1 opacity-0 transition-opacity group-hover/image:opacity-100 focus-within:opacity-100"
+        class="end-2 top-2 absolute flex gap-1 opacity-0 transition-opacity motion-reduced:transition-none group-hover/image:opacity-100 focus-within:opacity-100"
       >
         <PButton icon-only size="xxs" shape="rounded" :title="t('chat.saveImage')" @click="save">
           <ITablerDownload />

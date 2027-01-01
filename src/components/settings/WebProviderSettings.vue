@@ -81,7 +81,7 @@ const run = async (action: () => Promise<void>) => {
       </template>
     </SettingRow>
 
-    <p v-if="note" class="p-3 text-[13px] text-foreground-secondary">{{ note }}</p>
+    <p v-if="note" class="p-3 text-ui-sm text-foreground-secondary">{{ note }}</p>
 
     <div v-else-if="showKey" class="space-y-2 p-3">
       <div class="flex items-center gap-2">

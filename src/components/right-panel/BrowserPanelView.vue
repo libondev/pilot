@@ -190,7 +190,7 @@ onBeforeUnmount(() => {
       <PInput
         v-model="address"
         size="xs"
-        class="flex-1 min-w-0"
+        class="flex-1 min-w-0 ps-0.75"
         :placeholder="t('browser.address')"
         :input-attrs="{
           'aria-label': t('browser.address'),
@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
         :class="[
           isShown(tab.tab)
             ? 'flex size-full visible'
-            : 'fixed left-0 top-0 flex w-[1024px] h-[760px] visible -z-10 opacity-[0.001] pointer-events-none',
+            : 'fixed start-0 top-0 flex w-[1024px] h-[760px] visible -z-10 opacity-[0.001] pointer-events-none',
           'bg-background-100',
         ]"
         @did-attach="attachGuest(tab.tab, $event)"

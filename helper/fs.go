@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,7 +18,6 @@ const (
 type openWrite struct {
 	mu   sync.Mutex
 	file *os.File
-	path string
 }
 
 type statResult struct {
@@ -89,6 +87,17 @@ type writeCloseParams struct {
 
 type writeCloseResult struct {
 	Mode uint32 `json:"mode"`
+}
+
+type writeParams struct {
+	Path         string  `json:"path"`
+	Data         string  `json:"data"`
+	CreateMode   *uint32 `json:"createMode"`
+	PreserveMode *bool   `json:"preserveMode"`
+}
+
+type realpathResult struct {
+	Path string `json:"path"`
 }
 
 type mkdirParams struct {
@@ -239,10 +248,10 @@ func (s *server) handleRealpath(raw json.RawMessage) (any, error, func()) {
 		return nil, err, nil
 	}
 
-	return map[string]any{"path": absolute}, nil, nil
+	return realpathResult{Path: absolute}, nil, nil
 }
 
-func (s *server) handleRead(ctx context.Context, raw json.RawMessage) (any, error, func()) {
+func (s *server) handleRead(raw json.RawMessage) (any, error, func()) {
 	var params readParams
 	if err := decodeParams(raw, &params); err != nil {
 		return nil, err, nil
@@ -262,10 +271,6 @@ func (s *server) handleRead(ctx context.Context, raw json.RawMessage) (any, erro
 
 	if params.Length > maxReadLength {
 		params.Length = maxReadLength
-	}
-
-	if err := ctx.Err(); err != nil {
-		return nil, coded("aborted", "request canceled"), nil
 	}
 
 	file, err := os.Open(params.Path)
@@ -303,6 +308,57 @@ func (s *server) handleRead(ctx context.Context, raw json.RawMessage) (any, erro
 	}, nil, nil
 }
 
+func (s *server) handleWrite(raw json.RawMessage) (any, error, func()) {
+	var params writeParams
+	if err := decodeParams(raw, &params); err != nil {
+		return nil, err, nil
+	}
+
+	if err := requireAbsolute(params.Path); err != nil {
+		return nil, err, nil
+	}
+
+	data, err := base64.StdEncoding.DecodeString(params.Data)
+	if err != nil {
+		return nil, coded("invalid", "invalid base64 data: %v", err), nil
+	}
+
+	mode := os.FileMode(0o644)
+	if params.CreateMode != nil {
+		mode = os.FileMode(*params.CreateMode & 0o7777)
+	}
+
+	file, err := os.OpenFile(params.Path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
+		return nil, err, nil
+	}
+
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return nil, err, nil
+	}
+
+	if params.PreserveMode != nil && !*params.PreserveMode {
+		if err := file.Chmod(mode); err != nil {
+			file.Close()
+			return nil, err, nil
+		}
+	}
+
+	info, statErr := file.Stat()
+	closeErr := file.Close()
+
+	if statErr != nil {
+		return nil, statErr, nil
+	}
+
+	if closeErr != nil {
+		return nil, closeErr, nil
+	}
+
+	return writeCloseResult{Mode: uint32(info.Mode().Perm())}, nil, nil
+}
+
 func (s *server) handleWriteOpen(raw json.RawMessage) (any, error, func()) {
 	var params writeOpenParams
 	if err := decodeParams(raw, &params); err != nil {
@@ -327,7 +383,7 @@ func (s *server) handleWriteOpen(raw json.RawMessage) (any, error, func()) {
 	id := s.nextSeq("w", &s.writeSeq)
 
 	s.mu.Lock()
-	s.writes[id] = &openWrite{file: file, path: params.Path}
+	s.writes[id] = &openWrite{file: file}
 	s.mu.Unlock()
 
 	return writeOpenResult{WriteID: id}, nil, nil
@@ -359,7 +415,7 @@ func (s *server) handleWriteChunk(raw json.RawMessage) (any, error, func()) {
 		return nil, err, nil
 	}
 
-	return map[string]any{}, nil, nil
+	return emptyResult, nil, nil
 }
 
 func (s *server) handleWriteClose(raw json.RawMessage) (any, error, func()) {
@@ -405,10 +461,10 @@ func (s *server) handleMkdir(raw json.RawMessage) (any, error, func()) {
 	}
 
 	if params.Recursive {
-		return map[string]any{}, os.MkdirAll(params.Path, 0o755), nil
+		return emptyResult, os.MkdirAll(params.Path, 0o755), nil
 	}
 
-	return map[string]any{}, os.Mkdir(params.Path, 0o755), nil
+	return emptyResult, os.Mkdir(params.Path, 0o755), nil
 }
 
 func (s *server) handleRemove(raw json.RawMessage) (any, error, func()) {
@@ -426,10 +482,10 @@ func (s *server) handleRemove(raw json.RawMessage) (any, error, func()) {
 			return nil, err, nil
 		}
 
-		return map[string]any{}, os.RemoveAll(params.Path), nil
+		return emptyResult, os.RemoveAll(params.Path), nil
 	}
 
-	return map[string]any{}, os.Remove(params.Path), nil
+	return emptyResult, os.Remove(params.Path), nil
 }
 
 func (s *server) handleRename(raw json.RawMessage) (any, error, func()) {
@@ -446,7 +502,7 @@ func (s *server) handleRename(raw json.RawMessage) (any, error, func()) {
 		return nil, err, nil
 	}
 
-	return map[string]any{}, os.Rename(params.From, params.To), nil
+	return emptyResult, os.Rename(params.From, params.To), nil
 }
 
 func (s *server) handleChmod(raw json.RawMessage) (any, error, func()) {

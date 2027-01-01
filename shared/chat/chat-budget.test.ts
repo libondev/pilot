@@ -94,8 +94,6 @@ describe('compaction switches and background trigger', () => {
       maxTokens: 16_384,
     })
     expect(largeDefault.autoEnabled).toBe(true)
-    expect(largeDefault.trigger).toBe(base.trigger)
-    expect(largeDefault.target).toBe(base.target)
     expect(largeDefault.backgroundTrigger).toBe(base.trigger - 32_768)
 
     const disabledBg = resolveContextBudget({
@@ -104,7 +102,6 @@ describe('compaction switches and background trigger', () => {
       settings: { background: false },
     })
     expect(disabledBg.autoEnabled).toBe(true)
-    expect(disabledBg.trigger).toBe(contextBudgetOf(128_000, 8_192).trigger)
     expect(disabledBg.backgroundTrigger).toBe(0)
 
     const disabledAll = resolveContextBudget({

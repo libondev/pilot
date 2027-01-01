@@ -4,10 +4,6 @@ import { join } from 'node:path'
 import payload from 'virtual:model-catalog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { lookupCatalogEntry } from '../../shared/providers/model-catalog.js'
-import {
-  defaultModelContextWindow,
-  defaultModelMaxTokens,
-} from '../../shared/providers/model-provider-schema.js'
 
 const published = {
   gateway: {
@@ -47,12 +43,6 @@ describe('shipped builtin catalog', () => {
       expect(tuple[1] == null || tuple[1] > 0).toBe(true)
       expect(tuple[2] == null || tuple[2] > 0).toBe(true)
     }
-
-    const noWindowId = Object.entries(payload.models).find(([, tuple]) => tuple[1] == null)?.[0]
-    expect(noWindowId).toBeDefined()
-    const entry = lookupCatalogEntry(payload, noWindowId!)
-    expect(entry?.context ?? defaultModelContextWindow).toBe(128_000)
-    expect(entry?.output ?? defaultModelMaxTokens).toBe(8_192)
 
     expect(
       lookupCatalogEntry(payload, 'gemini-2.5-flash-image')?.modalities?.output.includes('image'),

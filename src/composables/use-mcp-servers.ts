@@ -1,5 +1,5 @@
 import type { McpServerDraft, McpServerInfo, McpState } from '../../shared/mcp/mcp-schema.js'
-import { onScopeDispose, readonly, shallowRef } from 'vue'
+import { onScopeDispose, shallowReadonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
@@ -72,9 +72,9 @@ export const useMcpServers = () => {
   }
 
   return {
-    mcpServers: readonly(servers),
-    mcpServersError: readonly(error),
-    mcpServersLoading: readonly(loading),
+    mcpServers: shallowReadonly(servers),
+    mcpServersError: shallowReadonly(error),
+    mcpServersLoading: shallowReadonly(loading),
     refreshMcpServers,
     saveMcpServer,
     deleteMcpServer,

@@ -35,7 +35,6 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
     :locale="pxdLocale"
     class="h-full flex flex-col"
   >
-    <PMessage />
     <AppHeader />
 
     <div class="app-content flex-1 min-h-0 flex border-t">
@@ -63,7 +62,6 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
             v-model:collapsed="rightCollapsed"
             reverse
             unit="px"
-            class="secondary-sidebar"
             :min-size="rightMinSize"
             :default-value="rightDefaults"
             @change="right.commitSize($event)"
@@ -82,5 +80,7 @@ const inSettings = computed(() => route.meta.sidebar === 'settings')
         </template>
       </PSplitter>
     </div>
+
+    <PMessage offset="50" />
   </PConfigProvider>
 </template>

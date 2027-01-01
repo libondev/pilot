@@ -1,13 +1,18 @@
 import type { ChatMessage, ChatPart, ChatSessionState } from '../../../shared/chat/chat.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { applyChatEvent, applyMessageOps, applyPartDelta, withPart } from './chat-reduce.js'
+import { applyChatEvent, applyPartDelta, applyTranscriptOps, withPart } from './chat-reduce.js'
 
-const messageOf = (id: string, content = id): ChatMessage => ({
+const messageOf = (id: string, content = id, seq = 1): ChatMessage => ({
   id,
   role: 'assistant',
-  seq: 1,
+  seq,
   content,
   createdAt: '2026-01-01T00:00:00.000Z',
+})
+
+const transcriptOf = (messages: ChatMessage[], hasEarlier = false) => ({
+  messages,
+  history: { hasEarlier, entries: [] },
 })
 
 const stateOf = (patch: Partial<ChatSessionState> = {}): ChatSessionState =>
@@ -30,33 +35,110 @@ const stateOf = (patch: Partial<ChatSessionState> = {}): ChatSessionState =>
     ...patch,
   }) as ChatSessionState
 
-describe('applyMessageOps', () => {
+describe('applyTranscriptOps', () => {
   it('appends a new id and replaces the trailing one in place', () => {
     const first = messageOf('a')
 
-    const appended = applyMessageOps([first], [{ op: 'append', message: messageOf('b') }])
-    expect(appended.map((message) => message.id)).toEqual(['a', 'b'])
+    const appended = applyTranscriptOps(transcriptOf([first]), [
+      { op: 'append', message: messageOf('b') },
+    ])
+    expect(appended.messages.map((message) => message.id)).toEqual(['a', 'b'])
 
-    const replaced = applyMessageOps(appended, [{ op: 'append', message: messageOf('b', 'new') }])
-    expect(replaced.map((message) => message.content)).toEqual(['a', 'new'])
+    const replaced = applyTranscriptOps(appended, [
+      { op: 'append', message: messageOf('b', 'new') },
+    ])
+    expect(replaced.messages.map((message) => message.content)).toEqual(['a', 'new'])
   })
 
   it('replaces a message found earlier in the transcript', () => {
-    const before = [messageOf('a'), messageOf('b')]
-    const after = applyMessageOps(before, [{ op: 'replace', message: messageOf('a', 'new') }])
+    const transcript = transcriptOf([messageOf('a'), messageOf('b')])
+    const after = applyTranscriptOps(transcript, [
+      { op: 'replace', message: messageOf('a', 'new') },
+    ])
 
-    expect(after.map((message) => message.content)).toEqual(['new', 'b'])
-    expect(before[0]!.content).toBe('a')
+    expect(after.messages.map((message) => message.content)).toEqual(['new', 'b'])
+    expect(transcript.messages[0]!.content).toBe('a')
   })
 
   it('removes and resets', () => {
-    const removed = applyMessageOps([messageOf('a'), messageOf('b')], [{ op: 'remove', id: 'a' }])
-    expect(removed.map((message) => message.id)).toEqual(['b'])
+    const removed = applyTranscriptOps(transcriptOf([messageOf('a'), messageOf('b')]), [
+      { op: 'remove', id: 'a' },
+    ])
+    expect(removed.messages.map((message) => message.id)).toEqual(['b'])
 
-    const reset = applyMessageOps(removed, [
+    const reset = applyTranscriptOps(removed, [
       { op: 'reset', messages: [messageOf('c')], history: { entries: [], hasEarlier: false } },
     ])
-    expect(reset.map((message) => message.id)).toEqual(['c'])
+    expect(reset.messages.map((message) => message.id)).toEqual(['c'])
+  })
+
+  it('keeps messages loaded before a reset page', () => {
+    const loaded = [messageOf('a', 'a', 1), messageOf('b', 'b', 2), messageOf('c', 'c', 3)]
+    const next = applyTranscriptOps(transcriptOf(loaded), [
+      {
+        op: 'reset',
+        messages: [messageOf('c', 'c', 3), messageOf('d', 'd', 4)],
+        history: { entries: [], hasEarlier: true },
+      },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([1, 2, 3, 4])
+    expect(next.history.hasEarlier).toBe(false)
+  })
+
+  it('keeps the earlier flag when unloaded messages are still ahead', () => {
+    const loaded = [messageOf('b', 'b', 2), messageOf('c', 'c', 3)]
+    const next = applyTranscriptOps(transcriptOf(loaded, true), [
+      {
+        op: 'reset',
+        messages: [messageOf('c', 'c', 3), messageOf('d', 'd', 4)],
+        history: { entries: [], hasEarlier: true },
+      },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([2, 3, 4])
+    expect(next.history.hasEarlier).toBe(true)
+  })
+
+  it('drops loaded earlier messages when a reset page would leave a middle gap', () => {
+    const loaded = [messageOf('m1', 'm1', 1), messageOf('m2', 'm2', 2)]
+    const entries = [1, 2, 3, 4, 5, 6].map((seq) => ({
+      id: `m${seq}`,
+      seq,
+      role: 'assistant' as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }))
+    const next = applyTranscriptOps(transcriptOf(loaded), [
+      {
+        op: 'reset',
+        messages: [messageOf('m5', 'm5', 5), messageOf('m6', 'm6', 6)],
+        history: { entries, hasEarlier: true },
+      },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([5, 6])
+    expect(next.history.hasEarlier).toBe(true)
+  })
+
+  it('updates history without appending an unloaded older message on replace', () => {
+    const loaded = [messageOf('m5', 'm5', 5), messageOf('m6', 'm6', 6)]
+    const transcript = transcriptOf(loaded, true)
+    const next = applyTranscriptOps(transcript, [
+      { op: 'replace', message: messageOf('m2', 'updated', 2) },
+    ])
+
+    expect(next.messages).toBe(transcript.messages)
+    expect(next.messages.map((message) => message.seq)).toEqual([5, 6])
+    expect(next.history.entries.map((entry) => entry.seq)).toEqual([2])
+  })
+
+  it('inserts an unseen replace message within the loaded range in seq order', () => {
+    const loaded = [messageOf('m2', 'm2', 2), messageOf('m4', 'm4', 4)]
+    const next = applyTranscriptOps(transcriptOf(loaded, true), [
+      { op: 'replace', message: messageOf('m3', 'm3', 3) },
+    ])
+
+    expect(next.messages.map((message) => message.seq)).toEqual([2, 3, 4])
   })
 })
 
@@ -144,6 +226,31 @@ describe('applyChatEvent', () => {
     })
 
     expect(withPartState?.parts).toEqual([{ id: 'p1', type: 'text', text: 'hi' }])
+  })
+
+  it('keeps loaded messages when a reset event carries only the newest page', () => {
+    const state = stateOf({
+      session: {
+        ...stateOf().session,
+        messages: [messageOf('a', 'a', 1), messageOf('b', 'b', 2)],
+        history: { hasEarlier: false, entries: [] },
+      },
+    })
+    const next = applyChatEvent(state, {
+      type: 'messages',
+      sessionId: 's1',
+      revision: 2,
+      ops: [
+        {
+          op: 'reset',
+          messages: [messageOf('b', 'b', 2), messageOf('c', 'c', 3)],
+          history: { entries: [], hasEarlier: true },
+        },
+      ],
+    })
+
+    expect(next?.session.messages.map((message) => message.seq)).toEqual([1, 2, 3])
+    expect(next?.session.history.hasEarlier).toBe(false)
   })
 
   it('keeps the parts list when a delta names no part', () => {

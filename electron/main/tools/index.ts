@@ -8,6 +8,7 @@ import { ipcMain } from 'electron'
 import { narrowToolMode } from '../../../shared/agents/profile.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
+import { delegateName, subagentName } from '../../../shared/tools/delegate.js'
 import {
   defaultToolMode,
   isMcpToolPattern,
@@ -100,6 +101,17 @@ export const agentToolSnapshot = (profile: AgentProfile): AgentToolSnapshot => {
     modes[name] ??= narrowToolMode(toggles[name] ?? defaultToolMode, profile.tools[name])
   }
 
+  // Enabling `delegate` brings its companion `subagent` control tool unless explicitly configured.
+  const delegateMode = modes[delegateName]
+
+  if (delegateMode && delegateMode !== 'off' && profile.tools[subagentName] === undefined) {
+    modes[subagentName] = delegateMode
+
+    if (!allow.includes(subagentName)) {
+      allow.push(subagentName)
+    }
+  }
+
   return { modes, allow }
 }
 
@@ -111,6 +123,30 @@ const modeOf = (module: ToolModule, toggles: ToolToggles): ToolMode =>
   module.locked === true
     ? 'always'
     : (toolModeFor(toggles, module.name) ?? module.defaultMode ?? defaultToolMode)
+
+/** The effective mode a tool gets in this conversation, after agent narrowing and global toggles. */
+export const toolModeOf = (
+  name: string,
+  options: { modes?: Record<string, ToolMode>; allow?: readonly string[] | null } = {},
+): ToolMode | undefined => {
+  const module = toolModules().find((entry) => entry.name === name)
+
+  if (!module) {
+    return undefined
+  }
+
+  if (!toolAllowed(module, options.allow)) {
+    return 'off'
+  }
+
+  return modeOf(module, options.modes ?? readToolSettings().toggles)
+}
+
+/** Builds named model-facing tools for a run that unlocks them mid-turn. */
+export const createToolsByNames = (host: ToolHost, names: readonly string[]): AgentTool<any>[] =>
+  toolModules()
+    .filter((module) => names.includes(module.name) && isCallableBy(module.callers, 'model'))
+    .map((module) => module.create(host))
 
 /** The index carries one line per tool, so its first sentence and a hard cap are enough. */
 const summaryLimit = 200
@@ -269,13 +305,18 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
   const hasMcpPattern =
     options.allow?.some((name) => isMcpToolPattern(name) && toolModeFor(toggles, name) !== 'off') ??
     false
-  // A fresh top-level conversation always keeps `tool_search`, so tools registered or enabled later
-  // are discoverable without changing the frozen top-level list. An older frozen list decides.
-  const topLevelToolSearch = frozen
-    ? frozen.includes(toolSearchName)
-    : options.only === undefined
-      ? true
-      : pending.size > 0 || hasMcpPattern
+  const hasOpenCatalog = options.allow == null
+  // Open-catalog conversations keep `tool_search` up front for tools registered or enabled later;
+  // an explicit allowlist without lazy tools or MCP patterns omits it until an edit adds one.
+  let topLevelToolSearch: boolean
+
+  if (frozen) {
+    topLevelToolSearch = frozen.includes(toolSearchName)
+  } else if (options.only === undefined && hasOpenCatalog) {
+    topLevelToolSearch = true
+  } else {
+    topLevelToolSearch = pending.size > 0 || hasMcpPattern
+  }
   const searchNeeded =
     topLevelToolSearch || loadedNames.has(toolSearchName) || pending.size > 0 || hasMcpPattern
   const autoToolSearch =
@@ -356,6 +397,8 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     name === toolSearchName ? !searchNeeded : !activeNames.has(name),
   )
 
+  const reachableNames = new Set(reachable.map((module) => module.name))
+
   return {
     tools,
     additions,
@@ -364,7 +407,16 @@ export const resolveTools = (host: ToolHost, options: ResolveOptions): Toolset =
     unavailable,
     // Every enabled tool the model can reach contributes its guideline, or a deferred tool's would
     // never appear.
-    guidelines: reachable.flatMap((module) => (module.guideline ? [module.guideline] : [])),
+    guidelines: reachable.flatMap((module) => {
+      if (!module.guideline) {
+        return []
+      }
+
+      const text =
+        typeof module.guideline === 'function' ? module.guideline(reachableNames) : module.guideline
+
+      return text ? [text] : []
+    }),
     names: tools.map((tool) => tool.name),
     available,
     disabled: new Set(

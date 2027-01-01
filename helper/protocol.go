@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"syscall"
@@ -12,7 +11,7 @@ import (
 
 const (
 	protocolVersion = 1
-	helperVersion   = "0.2.0"
+	helperVersion   = "0.3.0"
 	maxFrameBytes   = 8 * 1024 * 1024
 )
 
@@ -108,10 +107,6 @@ func codeOf(err error) string {
 		case syscall.ENOTEMPTY:
 			return "not_empty"
 		}
-	}
-
-	if errors.Is(err, io.ErrUnexpectedEOF) {
-		return "io"
 	}
 
 	return "io"

@@ -1,7 +1,8 @@
 import type { ChatMessageRun } from '../../shared/chat/chat-store.js'
-import type { ChatSubagentSummary, SquadBoardEntry } from '../../shared/chat/chat.js'
+import type { ChatSubagentSummary, SharedBoardEntry } from '../../shared/chat/chat.js'
 import type {
   SubagentActivity,
+  SubagentActivityKind,
   SubagentActivityLane,
   SubagentTimeline,
 } from '../../shared/chat/subagent-activity.js'
@@ -10,11 +11,13 @@ import {
   listMessageRuns,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { listLatestSquadBoard } from '../../shared/chat/squad-store.js'
+import { listLatestSharedBoard } from '../../shared/chat/shared-store.js'
 import { AppError } from '../../shared/core/app-error.js'
+import { leaderMentionTarget } from '../../shared/squads/mentions.js'
 import { agentFor } from './agents.js'
 import { listSubagentSummaries } from './chat-broadcast.js'
 import { workspaceRootsOf } from './default-workspace.js'
+import { resolveSquadContext } from './squad-runtime.js'
 
 const runEndOf = (run: ChatMessageRun) =>
   typeof run.durationMs === 'number'
@@ -48,6 +51,7 @@ const childRunActivity = (
   return {
     id: run.id,
     laneId: `member:${child.agentName}`,
+    sessionId: child.id,
     kind: 'task',
     title: child.title,
     text: run.content || run.error || '',
@@ -107,6 +111,7 @@ const buildOrdinaryTimeline = async (
       activities.push({
         id: child.id,
         laneId,
+        sessionId: child.id,
         kind: 'task',
         title: child.title,
         text: '',
@@ -138,134 +143,363 @@ const buildOrdinaryTimeline = async (
   return { lanes, activities }
 }
 
-const laneIdOf = (name: string, leaderName: string) => {
-  if (name === 'User') {
-    return 'user'
-  }
-
-  return name === leaderName ? 'leader' : `member:${name}`
-}
-
-const buildSquadTimeline = (
+const buildSharedTimeline = async (
   sessionId: string,
   children: readonly ChatSubagentSummary[],
-): SubagentTimeline => {
-  const entries = listLatestSquadBoard(sessionId, 500)
-  const leaderName = entries.find((entry) => entry.kind === 'dispatch')?.authorName || 'Leader'
-  const resolveName = (id: string) => children.find((item) => item.agentId === id)?.agentName ?? id
-  const authorOf = (entry: SquadBoardEntry) => entry.authorName || 'System'
-  const targetsOf = (entry: SquadBoardEntry): string[] => {
-    if (entry.kind === 'dispatch') {
-      return entry.targetAgentId ? [resolveName(entry.targetAgentId)] : []
-    }
+): Promise<SubagentTimeline> => {
+  const meta = readChatSessionMeta(sessionId)!
+  const roots = workspaceRootsOf(meta.containerId)
+  const squadContext = await resolveSquadContext(roots, meta.squadId)
+  const leaderAgent = meta.agentId ? await agentFor(roots, meta.agentId) : squadContext.leader
+  const entries = listLatestSharedBoard(sessionId, 500)
+  const leaderLabel =
+    leaderAgent?.name ||
+    entries.find((entry) => entry.authorSessionId === sessionId)?.authorName ||
+    'Leader'
 
-    if (entry.kind === 'result' || entry.kind === 'error') {
-      return [leaderName]
-    }
+  const agentNameById = new Map<string, string>()
 
-    return (entry.mentions ?? []).map(resolveName)
-  }
-  const names: string[] = []
-  const addName = (name: string) => {
-    const trimmed = name.trim()
-
-    if (trimmed && !names.includes(trimmed)) {
-      names.push(trimmed)
-    }
+  for (const agent of squadContext.activeAgents) {
+    agentNameById.set(agent.id, agent.name)
   }
 
-  addName(leaderName)
+  for (const child of children) {
+    if (child.agentId && !agentNameById.has(child.agentId)) {
+      agentNameById.set(child.agentId, child.agentName)
+    }
+  }
 
   for (const entry of entries) {
-    addName(authorOf(entry))
+    if (entry.authorAgentId && entry.authorSessionId !== sessionId && entry.authorName) {
+      if (!agentNameById.has(entry.authorAgentId)) {
+        agentNameById.set(entry.authorAgentId, entry.authorName)
+      }
+    }
+  }
+
+  const lanesById = new Map<string, SubagentActivityLane>()
+  const ensureLane = (id: string, label: string, role: SubagentActivityLane['role']) => {
+    if (!lanesById.has(id)) {
+      lanesById.set(id, { id, label, role })
+    }
+  }
+
+  const authorLaneIdOf = (
+    entry: SharedBoardEntry,
+  ): { id: string; label: string; role: SubagentActivityLane['role'] } => {
+    if (entry.authorSessionId === sessionId) {
+      return { id: 'leader', label: leaderLabel, role: 'orchestrator' }
+    }
+
+    if (entry.authorAgentId) {
+      return {
+        id: `member:${entry.authorAgentId}`,
+        label: agentNameById.get(entry.authorAgentId) ?? (entry.authorName || entry.authorAgentId),
+        role: 'agent',
+      }
+    }
+
+    if (!entry.authorSessionId && entry.authorName === 'User') {
+      return { id: 'user', label: 'User', role: 'user' }
+    }
+
+    const name = entry.authorName || 'System'
+
+    return { id: `memberName:${name}`, label: name, role: 'agent' }
+  }
+
+  const targetLaneOf = (
+    target: string,
+  ): { id: string; label: string; role: SubagentActivityLane['role'] } => {
+    if (target === leaderMentionTarget) {
+      return { id: 'leader', label: leaderLabel, role: 'orchestrator' }
+    }
+
+    return {
+      id: `member:${target}`,
+      label: agentNameById.get(target) ?? target,
+      role: 'agent',
+    }
+  }
+
+  const terminalKindOf = (entry: SharedBoardEntry): SubagentActivityKind | undefined => {
+    if (entry.kind === 'result' || entry.kind === 'error') {
+      return entry.kind
+    }
+
+    if (entry.kind === 'update' && entry.outcome === 'aborted') {
+      return 'aborted'
+    }
+
+    return undefined
+  }
+
+  const terminalStatusOf = (entry: SharedBoardEntry): SubagentActivity['status'] => {
+    const kind = terminalKindOf(entry)
+
+    if (kind === 'result') {
+      return 'completed'
+    }
+
+    if (kind === 'error') {
+      return 'error'
+    }
+
+    return kind === 'aborted' ? 'interrupted' : undefined
+  }
+
+  const targetsOf = (entry: SharedBoardEntry): string[] => {
+    if (entry.kind === 'dispatch') {
+      return entry.targetAgentId ? [entry.targetAgentId] : []
+    }
+
+    if (terminalKindOf(entry) !== undefined) {
+      return [leaderMentionTarget]
+    }
+
+    return entry.mentions ?? []
+  }
+
+  ensureLane('leader', leaderLabel, 'orchestrator')
+
+  for (const entry of entries) {
+    const author = authorLaneIdOf(entry)
+    ensureLane(author.id, author.label, author.role)
 
     for (const target of targetsOf(entry)) {
-      addName(target)
+      const lane = targetLaneOf(target)
+      ensureLane(lane.id, lane.label, lane.role)
     }
   }
 
   for (const child of children) {
-    addName(child.agentName)
+    if (child.agentId) {
+      ensureLane(
+        `member:${child.agentId}`,
+        agentNameById.get(child.agentId) ?? child.agentName,
+        'agent',
+      )
+    } else {
+      ensureLane(`memberName:${child.agentName}`, child.agentName, 'agent')
+    }
   }
-
-  const lanes: SubagentActivityLane[] = names.map((name) => ({
-    id: laneIdOf(name, leaderName),
-    label: name,
-    role: name === leaderName ? 'orchestrator' : name === 'User' ? 'user' : 'agent',
-  }))
 
   const entryBySeq = new Map(entries.map((entry) => [entry.seq, entry] as const))
-  const replyBySeq = new Map<number, SquadBoardEntry>()
+  const terminalReplyBySeq = new Map<number, SharedBoardEntry>()
+  /** The first terminal reply a dispatch got: when the leader received the member's answer. */
+  const dispatchEndedAtBySeq = new Map<number, string>()
 
   for (const entry of entries) {
-    if (entry.replyToSeq !== undefined && !replyBySeq.has(entry.replyToSeq)) {
-      replyBySeq.set(entry.replyToSeq, entry)
+    if (entry.replyToSeq !== undefined && terminalKindOf(entry) !== undefined) {
+      terminalReplyBySeq.set(entry.replyToSeq, entry)
+
+      if (!dispatchEndedAtBySeq.has(entry.replyToSeq)) {
+        dispatchEndedAtBySeq.set(entry.replyToSeq, entry.createdAt)
+      }
     }
   }
 
-  const statusOf = (entry: SquadBoardEntry): SubagentActivity['status'] => {
-    if (entry.kind === 'result') {
-      return 'completed'
-    }
+  const statusOf = (entry: SharedBoardEntry): SubagentActivity['status'] => {
+    const terminalStatus = terminalStatusOf(entry)
 
-    if (entry.kind === 'error') {
-      return 'error'
+    if (terminalStatus) {
+      return terminalStatus
     }
 
     if (entry.kind !== 'dispatch') {
       return undefined
     }
 
-    const reply = replyBySeq.get(entry.seq)
+    const reply = terminalReplyBySeq.get(entry.seq)
 
     if (reply) {
-      return reply.kind === 'error' ? 'error' : 'completed'
+      return terminalStatusOf(reply)
     }
 
-    const target = entry.targetAgentId ? resolveName(entry.targetAgentId) : null
-    const active = children.find(
-      (item) => item.agentName === target && (item.running || item.waiting),
-    )
+    const matched = entry.threadId
+      ? children.find((item) => item.id === entry.threadId)
+      : children.find(
+          (item) => item.agentId === entry.targetAgentId && (item.running || item.waiting),
+        )
 
-    if (active) {
-      return active.waiting ? 'waiting' : 'running'
+    if (matched) {
+      if (matched.waiting) {
+        return 'waiting'
+      }
+
+      if (matched.running) {
+        return 'running'
+      }
+
+      if (matched.runStatus === 'error') {
+        return 'error'
+      }
+
+      if (matched.runStatus === 'interrupted') {
+        return 'interrupted'
+      }
+
+      if (matched.runStatus === 'done') {
+        return 'completed'
+      }
     }
 
     return 'pending'
   }
 
-  const activities: SubagentActivity[] = entries.map((entry) => {
+  const childById = new Map(children.map((child) => [child.id, child] as const))
+  const childSessionIdOf = (entry: SharedBoardEntry): string | undefined => {
+    if (entry.threadId && childById.has(entry.threadId)) {
+      return entry.threadId
+    }
+
+    if (entry.authorSessionId && childById.has(entry.authorSessionId)) {
+      return entry.authorSessionId
+    }
+
+    return undefined
+  }
+  const childRunsByDispatch = new Map<
+    number,
+    { child: ChatSubagentSummary; runs: ChatMessageRun[] }
+  >()
+  const fallbackWorkByDispatch = new Map<number, string>()
+
+  for (const entry of entries) {
+    if (entry.kind !== 'dispatch' || !entry.targetAgentId) {
+      continue
+    }
+
+    const child = entry.threadId ? childById.get(entry.threadId) : undefined
+    const runs = child ? listMessageRuns(child.id) : []
+
+    if (child && runs.length) {
+      childRunsByDispatch.set(entry.seq, { child, runs })
+    } else {
+      fallbackWorkByDispatch.set(entry.seq, `${entry.id}:work`)
+    }
+  }
+
+  const sourceSpanForEntry = (
+    entry: SharedBoardEntry,
+    source: SharedBoardEntry,
+  ): { id: string; hasRunContent: boolean } => {
+    const dispatched = childRunsByDispatch.get(source.seq)
+
+    if (dispatched) {
+      const at = Date.parse(entry.createdAt)
+      const matched =
+        [...dispatched.runs].reverse().find((run) => Date.parse(run.createdAt) <= at) ??
+        dispatched.runs[0]
+
+      if (matched) {
+        return { id: matched.id, hasRunContent: Boolean(matched.content.trim()) }
+      }
+    }
+
+    return { id: fallbackWorkByDispatch.get(source.seq) ?? source.id, hasRunContent: false }
+  }
+
+  const activities: SubagentActivity[] = entries.flatMap((entry) => {
     const source = entry.replyToSeq === undefined ? undefined : entryBySeq.get(entry.replyToSeq)
     const status = statusOf(entry)
-    const targetLaneIds = [
-      ...new Set(targetsOf(entry).map((name) => laneIdOf(name, leaderName))),
-    ] as string[]
-
-    return {
+    const sourceSpan = source ? sourceSpanForEntry(entry, source) : undefined
+    const sourceId = sourceSpan?.id
+    const targetLaneIds = [...new Set(targetsOf(entry).map((target) => targetLaneOf(target).id))]
+    const author = authorLaneIdOf(entry)
+    const terminalKind = terminalKindOf(entry)
+    const delivered = terminalKind !== undefined && sourceSpan !== undefined
+    const incremental =
+      entry.kind === 'result' && entry.outcome === 'completed' && sourceSpan?.hasRunContent === true
+    const childSessionId = childSessionIdOf(entry)
+    const event: SubagentActivity = {
       id: entry.id,
-      laneId: laneIdOf(authorOf(entry), leaderName),
-      kind: entry.kind,
-      text: entry.body,
+      laneId: delivered ? 'leader' : author.id,
+      ...(childSessionId ? { sessionId: childSessionId } : {}),
+      kind: terminalKind ?? entry.kind,
+      text: incremental ? '' : entry.body,
       startedAt: entry.createdAt,
       seq: entry.seq,
+      ...(delivered ? { authorLaneId: author.id } : {}),
+      ...(incremental ? { files: entry.files ?? [] } : {}),
       ...(status ? { status } : {}),
-      ...(source ? { from: source.id } : {}),
+      ...(sourceId ? { from: sourceId } : {}),
       ...(targetLaneIds.length ? { targetLaneIds } : { broadcast: true }),
     }
+
+    if (entry.kind !== 'dispatch' || !entry.targetAgentId) {
+      return [event]
+    }
+
+    // The dispatch is an instant on the leader's lane; the work it handed over is the span on the assignee's lane.
+    const laneId = targetLaneOf(entry.targetAgentId).id
+    const dispatched = childRunsByDispatch.get(entry.seq)
+
+    if (dispatched) {
+      const spans = dispatched.runs.map((run, index): SubagentActivity => {
+        const endedAt = runEndOf(run)
+        const latest = index === dispatched.runs.length - 1
+        const live = latest && (dispatched.child.waiting || dispatched.child.running)
+        const spanStatus = live && dispatched.child.waiting ? 'waiting' : runStatusOf(run)
+        const open =
+          !run.finished && endedAt === undefined && !run.error && !run.interrupted && !run.stopped
+        const previous = index > 0 ? dispatched.runs[index - 1] : undefined
+
+        return {
+          id: run.id,
+          laneId,
+          sessionId: dispatched.child.id,
+          kind: 'task',
+          title: dispatched.child.title,
+          text: run.content || run.error || '',
+          startedAt: run.createdAt,
+          ...(endedAt ? { endedAt } : {}),
+          ...(open ? { open: true } : {}),
+          status: spanStatus,
+          from: previous ? previous.id : entry.id,
+        }
+      })
+
+      return [event, ...spans]
+    }
+
+    const workId = fallbackWorkByDispatch.get(entry.seq)
+
+    if (!workId) {
+      return [event]
+    }
+
+    const endedAt = dispatchEndedAtBySeq.get(entry.seq)
+    const open = endedAt === undefined && (status === 'running' || status === 'waiting')
+    const work: SubagentActivity = {
+      id: workId,
+      laneId,
+      ...(childSessionId ? { sessionId: childSessionId } : {}),
+      kind: 'task',
+      text: entry.body,
+      startedAt: entry.createdAt,
+      ...(endedAt ? { endedAt } : {}),
+      ...(open ? { open: true } : {}),
+      ...(status ? { status } : {}),
+      from: entry.id,
+    }
+
+    return [event, work]
   })
 
-  return { lanes, activities }
+  return { lanes: [...lanesById.values()], activities }
 }
 
 export const buildSubagentTimeline = async (sessionId: string): Promise<SubagentTimeline> => {
-  if (!readChatSessionMeta(sessionId)) {
+  const meta = readChatSessionMeta(sessionId)
+
+  if (!meta) {
     throw new AppError('chat.notFound')
   }
 
   const children = listSubagentSummaries(sessionId)
-  const squadId = readChatSessionMeta(sessionId)?.squadId
 
-  return squadId
-    ? buildSquadTimeline(sessionId, children)
+  return meta.squadId || children.length > 0
+    ? await buildSharedTimeline(sessionId, children)
     : await buildOrdinaryTimeline(sessionId, children)
 }

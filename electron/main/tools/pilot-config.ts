@@ -1,7 +1,9 @@
 import type { AgentRow } from '../../../shared/agents/profile.js'
 import type { ChatModelRef } from '../../../shared/chat/chat.js'
+import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { McpServerConfig } from '../../../shared/mcp/mcp-schema.js'
 import type { SettingsPatch, SettingsValue } from '../../../shared/settings/settings-schema.js'
+import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
 import type { SquadRow } from '../../../shared/squads/squad.js'
 import { existsSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -19,8 +21,7 @@ import { writeTextAtomically } from '../../../shared/storage/json-file.js'
 import { parseAgentInput } from '../agents-file.js'
 import { createAgent, listAgents, removeAgent, saveAgent } from '../agents.js'
 import { applyMcpServer, removeMcpServer, snapshot as mcpSnapshot } from '../mcp/manager.js'
-import { currentSettings } from '../settings-store.js'
-import { writeSettings } from '../settings-write.js'
+import { currentSettings, writeSettings } from '../settings-store.js'
 import { asSettingValue } from '../settings.js'
 import { parseSquadInput } from '../squads-file.js'
 import { createSquad, listSquads, removeSquad, saveSquad } from '../squads.js'
@@ -370,8 +371,15 @@ const agentSchema = z.object({
 const squadMemberSchema = z.union([
   z.string(),
   z
-    .object({ agent: z.string(), role: z.string().optional() })
-    .describe('agent: the agent id; role: one line on what it does in the squad.'),
+    .object({
+      agent: z.string(),
+      role: z.string().optional(),
+      model: z.string().nullable().optional(),
+      effort: z.enum(chatEffortLevels).nullable().optional(),
+    })
+    .describe(
+      'agent: the agent id; role: one line on what it does; model: optional provider/model override; effort: optional thinking effort override.',
+    ),
 ])
 
 const squadSchema = z.object({
@@ -392,10 +400,22 @@ const squadSchema = z.object({
     .nullable()
     .optional()
     .describe('Agent id leading the squad, or null for the default leader.'),
+  leaderModel: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Optional provider/model override for the squad leader, or null to inherit.'),
+  leaderEffort: z
+    .enum(chatEffortLevels)
+    .nullable()
+    .optional()
+    .describe('Optional thinking effort override for the squad leader, or null to inherit.'),
   members: z
     .array(squadMemberSchema)
     .optional()
-    .describe('The other agents: a list of agent ids, or { agent, role } entries.'),
+    .describe(
+      'The other agents: a list of agent ids, or { agent, role, model?, effort? } entries.',
+    ),
   peerCommunication: z
     .boolean()
     .optional()
@@ -430,7 +450,18 @@ const squadSummary = (row: SquadRow) => ({
   name: row.name,
   description: row.description,
   leaderId: row.leaderId,
-  members: row.members,
+  ...(row.leaderModel !== undefined
+    ? { leaderModel: row.leaderModel ? modelValueOf(row.leaderModel) : null }
+    : {}),
+  ...(row.leaderEffort !== undefined ? { leaderEffort: row.leaderEffort } : {}),
+  members: row.members.map((member) => ({
+    agentId: member.agentId,
+    role: member.role,
+    ...(member.model !== undefined
+      ? { model: member.model ? modelValueOf(member.model) : null }
+      : {}),
+    ...(member.effort !== undefined ? { effort: member.effort } : {}),
+  })),
   peerCommunication: row.peerCommunication,
   maxWakeups: row.maxWakeups,
   source: row.source,
@@ -440,8 +471,20 @@ const squadSummary = (row: SquadRow) => ({
   ...(row.error ? { error: row.error } : {}),
 })
 
-const agentListText = async () => {
-  const rows = await listAgents([])
+const workspacesOfRoots = (roots: readonly NamedRoot[] | undefined): SettingsWorkspace[] =>
+  roots?.length
+    ? [
+        {
+          id: 'workspace',
+          name: 'Workspace',
+          roots: roots.map((root) => root.path),
+          locations: roots.map((root) => ({ connectionId: root.connectionId, path: root.path })),
+        },
+      ]
+    : []
+
+const agentListText = async (roots?: readonly NamedRoot[]) => {
+  const rows = await listAgents(workspacesOfRoots(roots))
 
   if (!rows.length) {
     return 'No agents are configured. Add a global one with action "agent.save": it needs id and agent, with agent.name on a create.'
@@ -450,8 +493,8 @@ const agentListText = async () => {
   return JSON.stringify(rows.map(agentSummary), null, 2)
 }
 
-const squadListText = async () => {
-  const rows = await listSquads([])
+const squadListText = async (roots?: readonly NamedRoot[]) => {
+  const rows = await listSquads(workspacesOfRoots(roots))
 
   if (!rows.length) {
     return 'No squads are configured. Add a global one with action "squad.save": it needs id and squad, with squad.name on a create.'
@@ -568,10 +611,39 @@ const saveSquadEntry = async (idText: string | undefined, input: SquadInput | un
     throw new Error('squad.save needs squad.name: the display name of a new squad.')
   }
 
+  if (input.leaderModel && !parseModelValue(input.leaderModel)) {
+    throw new Error(
+      `squad.save leaderModel "${input.leaderModel}" must be "provider/model", or null to clear it.`,
+    )
+  }
+
   const members =
     input.members !== undefined
-      ? input.members
-      : (base?.members.map((member) => ({ agent: member.agentId, role: member.role })) ?? [])
+      ? input.members.map((entry) => {
+          if (typeof entry !== 'string' && entry.model && !parseModelValue(entry.model)) {
+            throw new Error(
+              `squad.save member "${entry.agent}" model "${entry.model}" must be "provider/model", or null to clear it.`,
+            )
+          }
+
+          return entry
+        })
+      : (base?.members.map((member) => ({
+          agent: member.agentId,
+          role: member.role,
+          ...(member.model !== undefined
+            ? { model: member.model ? modelValueOf(member.model) : null }
+            : {}),
+          ...(member.effort !== undefined ? { effort: member.effort } : {}),
+        })) ?? [])
+  let fallbackLeaderModel: string | null | undefined
+
+  if (base?.leaderModel !== undefined) {
+    fallbackLeaderModel = base.leaderModel ? modelValueOf(base.leaderModel) : null
+  }
+
+  const leaderModel = keepOr(input.leaderModel, fallbackLeaderModel)
+  const leaderEffort = keepOr(input.leaderEffort, base?.leaderEffort)
   const value = parseSquadInput(
     {
       id,
@@ -579,6 +651,8 @@ const saveSquadEntry = async (idText: string | undefined, input: SquadInput | un
       description: input.description ?? base?.description,
       prompt: input.prompt ?? base?.prompt,
       leaderId: keepOr(input.leaderId, base?.leaderId ?? null),
+      ...(leaderModel !== undefined ? { leaderModel } : {}),
+      ...(leaderEffort !== undefined ? { leaderEffort } : {}),
       members,
       peerCommunication: keepOr(input.peerCommunication, base?.peerCommunication ?? true),
       maxWakeups: keepOr(input.maxWakeups, base?.maxWakeups ?? defaultSquadMaxWakeups),
@@ -684,7 +758,7 @@ export const pilotConfigModule = defineTool({
   group: 'app',
   // On demand: configuring Pilot is rare, and the identity block already names pilot_config
   schema: pilotConfigSchema,
-  execute: async (params) => {
+  execute: async (params, host) => {
     switch (params.action) {
       case 'settings.get':
         return textResult(settingsText())
@@ -728,7 +802,7 @@ export const pilotConfigModule = defineTool({
         return textResult(await removeServer(params.name))
 
       case 'agent.list':
-        return textResult(await agentListText())
+        return textResult(await agentListText(host?.roots))
 
       case 'agent.save':
         return textResult(await saveAgentEntry(params.id, params.agent))
@@ -737,7 +811,7 @@ export const pilotConfigModule = defineTool({
         return textResult(await deleteAgentEntry(params.id))
 
       case 'squad.list':
-        return textResult(await squadListText())
+        return textResult(await squadListText(host?.roots))
 
       case 'squad.save':
         return textResult(await saveSquadEntry(params.id, params.squad))

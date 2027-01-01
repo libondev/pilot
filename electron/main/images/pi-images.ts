@@ -2,6 +2,7 @@ import type { ImageLimits, ImageProcessor, PreparedImage } from './limits.js'
 import type { ImageJob } from '@earendil-works/pi-images'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { unpackedAsarPath } from '../../../shared/core/path-text.js'
 import { exifOrientation, imageDimensions } from './detect.js'
 import { encodeToFit, mayReturnAsIs, withinLimits } from './encode.js'
 
@@ -10,10 +11,6 @@ const loadPiImages = () => import('@earendil-works/pi-images')
 type InstanceLifetime = { readonly kind: 'idle'; readonly ms: number } | { readonly kind: 'thread' }
 
 export const DEFAULT_IDLE_MS = 1000
-
-/** Maps packaged `app.asar` paths to `app.asar.unpacked` for worker scripts and WASM assets. */
-export const unpackedAsarPath = (filePath: string): string =>
-  filePath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
 
 const prepareWithJob = (
   job: ImageJob,
@@ -54,7 +51,7 @@ const prepareWithJob = (
   )
 }
 
-export class PiImages implements ImageProcessor {
+class PiImages implements ImageProcessor {
   readonly #module: WebAssembly.Module | Promise<WebAssembly.Module>
   readonly #lifetime: InstanceLifetime
   #job: Promise<ImageJob> | undefined

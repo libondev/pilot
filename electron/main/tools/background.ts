@@ -34,12 +34,9 @@ export const backgroundModule = defineTool({
   name: 'background',
   label: 'Background process',
   defaultMode: 'always',
-  locked: true,
   description:
     'Inspect or stop processes started with bash background: true. Use list for running and recently finished processes, output for the tail of a log, and stop to end a process and its children. Long-lived servers must use bash background: true, never a trailing `&`.',
   group: 'workspace',
-  guideline:
-    'Start a long-lived command such as a dev server with `bash` and `background: true`, not `&`; reuse its URL, and stop any process you no longer need with the `background` tool.',
   schema: backgroundSchema,
   execute: async (params, host) => {
     const sessionId = host.sessionId ?? ''

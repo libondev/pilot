@@ -4,7 +4,6 @@ import {
   rewritePauseResult,
   saveStoredPause,
   storedPauseByRequest,
-  storedPausesOfSession,
   type StoredPause,
 } from '../../shared/chat/pauses.js'
 import { isRecord } from '../../shared/core/guards.js'
@@ -74,10 +73,6 @@ export const questionnaireFromPauses = (
 
   return undefined
 }
-
-/** A question whose run died: read back so the form still shows until it is answered. */
-export const restoredQuestionnaireOf = (sessionId: string): ChatQuestionnaire | undefined =>
-  questionnaireFromPauses(storedPausesOfSession(sessionId, 'question'))
 
 /** The answer takes the interrupted call's place in the transcript; the caller continues the reply. */
 export const answerRestoredQuestion = (

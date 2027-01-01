@@ -45,6 +45,7 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
     'settings.cli.label',
     'settings.startup.label',
     'settings.tray.label',
+    'settings.preventSleep.label',
     'settings.modelSwitchWarning.label',
     'settings.afterFailedRun.label',
     'settings.steeringMode.label',
@@ -61,7 +62,6 @@ export const settingsSectionEntries: Partial<Record<SettingsSection, readonly st
   ],
   tools: [
     'settings.tools.autoTitles.label',
-    'settings.tools.followUpSuggestions.label',
     'settings.tools.advisorModel.label',
     'settings.tools.advisorEffort.label',
     'settings.tools.imageModel.label',

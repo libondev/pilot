@@ -22,8 +22,7 @@ import { logError, logWarn } from '../log.js'
 import { currentSettings } from '../settings-store.js'
 import { hookEnvFileFor, readHookEnv } from './env-file.js'
 import { capHookOutput } from './output.js'
-import { hookRunRecordOf } from './record.js'
-import { recordHook } from './records.js'
+import { hookRunRecordOf, recordHook } from './records.js'
 import { queueHookReminder } from './reminders.js'
 import { runHookHandler } from './runner.js'
 import { consumeOnceHandler, sessionGroupsFor } from './session-hooks.js'
@@ -77,6 +76,12 @@ const matcherFieldOf: Partial<Record<HookEvent, string>> = {
 }
 
 const matcherValues = (event: HookEvent, input: HookInputLike): string[] => {
+  if (event === 'SubagentStart' || event === 'SubagentStop') {
+    return [stringOf(input.agent_type), stringOf(input.pilot_agent_name)].filter(
+      (value): value is string => value !== undefined && value.length > 0,
+    )
+  }
+
   const values = [
     stringOf(input.tool_name),
     stringOf(input.tool_name_raw),

@@ -22,11 +22,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # One runner per macOS arch: the ripgrep binary is installed for the host arch only.
-          - os: macos-latest
+          # Both macOS arches run on the Intel image: the Apple Silicon hosted pool often misses
+          # GitHub's 15-minute runner-acquisition limit, while Intel runners are allocated at once.
+          - os: macos-15-intel
             name: macOS arm64
+            arch: arm64
           - os: macos-15-intel
             name: macOS x64
+            arch: x64
           - os: ubuntu-latest
             name: Linux
           - os: windows-latest
@@ -75,12 +78,29 @@ jobs:
           go-version: '1.22.x'
           cache: false
 
+      # ripgrep ships one package per platform and arch, and pnpm installs only the host's. The
+      # arm64 leg cross-packages on the Intel runner, so it needs the arm64 package as well.
+      - name: Install the arm64 ripgrep package too
+        if: matrix.arch == 'arm64'
+        shell: bash
+        run: |
+          printf '\nsupportedArchitectures:\n  os: [darwin]\n  cpu: [x64, arm64]\n' >> pnpm-workspace.yaml
+
       - name: Install
         run: pnpm install --frozen-lockfile
 
       - name: Build and publish
-        run: pnpm release
+        shell: bash
+        run: |
+          if [ "$TARGET_ARCH" = "arm64" ]; then
+            node scripts/build-remote-helper.mjs --force
+            pnpm build:app
+            pnpm exec electron-builder --mac dmg --arm64 --publish always
+          else
+            pnpm release
+          fi
         env:
+          TARGET_ARCH: ${{ matrix.arch }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Runners hold no signing identity; skip the search rather than warn on every build.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'

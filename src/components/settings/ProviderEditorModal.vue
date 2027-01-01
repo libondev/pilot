@@ -652,7 +652,7 @@ const save = async () => {
         />
       </PFormItem>
 
-      <PFormItem label-class="text-xs leading-5 font-medium">
+      <PFormItem label-class="text-xs font-medium">
         <template #label>
           <span class="flex items-center gap-1 flex items-center gap-1">
             {{ t('settings.providers.form.headers') }}

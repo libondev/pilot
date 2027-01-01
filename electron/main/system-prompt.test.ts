@@ -46,7 +46,7 @@ describe('buildSystemPrompt', () => {
     expect(text).toContain('BEHAVIOUR RULE')
     expect(text).toContain('GLOBAL RULE')
     expect(text).toContain(
-      "product rules (<identity>, <data-boundary>, <tool-guidelines>) win; then the user's message, workspace files, global preferences and <behaviour>, in that order.",
+      "product rules (<identity>, <data-boundary>, <tool-guidelines>, <subagent-context>) win; then the user's message, workspace instruction files (<instructions-block>), <agent-instructions>, <squad-instructions>, user instructions (<user-instructions> and user-scope files in <instructions-block>) and <behaviour>, in that order.",
     )
   })
 
@@ -77,9 +77,7 @@ describe('buildSystemPrompt', () => {
 
   it('asks for explicit Markdown file links in both prompt kinds', () => {
     expect(prompt('inherit')).toContain('<file-links>')
-    expect(prompt('inherit')).toContain(
-      '[use-mention.ts](src/composables/_internal/use-mention.ts:436)',
-    )
+    expect(prompt('inherit')).toContain('[app.ts](src/app.ts:42)')
     expect(prompt('isolated')).toContain('<file-links>')
   })
 
@@ -268,7 +266,7 @@ describe('prompt updates', () => {
       model: { name: 'Test Model', id: 'test-model', provider: 'Test' },
       customPrompt: '',
       delegation: {
-        inSquad: true,
+        shared: true,
         squadName: 'Dev Team',
         peerCommunication: true,
         roster: [
@@ -279,8 +277,13 @@ describe('prompt updates', () => {
     })
 
     expect(text).toContain('<delegation>')
+    expect(text).toContain('Act as the squad coordinator:')
+    expect(text).toContain('`@<agent-id>#<n>`')
     expect(text).toContain(
-      'do not also `@mention` the same agent on `squad_board` immediately after `delegate`',
+      'do not also `@mention` the same agent on `shared_board` immediately after `delegate`',
+    )
+    expect(text).toContain(
+      'continue the existing idle child session with `delegate` (`subagent_id`)',
     )
     expect(text).toContain('disjoint file boundaries')
   })
@@ -297,7 +300,7 @@ describe('prompt updates', () => {
       subagentContext: {
         agentName: 'Solo',
         role: 'Implement',
-        inSquad: true,
+        shared: true,
         squadName: 'Solo Squad',
         peerCommunication: true,
         teammates: [],
@@ -305,8 +308,53 @@ describe('prompt updates', () => {
     })
 
     expect(text).toContain('<subagent-context>')
-    expect(text).toContain('automatically summarized onto `squad_board`')
+    expect(text).toContain('automatically summarized onto `shared_board`')
     expect(text).toContain('do not duplicate your final conclusion')
+    expect(text).toContain('`@<agent-id>#<n>`')
     expect(text).toContain('`@leader`')
+  })
+
+  it('emits context updates when delegation or subagent-context changes', () => {
+    const base = sections({
+      delegation: {
+        shared: true,
+        squadName: 'Dev Team',
+        peerCommunication: true,
+        roster: [{ id: 'explore', name: 'Explore', role: 'Search' }],
+      },
+      subagentContext: {
+        agentName: 'Explore',
+        shared: true,
+        peerCommunication: true,
+        teammates: [],
+      },
+    })
+    const updated = sections({
+      delegation: {
+        shared: true,
+        squadName: 'Dev Team',
+        peerCommunication: false,
+        roster: [
+          { id: 'explore', name: 'Explore', role: 'Search' },
+          { id: 'worker', name: 'Worker', role: 'Edit' },
+        ],
+      },
+      subagentContext: {
+        agentName: 'Explore',
+        shared: true,
+        peerCommunication: false,
+        teammates: [{ id: 'worker', name: 'Worker', role: 'Edit' }],
+      },
+    })
+    const update = buildPromptUpdate({
+      baseline: promptInputDigests(base),
+      current: promptInputDigests(updated),
+      sections: updated,
+    })
+
+    expect(update).toContain('<delegation>')
+    expect(update).toContain('worker')
+    expect(update).toContain('<subagent-context>')
+    expect(update).toContain('Member-to-member `@mention` wakeups are disabled')
   })
 })

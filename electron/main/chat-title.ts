@@ -147,8 +147,8 @@ export const isThinTitlePrompt = (text: string) => {
 }
 
 /**
- * A side request like the follow-up chips: a tool would let the model call it mid-turn and the call
- * would join the transcript. A failure only costs the title.
+ * A side request: a tool would let the model call it mid-turn and the call would join the
+ * transcript. A failure only costs the title.
  */
 export const suggestChatTitle = async (input: {
   prompt: string

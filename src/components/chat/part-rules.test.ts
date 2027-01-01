@@ -101,7 +101,7 @@ describe('groupParts', () => {
         tool('picture', generateImageName),
         tool('three', 'bash'),
       ],
-      { liveId: '' },
+      {},
     )
 
     expect(blocks.map((block) => block.kind)).toEqual(['steps', 'part', 'part'])
@@ -110,9 +110,7 @@ describe('groupParts', () => {
   })
 
   it('reads consecutive pictures as one set', () => {
-    const blocks = groupParts([output('a'), output('b'), output('c'), tool('one', 'bash')], {
-      liveId: '',
-    })
+    const blocks = groupParts([output('a'), output('b'), output('c'), tool('one', 'bash')], {})
 
     expect(blocks.map((block) => block.kind)).toEqual(['gallery', 'part'])
     expect(blocks[0]?.kind === 'gallery' ? blocks[0].entries.length : 0).toBe(3)
@@ -122,9 +120,7 @@ describe('groupParts', () => {
   })
 
   it('keeps every picture set a gallery, split by whatever stands between them', () => {
-    const blocks = groupParts([output('a'), tool('one', 'bash'), output('b'), output('c')], {
-      liveId: '',
-    })
+    const blocks = groupParts([output('a'), tool('one', 'bash'), output('b'), output('c')], {})
 
     expect(blocks.map((block) => block.kind)).toEqual(['gallery', 'part', 'gallery'])
   })

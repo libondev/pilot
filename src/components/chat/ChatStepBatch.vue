@@ -1,29 +1,17 @@
 <script setup lang="ts">
 import type { ChatPart } from '../../../shared/chat/chat.js'
+import type { ToolMedia } from './part-rules.js'
 import { computed } from 'vue'
 import ChatToolMedia from './ChatToolMedia.vue'
-import { toolStatus, type ToolMedia } from './part-rules.js'
 
 const props = defineProps<{
   parts: readonly ChatPart[]
-  streaming?: boolean
-  /** The run is still writing this batch; its header reads as in progress. */
-  live?: boolean
   /** Pictures the calls returned; the strip sits outside the fold, so folding keeps them. */
   media?: readonly ToolMedia[]
   messageId: string
 }>()
 
 const { t } = useI18n()
-
-const running = computed(() => {
-  const { live, parts, streaming } = props
-
-  return (
-    (live === true && parts.at(-1)?.type === 'thinking') ||
-    parts.some((part) => part.type === 'tool' && toolStatus(part, streaming) === 'running')
-  )
-})
 
 const hasMedia = computed(() => (props.media ?? []).some((group) => group.images.length > 0))
 
@@ -33,11 +21,7 @@ const title = computed(() => t('chat.steps.count', { count: props.parts.length }
 <template>
   <PDisclosure variant="simple" :expand="false" unmount>
     <template #header>
-      <ITablerLoader
-        v-if="running"
-        class="size-em shrink-0 text-blue-900 motion-safe:animate-spin"
-      />
-      <ITablerTool v-else class="size-em shrink-0" />
+      <ITablerTool class="size-em shrink-0" />
 
       <span class="min-w-0 truncate">{{ title }}</span>
     </template>

@@ -63,11 +63,12 @@ export const insertCheckpoint = (input: CheckpointInput) =>
     }
   })
 
-/**
- * Oldest first. A path touched by several turns appears once per turn, which lets the caller keep the
- * earliest `before`.
- */
-export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry[] => {
+/** Parent checkpoints from `seq` plus any child subagent checkpoints created at/after `promptCreatedAt`. */
+export const checkpointsForRollback = (
+  sessionId: string,
+  seq: number,
+  promptCreatedAt: string,
+): CheckpointEntry[] => {
   const rows = chatDatabase()
     .prepare(
       `select f.connection_id as connectionId, f.path, f.mode,
@@ -75,10 +76,12 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
               c.seq, c.created_at as createdAt
          from checkpoints c
          join checkpoint_files f on f.checkpoint_id = c.id
-        where c.session_id = ? and c.seq >= ?
-        order by c.seq asc, c.created_at asc`,
+        where (c.session_id = ? and c.seq >= ?)
+           or (c.session_id in (select id from sessions where parent_session_id = ?)
+               and c.created_at >= ?)
+        order by c.created_at asc, c.rowid asc`,
     )
-    .all(sessionId, seq) as {
+    .all(sessionId, seq, sessionId, promptCreatedAt) as {
     connectionId: ConnectionId
     path: string
     mode: number | null
@@ -97,6 +100,17 @@ export const checkpointsFrom = (sessionId: string, seq: number): CheckpointEntry
     seq: row.seq,
     createdAt: row.createdAt,
   }))
+}
+
+/** Removes checkpoints belonging to child subagent sessions created at/after `sinceCreatedAt`. */
+export const dropChildCheckpointsSince = (parentSessionId: string, sinceCreatedAt: string) => {
+  chatDatabase()
+    .prepare(
+      `delete from checkpoints
+        where session_id in (select id from sessions where parent_session_id = ?)
+          and created_at >= ?`,
+    )
+    .run(parentSessionId, sinceCreatedAt)
 }
 
 /** The prompt at `seq` no longer exists, so neither do its snapshots. */

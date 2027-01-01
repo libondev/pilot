@@ -374,7 +374,7 @@ describe('compaction tool snapshots', () => {
       return
     }
 
-    expect(result.compaction.segments[0]?.tools.map((tool) => tool.name)).toEqual(['mcp_paint'])
+    expect(result.compaction.segments[0]?.tools?.map((tool) => tool.name)).toEqual(['mcp_paint'])
 
     const replayed = contextMessages({ ...session, compaction: result.compaction }, provider)
 
@@ -438,7 +438,7 @@ describe('compaction tool snapshots', () => {
       return
     }
 
-    expect(result.compaction.segments.at(-1)?.tools.map((tool) => tool.name)).toEqual([
+    expect(result.compaction.segments.at(-1)?.tools?.map((tool) => tool.name)).toEqual([
       'mcp_paint',
       'mcp_search',
     ])

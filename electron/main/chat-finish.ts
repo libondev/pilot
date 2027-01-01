@@ -103,13 +103,14 @@ export type FinishTurnInput = {
   signal: AbortSignal
   providerId: string
   final: AssistantMessage | undefined
+  /** `final` was already written into `sent` at a round boundary, so it is not added again. */
+  finalRecorded: boolean
   reply: ReplyWriter
   closed: readonly ChatPart[]
   sent: TranscriptEntry[]
   earlierTranscript: string | null
   turn: Parameters<typeof commitTurn>[0]
   durationMs: number
-  responseMs: number
   ttftMs: number | undefined
   measuredFinal: AssistantMessage | undefined
   totals: {
@@ -147,7 +148,7 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
 
   // The answer itself was never put back on a request — the loop ends before it would be — but the row
   // has to carry it: the next turn reads the whole reply back from the row.
-  if (final) {
+  if (final && !input.finalRecorded) {
     input.sent.push({ message: forModel(final) })
   }
 
@@ -245,6 +246,9 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
     outcome = 'error'
   }
 
+  // A reply that stopped at the model's output limit is unfinished even though the run ended normally
+  const truncated = !wasAborted && final?.stopReason === 'length'
+
   if (outcome === 'error') {
     emitHookEvent(
       'StopFailure',
@@ -261,12 +265,12 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
       parts: reply.parts(),
       transcript: appendedTranscript(input.earlierTranscript, input.sent),
       outcome,
+      ...(truncated ? { truncated: true } : {}),
       // Focus is not part of the test: a covered window is still showing the reply
       read: input.isViewed(),
       ...(error ? { error } : {}),
       ...(usage ? { usage } : {}),
       durationMs: input.durationMs,
-      ...(input.responseMs > 0 ? { responseMs: input.responseMs } : {}),
       ...(typeof input.ttftMs === 'number' ? { ttftMs: input.ttftMs } : {}),
     })
     // The reply row carries the reason, so the state does not repeat it as a banner over the page
@@ -289,8 +293,8 @@ export const finishTurn = async (input: FinishTurnInput): Promise<FinishTurnResu
     logError('chat', 'failed to store the checkpoint', checkpointError)
   }
 
-  // The next reader should not reconstruct this from the tool calls. Stored like the follow-ups: a
-  // part of the reply, written after it ended.
+  // The next reader should not reconstruct this from the tool calls. Stored as a part of the reply,
+  // written after it ended.
   if (changed.length > 0) {
     const earlier = reply.parts().find((part) => part.type === 'changes')
     const files = mergeChanges(earlier?.type === 'changes' ? earlier.files : [], changed)

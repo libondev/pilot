@@ -7,6 +7,12 @@ import type {
 } from '../../shared/settings/settings-schema.js'
 import { isNil } from 'pxd/utils/is'
 import { z } from 'zod'
+import {
+  agentPromptLimit,
+  agentScopes,
+  agentToolModeValues,
+  parseStoredAgentOverrides,
+} from '../../shared/agents/profile.js'
 import { parseCompactionConfig } from '../../shared/chat/chat-budget.js'
 import {
   chatAfterFailedRunPolicies,
@@ -21,11 +27,7 @@ import { approvalRulesCodec } from '../../shared/settings/approvals.js'
 import { pathSourceCodec } from '../../shared/settings/path-source.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { zoomPercents } from '../../shared/settings/zoom.js'
-import {
-  advisorTurnsBounds,
-  advisorTurnsDefault,
-  clampAdvisorTurns,
-} from '../../shared/tools/advisor-context.js'
+import { parseStoredSquadOverrides } from '../../shared/squads/squad.js'
 import { parseToolModes, toolModes } from '../../shared/tools/tool-catalog.js'
 import {
   clampToolConcurrency,
@@ -98,16 +100,6 @@ const countCodec = (limit: ToolLimit) => {
   })
 }
 
-// The advisor reads the newest turns; 0 sends everything, which is also what a nonsensical number means
-const advisorTurnsCodec = z.codec(
-  z.number(),
-  z.number().int().min(advisorTurnsBounds.min).max(advisorTurnsBounds.max),
-  {
-    decode: clampAdvisorTurns,
-    encode: clampAdvisorTurns,
-  },
-)
-
 // A tool the file names but the registry no longer has is kept: it is the only record of what the
 // user chose, and the tool can come back through an MCP server reconnecting
 const toolModesCodec = z.codec(
@@ -125,6 +117,55 @@ const sideEffortCodec = z.codec(z.string(), z.union([z.literal(''), z.enum(chatT
   decode: (raw) => (isChatThinkingLevel(raw) ? raw : ''),
   encode: (value) => value,
 })
+
+const agentOverridesCodec = z.codec(
+  z.record(z.string(), z.any()),
+  z.record(
+    z.string(),
+    z.object({
+      description: z.string().max(500).optional(),
+      model: z.string().max(200).optional(),
+      effort: z.union([z.literal(''), z.enum(chatEffortLevels)]).optional(),
+      prompt: z.string().max(agentPromptLimit).optional(),
+      profile: z
+        .object({
+          tools: z.record(z.string(), z.enum(agentToolModeValues)).optional(),
+          skillScope: z.enum(agentScopes).optional(),
+          skillNames: z.array(z.string()).optional(),
+          instructionScope: z.enum(agentScopes).optional(),
+        })
+        .optional(),
+    }),
+  ),
+  {
+    decode: parseStoredAgentOverrides,
+    encode: (value) => ({ ...value }),
+  },
+)
+
+const squadOverridesCodec = z.codec(
+  z.record(z.string(), z.any()),
+  z.record(
+    z.string(),
+    z.object({
+      leaderModel: z.string().max(200).optional(),
+      leaderEffort: z.union([z.literal(''), z.enum(chatEffortLevels)]).optional(),
+      members: z
+        .record(
+          z.string(),
+          z.object({
+            model: z.string().max(200).optional(),
+            effort: z.union([z.literal(''), z.enum(chatEffortLevels)]).optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+  {
+    decode: parseStoredSquadOverrides,
+    encode: (value) => ({ ...value }),
+  },
+)
 
 // A level belongs to a model, so the file keeps one entry per model and a stale one is dropped alone
 const chatEffortsCodec = z.codec(
@@ -163,6 +204,11 @@ export const settings = {
   reduceMotion: define(settingsKeys.appearance.reduceMotion, z.boolean(), false),
   restoreRoute: define(settingsKeys.startup.restoreRoute, z.enum(restoreRouteValues), 'last'),
   keepInTray: define(settingsKeys.window.keepInTray, z.boolean(), true),
+  preventSleepWhileRunning: define(
+    settingsKeys.window.preventSleepWhileRunning,
+    z.boolean(),
+    false,
+  ),
   settingsSection: define(settingsKeys.settings.section, z.enum(settingsSections), 'appearance'),
   sidebarWidth: define(settingsKeys.appearance.sidebarWidth, pixelCodec, 256),
   sidebarCollapsed: define(settingsKeys.appearance.sidebarCollapsed, z.boolean(), false),
@@ -227,10 +273,6 @@ export const settings = {
     defaultApprovalMode,
   ),
   toolApprovals: define(settingsKeys.tools.approvals, approvalRulesCodec, []),
-  // Chips under a finished reply; each reply costs one short extra request when on
-  toolsFollowUpSuggestions: define(settingsKeys.tools.followUpSuggestions, z.boolean(), false),
-  // The model that writes reply suggestions; empty follows the conversation's own model
-  toolsSuggestionModel: define(settingsKeys.tools.suggestionModel, z.string().max(200), ''),
   // The first message gets a model-written title; a title the user renamed is kept
   toolsAutoTitles: define(settingsKeys.tools.autoTitles, z.boolean(), true),
   // The model that writes titles; empty follows the conversation's own model
@@ -242,12 +284,6 @@ export const settings = {
   toolsImageModel: define(settingsKeys.tools.imageModel, z.string().max(200), ''),
   // The model of the decision tool; empty falls back to the first decision model on offer
   toolsDecisionModel: define(settingsKeys.tools.decisionModel, z.string().max(200), ''),
-  // How many of the newest turns the advisor reads; one turn is one user message with its reply
-  toolsAdvisorTurns: define(
-    settingsKeys.tools.advisorTurns,
-    advisorTurnsCodec,
-    advisorTurnsDefault,
-  ),
   // Which service web_search queries; Exa works without a key
   webSearchProvider: define(
     settingsKeys.tools.webSearchProvider,
@@ -268,24 +304,18 @@ export const settings = {
   commandSources: define(settingsKeys.commands.files, pathSourceCodec, []),
   // Only the built-in commands the user switched off, so one added later stays available
   commandToggles: define(settingsKeys.commands.toggles, z.record(z.string(), z.boolean()), {}),
+  // Only the built-in agents the user switched off, so one added later stays available
+  agentToggles: define(settingsKeys.agents.toggles, z.record(z.string(), z.boolean()), {}),
+  // Model and effort chosen in the editor for built-in agents, which have no writable file
+  agentOverrides: define(settingsKeys.agents.overrides, agentOverridesCodec, {}),
+  // Only the built-in squads the user switched off, so one added later stays available
+  squadToggles: define(settingsKeys.squads.toggles, z.record(z.string(), z.boolean()), {}),
+  // Model and effort chosen in the editor for built-in squads, which have no writable file
+  squadOverrides: define(settingsKeys.squads.overrides, squadOverridesCodec, {}),
   // Only the actions the user switched off, so one added later stays available
   actionToggles: define(settingsKeys.actions.toggles, z.record(z.string(), z.boolean()), {}),
   // Off until the user opts in; configured hooks stay in place either way
   hooksEnabled: define(settingsKeys.hooks.enabled, z.boolean(), false),
-  hooksTrustedWorkspaces: define(
-    settingsKeys.hooks.trustedWorkspaces,
-    z.array(z.object({ connectionId: z.string().min(1), path: z.string().min(1) })),
-    [],
-  ),
-  // "provider/model" for prompt and agent hooks; empty follows the chat model
-  hooksBackgroundModel: define(settingsKeys.hooks.backgroundModel, z.string().max(200), ''),
-  // Empty means every URL is allowed; a non-empty list is the only allowlist for HTTP hooks
-  hooksAllowedHttpHookUrls: define(settingsKeys.hooks.allowedHttpHookUrls, z.array(z.string()), []),
-  hooksHttpHookAllowedEnvVars: define(
-    settingsKeys.hooks.httpHookAllowedEnvVars,
-    z.array(z.string()),
-    [],
-  ),
 }
 
 export type SettingName = keyof typeof settings

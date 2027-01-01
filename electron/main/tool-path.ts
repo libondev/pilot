@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { delimiter, dirname } from 'node:path'
+import { unpackedAsarPath } from '../../shared/core/path-text.js'
 import { isWindows } from '../../shared/platform.js'
 import { logError } from './log.js'
 
@@ -20,9 +21,7 @@ export const prepareToolPath = () => {
 
     // In a packaged app the resolution lands inside app.asar, which the OS cannot execute from;
     // electron-builder unpacks the binary next to it, and PATH has to name that place
-    const folder = resolved.includes('app.asar')
-      ? resolved.replace('app.asar', 'app.asar.unpacked')
-      : resolved
+    const folder = unpackedAsarPath(resolved)
 
     if (!process.env.PATH?.includes(folder)) {
       process.env.PATH = `${folder}${delimiter}${process.env.PATH ?? ''}`

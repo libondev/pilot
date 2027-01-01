@@ -1,7 +1,6 @@
 import type { NamedRoot } from '../../../shared/chat/workspace-labels.js'
 import type { HookMatcherGroup } from '../../../shared/hooks/types.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join, posix } from 'node:path'
 import { mapWithConcurrency } from '../../../shared/core/concurrency.js'
@@ -10,7 +9,6 @@ import { parseHooksFile } from '../../../shared/hooks/config-schema.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { parseFrontmatter } from '../frontmatter.js'
 import { logWarn } from '../log.js'
-import { markdownFilesIn } from '../markdown.js'
 import { isMissingFsError, joinLocationPath } from '../workspace/locations.js'
 import { workspaceBackend } from '../workspace/registry.js'
 import { hasSessionHooks, setSessionHooks } from './session-hooks.js'
@@ -25,17 +23,6 @@ type DirEntry = {
 const remoteReadMaxBytes = 4 * 1024 * 1024
 
 const markdownContents = async (entry: DirEntry): Promise<{ file: string; content: string }[]> => {
-  if (isLocalConnectionId(entry.connectionId)) {
-    return markdownFilesIn(entry.dir).flatMap((file) => {
-      try {
-        return [{ file, content: readFileSync(file, 'utf8') }]
-      } catch (error) {
-        logWarn('hooks', `skipped ${file}: frontmatter could not be read`, error)
-        return []
-      }
-    })
-  }
-
   const backend = workspaceBackend(entry.connectionId)
   let items
 
@@ -51,7 +38,7 @@ const markdownContents = async (entry: DirEntry): Promise<{ file: string; conten
 
   const files = items
     .filter((item) => item.type === 'file' && item.name.toLowerCase().endsWith('.md'))
-    .map((item) => posix.join(entry.dir, item.name))
+    .map((item) => joinLocationPath(entry.connectionId, entry.dir, item.name))
     .sort()
   const contents = await mapWithConcurrency(files, 8, async (file) => {
     try {

@@ -7,7 +7,7 @@ import { messageMetaOf } from './chat.js'
 import { toolResultText } from './tool-result.js'
 
 /** The pauses the user can answer; a budget pause lives only as long as the run that hit its limit. */
-export type PausedKind = 'question' | 'approval'
+type PausedKind = 'question' | 'approval'
 
 export type StoredPause = {
   requestId: string
@@ -106,16 +106,23 @@ export const storedPausesOfSession = (sessionId: string, kind?: PausedKind): Sto
       return pause ? [pause] : []
     })
 
-/** The earliest stored pause kind of every conversation, in one query. */
-export const storedPauseKinds = (): Map<string, PausedKind> => {
-  const rows = chatDatabase()
-    .prepare(
-      `select session_id, kind from (
+/** The earliest stored pause kind for all or a subset of conversations, in one query. */
+export const storedPauseKinds = (sessionIds?: readonly string[]): Map<string, PausedKind> => {
+  if (sessionIds !== undefined && sessionIds.length === 0) {
+    return new Map()
+  }
+
+  const filter =
+    sessionIds !== undefined ? `where session_id in (${sessionIds.map(() => '?').join(', ')})` : ''
+  const sql = `select session_id, kind from (
          select session_id, kind, row_number() over (partition by session_id order by created_at) as rn
-           from pauses
-       ) where rn = 1`,
-    )
-    .all() as { session_id: string; kind: PausedKind }[]
+           from pauses ${filter}
+       ) where rn = 1`
+  const statement = chatDatabase().prepare(sql)
+  const rows = (sessionIds !== undefined ? statement.all(...sessionIds) : statement.all()) as {
+    session_id: string
+    kind: PausedKind
+  }[]
 
   return new Map(rows.map((row) => [row.session_id, row.kind]))
 }

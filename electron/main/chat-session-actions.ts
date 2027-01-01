@@ -1,6 +1,5 @@
 import type {
   ChatEffortLevel,
-  ChatImage,
   ChatModelRef,
   ChatSession,
   ChatSessionState,
@@ -25,12 +24,10 @@ type ChatSessionActionsDeps = {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
+    agentRefs?: unknown,
   ) => PromptInput
-  fitPromptImages?: (
-    images: readonly ChatImage[],
-    modelRef?: ChatModelRef,
-  ) => Promise<{ images: ChatImage[]; notes: readonly string[] }>
   readSession: (id: string) => ChatSession | undefined
+  readViewState: (id: string) => ChatSessionState
   load: (id: string) => ChatSession
   asAgentId: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
   asSquadId?: (value: unknown, roots: readonly NamedRoot[]) => Promise<string | null>
@@ -65,13 +62,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     display?: unknown,
     sessionRefs?: unknown,
     squadId?: unknown,
+    agentRefs?: unknown,
   ): Promise<ChatSessionState> => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
     const roots = workspaceRootsOf(containerId)
     const squad = deps.asSquadId ? await deps.asSquadId(squadId, roots) : null
@@ -79,7 +78,9 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const agent = await deps.asAgentId(agentId, roots)
 
     if (deps.readSession(id)) {
-      return queue.send(id, body, attached, shown, refs)
+      await queue.send(id, body, attached, shown, refs, parsedAgentRefs)
+
+      return deps.readViewState(id)
     }
 
     await queue.assertWorkspaceConnection(containerId)
@@ -94,7 +95,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
         run.hookContext.push(hookContext)
       }
 
-      return queue.beginClaimedRun({
+      await queue.beginClaimedRun({
         id,
         run,
         model: ref,
@@ -114,12 +115,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             ...(shown ? { display: shown } : {}),
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
+            ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       })
+
+      return deps.readViewState(id)
     })
   }
 
-  const regenerate = async (id: string): Promise<ChatSessionState> => {
+  const regenerate = async (id: string): Promise<void> => {
     if (isBusy(id)) {
       throw new AppError('chat.busy')
     }
@@ -127,44 +131,39 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     const session = deps.load(id)
     abortBackgroundCompaction(id)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,
         model: session.model,
-        transcript: 'reset',
+        transcript: 'reopen',
         begin: (runId) => beginRegenerateRun({ sessionId: id, runId, owner: instanceId() }),
       }),
     )
   }
 
-  const continueReply = async (id: string): Promise<ChatSessionState> => {
+  const continueReply = async (id: string): Promise<void> => {
     if (isBusy(id)) {
       throw new AppError('chat.busy')
     }
 
     const session = deps.load(id)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,
         model: session.model,
-        transcript: 'append',
+        transcript: 'reopen',
         begin: (runId) => {
           const begun = beginContinueRun({ sessionId: id, runId, owner: instanceId() })
 
-          // The row is already on screen, so the run appends to its parts; follow-ups of the answer that
-          // just ended are dropped before the new text lands.
-          run.parts = begun.parts.filter((part) => part.type !== 'suggestions')
+          // The row is already on screen, so the run appends to its parts.
+          run.parts = begun.parts
           run.continuing = true
 
           if (begun.usage) {
             run.resumeUsage = begun.usage
-          }
-
-          if (begun.responseMs) {
-            run.resumeResponseMs = begun.responseMs
           }
 
           if (begun.durationMs !== undefined) {
@@ -182,13 +181,15 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     images: unknown,
     display?: unknown,
     sessionRefs?: unknown,
-  ): Promise<ChatSessionState> => {
+    agentRefs?: unknown,
+  ): Promise<void> => {
     const {
       attached,
       body,
       shown,
       sessionRefs: parsedRefs,
-    } = deps.readPrompt(text, images, display, sessionRefs)
+      agentRefs: parsedAgentRefs,
+    } = deps.readPrompt(text, images, display, sessionRefs, agentRefs)
     const refs = parsedRefs.filter((ref) => ref.sessionId !== id)
 
     if (isBusy(id)) {
@@ -201,7 +202,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
     abortBackgroundCompaction(id)
     const prepared = await queue.fitAttached(attached, body, session.model)
 
-    return queue.withRunClaim(id, async (run) =>
+    await queue.withRunClaim(id, async (run) =>
       queue.beginClaimedRun({
         id,
         run,
@@ -219,6 +220,7 @@ export const createChatSessionActions = (deps: ChatSessionActionsDeps) => {
             ...(shown ? { display: shown } : {}),
             images: prepared.images,
             ...(refs.length ? { sessionRefs: refs } : {}),
+            ...(parsedAgentRefs.length ? { agentRefs: parsedAgentRefs } : {}),
           }),
       }),
     )

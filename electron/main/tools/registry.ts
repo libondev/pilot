@@ -13,8 +13,9 @@ import { generateImageModule } from './generate-image.js'
 import { pilotConfigModule } from './pilot-config.js'
 import { pilotUiModule } from './pilot-ui.js'
 import { readSessionModule } from './read-session.js'
-import { squadBoardModule } from './squad-board.js'
-import { squadNoteModule } from './squad-note.js'
+import { sharedBoardModule } from './shared-board.js'
+import { sharedNoteModule } from './shared-note.js'
+import { sharedTaskModule } from './shared-task.js'
 import { subagentModule } from './subagent.js'
 import { todoListModule } from './todo-list.js'
 import { webFetchModule } from './web-fetch.js'
@@ -39,8 +40,9 @@ const builtinToolModules: readonly ToolModule[] = [
   codemodeModule,
   delegateModule,
   subagentModule,
-  squadNoteModule,
-  squadBoardModule,
+  sharedNoteModule,
+  sharedTaskModule,
+  sharedBoardModule,
   advisorModule,
   readSessionModule,
   generateImageModule,

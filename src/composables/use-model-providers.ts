@@ -4,7 +4,7 @@ import type {
   ModelProvidersState,
   ProviderDraft,
 } from '../../shared/providers/model-provider-schema.js'
-import { computed, onScopeDispose, readonly, shallowRef } from 'vue'
+import { computed, onScopeDispose, shallowReadonly, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { errorText } from '../i18n/errors.js'
 import { whenApi, withApi } from '../ipc/action.js'
@@ -130,10 +130,10 @@ export const useModelProviders = () => {
   }
 
   return {
-    modelProviders: readonly(providers),
-    credentialAvailability: readonly(availability),
-    modelProvidersError: readonly(error),
-    modelProvidersLoading: readonly(loading),
+    modelProviders: shallowReadonly(providers),
+    credentialAvailability: shallowReadonly(availability),
+    modelProvidersError: shallowReadonly(error),
+    modelProvidersLoading: shallowReadonly(loading),
     credentialOf,
     keyringMessage,
     refreshModelProviders,

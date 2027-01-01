@@ -15,11 +15,14 @@ type SessionStatusMark = {
 }
 
 const statusMark: Record<SessionStatus, SessionStatusMark> = {
-  waiting: { icon: ITablerBellZ, class: 'text-amber-700' },
-  running: { icon: ITablerLoader, class: 'text-blue-700 motion-safe:animate-spin' },
-  done: { icon: ITablerCircleCheckFilled, class: 'text-green-700' },
-  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-700' },
-  interrupted: { icon: ITablerPlugConnectedX, class: 'text-purple-700' },
+  waiting: { icon: ITablerBellZ, class: 'text-amber-900' },
+  running: {
+    icon: ITablerLoader,
+    class: 'text-blue-900 will-change-transform animate-spin motion-reduced:animate-none!',
+  },
+  done: { icon: ITablerCircleCheckFilled, class: 'text-green-900' },
+  error: { icon: ITablerAlertTriangleFilled, class: 'text-red-900' },
+  interrupted: { icon: ITablerPlugConnectedX, class: 'text-purple-900' },
 }
 
 const sessionStatusOf = (

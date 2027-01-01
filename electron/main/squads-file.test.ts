@@ -13,7 +13,7 @@ const sample: Squad = {
   ],
   peerCommunication: true,
   maxWakeups: 12,
-  prompt: 'Record API contracts in squad_note before editing.',
+  prompt: 'Record API contracts in shared_note before editing.',
 }
 
 describe('squads-file', () => {
@@ -62,5 +62,61 @@ describe('squads-file', () => {
     expect(parsed.members).toEqual([{ agentId: 'explore', role: 'Search' }])
     expect(parsed.peerCommunication).toBe(false)
     expect(parsed.maxWakeups).toBe(50)
+  })
+
+  it('round-trips leader and member model/effort overrides', () => {
+    const withModels: Squad = {
+      ...sample,
+      leaderModel: { providerId: 'openai', modelId: 'o3' },
+      leaderEffort: 'high',
+      members: [
+        {
+          agentId: 'explore',
+          role: 'Find code paths',
+          model: { providerId: 'openai', modelId: 'gpt-4o-mini' },
+          effort: 'low',
+        },
+        { agentId: 'worker', role: '' },
+      ],
+    }
+    const text = serializeSquadDocument(withModels)
+
+    expect(text).toContain('leader_model: "openai/o3"')
+    expect(text).toContain('leader_effort: "high"')
+    expect(text).toContain('model: "openai/gpt-4o-mini"')
+    expect(text).toContain('effort: "low"')
+
+    const parsed = parseSquadDocument(text, 'fullstack.md')
+    expect(parsed.squad).toEqual(withModels)
+  })
+
+  it('round-trips explicit null clears separately from omitted model/effort fields', () => {
+    const cleared: Squad = {
+      ...sample,
+      leaderModel: null,
+      leaderEffort: null,
+      members: [
+        { agentId: 'explore', role: 'Find code paths', model: null, effort: null },
+        { agentId: 'worker', role: '' },
+      ],
+    }
+    const text = serializeSquadDocument(cleared)
+
+    expect(text).toContain('leader_model: null')
+    expect(text).toContain('leader_effort: null')
+    expect(text).toContain('model: null')
+    expect(text).toContain('effort: null')
+
+    const parsed = parseSquadDocument(text, 'fullstack.md')
+    expect(parsed.squad.leaderModel).toBeNull()
+    expect(parsed.squad.leaderEffort).toBeNull()
+    expect(parsed.squad.members[0]).toEqual({
+      agentId: 'explore',
+      role: 'Find code paths',
+      model: null,
+      effort: null,
+    })
+    expect('model' in parsed.squad.members[1]!).toBe(false)
+    expect('effort' in parsed.squad.members[1]!).toBe(false)
   })
 })

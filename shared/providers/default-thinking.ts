@@ -24,7 +24,7 @@ const levelsOf = (value: unknown): ChatThinkingLevel[] => {
   return chatThinkingLevels.filter((level) => found.has(level))
 }
 
-export type ThinkingDeclaration = { levels: ChatThinkingLevel[]; defaultLevel?: ChatThinkingLevel }
+type ThinkingDeclaration = { levels: ChatThinkingLevel[]; defaultLevel?: ChatThinkingLevel }
 
 /** Reads gateway-declared thinking stops and default level in one pass. */
 export const thinkingDeclarationOf = (entry: unknown): ThinkingDeclaration | undefined => {

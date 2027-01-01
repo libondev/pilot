@@ -37,8 +37,10 @@ type BuiltinDefinition = {
   create: (cwd: string) => AgentTool<any>
   locked?: boolean
   defaultMode?: ToolMode
+  /** Loaded alongside this tool; see `ToolModule`. */
+  loadsWith?: readonly string[]
   /** One sentence for the system prompt while the tool is enabled, as any other module has. */
-  guideline?: string
+  guideline?: ToolModule['guideline']
   /** See `ToolModule.replay`. */
   replay?: 'safe' | 'unsafe'
   /** See `ToolModule.concurrencySafe`. */
@@ -63,6 +65,100 @@ const commandSubject: ToolSubjectFn = (args) => {
   return { command: command.length > 240 ? `${command.slice(0, 240)}…` : command }
 }
 
+const bashGuideline = (reachable: ReadonlySet<string>): string => {
+  const alternatives: string[] = []
+  const shellSubstitutes: string[] = []
+
+  if (reachable.has('grep')) {
+    alternatives.push('`grep` for content search')
+    shellSubstitutes.push('`grep`/`rg`')
+  }
+
+  if (reachable.has('find')) {
+    alternatives.push('`find` for finding files')
+    shellSubstitutes.push('`find`')
+  }
+
+  if (reachable.has('ls')) {
+    alternatives.push('`ls` for listing a directory')
+    shellSubstitutes.push('`ls`')
+  }
+
+  if (reachable.has('read')) {
+    alternatives.push('`read` for reading files')
+    shellSubstitutes.push('`cat`')
+  }
+
+  const hasEdit = reachable.has('edit')
+  const hasWrite = reachable.has('write')
+
+  if (hasEdit && hasWrite) {
+    alternatives.push('`edit`/`write` for file changes')
+  } else if (hasEdit) {
+    alternatives.push('`edit` for file changes')
+  } else if (hasWrite) {
+    alternatives.push('`write` for file changes')
+  }
+
+  if (hasEdit || hasWrite) {
+    shellSubstitutes.push('`sed`/redirection')
+  }
+
+  const hasFileTools = alternatives.length > 0
+  const parts: string[] = []
+
+  if (hasFileTools) {
+    const last = alternatives.pop()!
+    const list = alternatives.length ? `${alternatives.join(', ')}, and ${last}` : last
+    parts.push(
+      `Reserve \`bash\` for running commands (builds, tests, git, scripts, package managers) — use ${list} instead of shell ${shellSubstitutes.join('/')}.`,
+    )
+  } else {
+    parts.push(
+      'Reserve `bash` for running commands (builds, tests, git, scripts, package managers).',
+    )
+  }
+
+  const benefits: string[] = []
+
+  if (reachable.has('grep') && reachable.has('find')) {
+    benefits.push('`grep` and `find` respect `.gitignore`')
+  } else if (reachable.has('grep')) {
+    benefits.push('`grep` respects `.gitignore`')
+  } else if (reachable.has('find')) {
+    benefits.push('`find` respects `.gitignore`')
+  }
+
+  if (hasFileTools) {
+    benefits.push(
+      'relative paths resolve against the workspace folders without Windows shell path translation',
+    )
+  }
+
+  if (hasEdit || hasWrite) {
+    benefits.push('file edits stay roll-backable with the turn')
+  }
+
+  if (benefits.length) {
+    const last = benefits.pop()!
+    const summary = benefits.length ? `${benefits.join('; ')}, and ${last}` : last
+    parts.push(`${summary[0]!.toUpperCase()}${summary.slice(1)}.`)
+  }
+
+  if (reachable.has('background')) {
+    parts.push(
+      'A long-lived command such as a dev server runs with `background: true`, never with a trailing `&`: reuse its URL and stop it through the `background` tool when no longer needed.',
+    )
+  }
+
+  parts.push(
+    'A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`).',
+    'A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
+  )
+
+  return parts.join(' ')
+}
+
 const definitions: BuiltinDefinition[] = [
   // Locked: every other file tool assumes the model has read what it is about to change
   {
@@ -76,9 +172,9 @@ const definitions: BuiltinDefinition[] = [
   {
     name: 'bash',
     create: createBashTool,
+    loadsWith: ['background'],
     subject: commandSubject,
-    guideline:
-      'Reserve `bash` for running commands (builds, tests, git, scripts, package managers) — use `grep` for content search, `find` for finding files, `ls` for listing a directory, `read` for reading files, and `edit`/`write` for file changes instead of shell `grep`/`rg`/`find`/`ls`/`cat`/`sed`/redirection. `grep` and `find` respect `.gitignore`; relative paths resolve against the workspace folders without Windows shell path translation, and file edits stay roll-backable with the turn. A long-lived command such as a dev server runs with `background: true`, never with a trailing `&`: reuse its URL and stop it through the `background` tool when no longer needed. A network command keeps its errors visible (`curl -S`) and retries a reset link (`--retry 3 --retry-all-errors`). A chain joined with `;` fails when its last command fails, so end an exploratory chain with `:`; and a read that may miss must keep its stderr, or the call reports a bare exit code with no reason.',
+    guideline: bashGuideline,
   },
   { name: 'edit', create: createPilotEditTool, subject: pathSubject },
   { name: 'write', create: createPilotWriteTool, subject: pathSubject },
@@ -258,6 +354,7 @@ export const builtinModules: ToolModule[] = definitions.map((definition) => ({
   group: 'workspace',
   locked: definition.locked === true,
   defaultMode: definition.defaultMode ?? 'always',
+  ...(definition.loadsWith ? { loadsWith: definition.loadsWith } : {}),
   ...(definition.guideline ? { guideline: definition.guideline } : {}),
   ...(definition.replay ? { replay: definition.replay } : {}),
   ...(definition.concurrencySafe === true ? { concurrencySafe: true } : {}),

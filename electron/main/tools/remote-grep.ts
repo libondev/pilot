@@ -322,13 +322,16 @@ export const createRemoteGrepTool = (context: RemoteToolContext): AgentTool<any>
         }
       }
 
+      const maxStderrBytes = 64 * 1024
       const unsubscribe = handle.onOutput((stream, chunk) => {
         if (stream === 'stdout') {
           consumeText(decoder.write(chunk))
           return
         }
 
-        stderr += chunk.toString('utf8')
+        if (stderr.length < maxStderrBytes) {
+          stderr += chunk.toString('utf8').slice(0, maxStderrBytes - stderr.length)
+        }
       })
 
       let aborted = false

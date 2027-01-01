@@ -14,7 +14,7 @@ import { logError } from './log.js'
 const id = randomUUID()
 
 /** Short against the store's stale threshold, so a live process is never mistaken for a dead one. */
-const heartbeatMs = 5_000
+const heartbeatMs = 30_000
 
 let timer: ReturnType<typeof setInterval> | undefined
 

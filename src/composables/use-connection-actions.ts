@@ -1,5 +1,6 @@
 import type { Connection } from '../../shared/workspace/connections.js'
 import { useMessage } from 'pxd/composables/use-message'
+import { shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { electronApi } from '../ipc/electron-api.js'
 import { chatContainers, chatSessions } from './chat/state.js'
@@ -43,6 +44,22 @@ export const useConnectionActions = () => {
   const { t } = useI18n()
   const showMessage = useMessage
 
+  const dialogOpen = shallowRef(false)
+  const dialogProps = shallowRef<{
+    action: 'stop-codespace' | 'disconnect'
+    connectionId: string
+    name: string
+  }>({ action: 'stop-codespace', connectionId: '', name: '' })
+
+  const openDialog = (action: 'stop-codespace' | 'disconnect', connection: Connection) => {
+    dialogProps.value = {
+      action,
+      connectionId: connection.id,
+      name: connectionDisplayName(connection),
+    }
+    dialogOpen.value = true
+  }
+
   const disconnect = async (connection: Connection): Promise<void> => {
     await electronApi?.connections.disconnect(connection.id)
     showMessage(
@@ -60,12 +77,9 @@ export const useConnectionActions = () => {
     )
   }
 
-  const disconnectOrConfirm = async (
-    connection: Connection,
-    onConfirm: () => void,
-  ): Promise<void> => {
+  const confirmDisconnect = async (connection: Connection): Promise<void> => {
     if (await connectionHasActiveWork(connection.id)) {
-      onConfirm()
+      openDialog('disconnect', connection)
       return
     }
 
@@ -76,5 +90,5 @@ export const useConnectionActions = () => {
     }
   }
 
-  return { disconnect, startCodespace, disconnectOrConfirm }
+  return { dialogOpen, dialogProps, openDialog, startCodespace, confirmDisconnect }
 }

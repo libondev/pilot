@@ -27,6 +27,7 @@ import { RemoteError } from './protocol.js'
 const defaultReadMaxBytes = 8 * 1024 * 1024
 // 2 MiB payload stays well inside maxReadLength (4 MiB) and the 8 MiB frame cap even as base64.
 const readChunkBytes = 2 * 1024 * 1024
+const inlineWriteMaxBytes = 2 * 1024 * 1024
 const connectTimeoutMs = 30_000
 
 type RemoteBackendOptions = {
@@ -315,6 +316,18 @@ export const createRemoteBackend = (options: RemoteBackendOptions): WorkspaceBac
       const createMode = (request.createMode ?? 0o644) & 0o7777
       throwIfAborted(request.signal, 'write')
       const ready = await connectClient(request.signal)
+
+      if (content.length <= inlineWriteMaxBytes) {
+        const result = await ready.request<{ mode?: number }>('fs.write', {
+          path,
+          data: content.toString('base64'),
+          createMode,
+          ...(request.preserveMode === false ? { preserveMode: false } : {}),
+        })
+
+        return { mode: result.mode ?? createMode }
+      }
+
       const opened = await ready.request<{ writeId: string }>('fs.writeOpen', { path, createMode })
       let closed = false
 

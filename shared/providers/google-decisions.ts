@@ -106,7 +106,7 @@ const pickNonEmptyString = (
   return typeof camel === 'string' && camel ? camel : undefined
 }
 
-const blockMessageOf = (body: unknown): string | undefined => {
+export const googleBlockMessageOf = (body: unknown): string | undefined => {
   if (!isRecord(body)) {
     return undefined
   }
@@ -268,7 +268,7 @@ const classify = async (
       return errorResult(model, errorMessageOf(body, response.status))
     }
 
-    const blocked = blockMessageOf(body)
+    const blocked = googleBlockMessageOf(body)
 
     if (blocked) {
       return errorResult(model, blocked)

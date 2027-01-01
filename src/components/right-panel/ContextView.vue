@@ -400,12 +400,15 @@ const rateChart = computed(() => {
     return present.length ? present.reduce((sum, value) => sum + value, 0) / present.length : null
   }
 
+  const rateMean = meanOf(rates)
+  const ttftMean = meanOf(ttfts)
+
   return [
     times,
     rates,
-    times.map(() => meanOf(rates)),
+    times.map(() => rateMean),
     ttfts,
-    times.map(() => meanOf(ttfts)),
+    times.map(() => ttftMean),
   ] as uPlot.AlignedData
 })
 
@@ -652,7 +655,7 @@ onBeforeUnmount(() => {
             readonly
             :rows="8"
             :value="promptInfo.systemPrompt"
-            class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-[0.8125rem] border rounded-lg"
+            class="font-mono w-full min-h-12 p-2 bg-background-200 outline-none self-focus-ring text-ui-sm border rounded-lg"
             :aria-label="t('rightPanel.context.systemPrompt')"
             :placeholder="t('rightPanel.context.systemPromptEmpty')"
           />
@@ -686,6 +689,7 @@ onBeforeUnmount(() => {
           :messages="session.messages"
           :system-prompt-tokens="compositionSystemTokens"
           :prompt-update="promptInfo?.updates ?? null"
+          :prompt-update-seq="promptInfo?.updateSeq ?? null"
           :compaction="session.compaction"
         />
       </div>

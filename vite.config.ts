@@ -2,6 +2,7 @@ import VueI18n from '@intlify/unplugin-vue-i18n/vite'
 import Tailwindcss from '@tailwindcss/vite'
 import Vue from '@vitejs/plugin-vue'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import PxdDev from 'pxd/dev'
 import PxdResolver from 'pxd/resolver'
 import AutoImport from 'unplugin-auto-import/vite'
@@ -108,6 +109,7 @@ export default defineConfig(({ command, mode }) => {
     },
     test: {
       environment: 'node',
+      env: { APP_ROOT: fileURLToPath(new URL('.', import.meta.url)) },
     },
     lint: {
       jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
@@ -143,7 +145,12 @@ export default defineConfig(({ command, mode }) => {
       AutoImport({
         imports: ['vue', 'vue-i18n', 'vue-router'],
         dts: 'src/types/auto-imports.d.ts',
-        include: [/[\\/]src[\\/]/],
+        include: [
+          /[\\/]src[\\/].*\.[jt]sx?$/,
+          /[\\/]src[\\/].*\.vue$/,
+          /[\\/]src[\\/].*\.vue\?vue/,
+        ],
+        exclude: [/[\\/]node_modules[\\/]/, /[\\/]\.git[\\/]/, /[?&]type=style\b/],
       }),
       Components({
         resolvers: [
@@ -239,7 +246,13 @@ export default defineConfig(({ command, mode }) => {
     environments: {
       client: {
         build: {
+          // Local Electron disk loading groups vendor and lazy codemirror above Vite's 500 kB web default.
+          chunkSizeWarningLimit: 800,
           rolldownOptions: {
+            // Vue SFC, Tailwind and icon JS plugins naturally dominate wall time over Rolldown's native core.
+            checks: {
+              bundlerTimings: false,
+            },
             output: {
               codeSplitting: {
                 minShareCount: 3,

@@ -39,27 +39,8 @@ export type PlannedCall = {
 export const toolConcurrencyLimit = () =>
   readToolConcurrency(currentSettings()[settingsKeys.tools.maxConcurrency])
 
-/** Runs the items with at most `limit` in flight; each writes its own result, so order is the caller's. */
-export const runLimited = async <T>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<void>,
-) => {
-  let next = 0
-
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next++]
-
-      await run(item)
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()))
-}
-
 /**
- * For calls that arrive one at a time: `runLimited` needs the whole list up front, which a script's
+ * For calls that arrive one at a time: `mapWithConcurrency` needs the whole list up front, which a script's
  * calls do not give us. The release it hands back is idempotent so a caller can free the slot in a
  * `finally` without racing the abort it caught.
  */

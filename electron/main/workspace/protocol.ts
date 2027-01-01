@@ -8,7 +8,7 @@ import { messageOf } from '../../../shared/core/guards.js'
 export const remoteProtocolVersion = 1
 
 /** Keep in sync with helper/protocol.go. */
-export const remoteHelperVersion = '0.2.0'
+export const remoteHelperVersion = '0.3.0'
 
 export const maxFrameBytes = 8 * 1024 * 1024
 
@@ -90,7 +90,6 @@ export type RemoteHello = {
   os: string
   arch: string
   home: string
-  uid: number
 }
 
 export type ProcessStartParams = {

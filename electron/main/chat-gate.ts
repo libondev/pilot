@@ -8,8 +8,46 @@ import type { ResolvedPath } from './tools/paths.js'
 import type { WorkspaceBackend } from './workspace/types.js'
 import type { AgentTool, AgentToolResult } from '@earendil-works/pi-agent-core'
 import type { ToolCall } from '@earendil-works/pi-ai'
-import { messageOf } from '../../shared/core/guards.js'
-import { toolInputOf, toolResponseOf } from '../../shared/hooks/tool-names.js'
+import { isRecord, messageOf } from '../../shared/core/guards.js'
+
+/**
+ * The arguments exactly as the model supplied them: a hook echoing this back as `updatedInput` would
+ * otherwise write Pilot's own field into the real call.
+ */
+const toolInputOf = (args: unknown): Record<string, unknown> => (isRecord(args) ? args : {})
+
+const toolResponseOf = (
+  name: string,
+  output: string,
+  isError: boolean,
+  args: unknown,
+  images: readonly { mimeType: string }[] = [],
+): Record<string, unknown> => {
+  const input = isRecord(args) ? args : {}
+  const path = input.path
+
+  if (name === 'bash') {
+    return {
+      stdout: output,
+      stderr: '',
+      interrupted: false,
+      success: !isError,
+    }
+  }
+
+  if (name === 'write' || name === 'edit') {
+    return {
+      ...(typeof path === 'string' ? { filePath: path } : {}),
+      success: !isError,
+    }
+  }
+
+  return {
+    content: output,
+    success: !isError,
+    ...(images.length ? { images: images.map((image) => ({ mimeType: image.mimeType })) } : {}),
+  }
+}
 import { cappedToolImages, deniedOutput, toolImagesOf, toolOutputOf } from './chat-tools.js'
 import { safeBackendOf } from './checkpoints.js'
 import { logWarn } from './log.js'

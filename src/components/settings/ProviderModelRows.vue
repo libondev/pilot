@@ -641,7 +641,7 @@ const setRoles = (model: ModelDefinition, value: unknown) => {
           @click="toggleIn(expanded, model)"
         >
           <ITablerChevronRight
-            class="motion-safe:transition-transform"
+            class="transition-transform motion-reduced:transition-none"
             :class="expanded.has(model) ? 'rotate-90' : ''"
           />
         </PButton>

@@ -1,12 +1,23 @@
 import type { ConnectionId } from '../../shared/workspace/connections.js'
 import { existsSync, statSync } from 'node:fs'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { basename, dirname, join, posix } from 'node:path'
+import { join } from 'node:path'
 import { canonicalPath } from '../../shared/chat/workspace-file.js'
 import { mapWithConcurrency } from '../../shared/core/concurrency.js'
-import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/connections.js'
+import { localConnectionId } from '../../shared/workspace/connections.js'
 import { parseFrontmatter } from './frontmatter.js'
-import { isMissingFsError, normalizeConnectionPath } from './workspace/locations.js'
+import {
+  addGatePath,
+  basenameLocationPath,
+  createGateCache,
+  dirnameLocationPath,
+  isMissingFsError,
+  joinLocationPath,
+  normalizeConnectionPath,
+  readLocationText,
+  statLocation,
+  type GatePaths,
+} from './workspace/locations.js'
+import { RemoteError } from './workspace/protocol.js'
 import { workspaceBackend } from './workspace/registry.js'
 
 /**
@@ -115,155 +126,56 @@ const parseSkill = (
   }
 }
 
-const parseRemoteSkill = (filePath: string, raw: string): RawSkill | null => {
-  const dir = posix.dirname(filePath)
+const parseSkillFile = (
+  connectionId: ConnectionId,
+  filePath: string,
+  raw: string,
+): RawSkill | null => {
+  const dir = dirnameLocationPath(connectionId, filePath)
 
-  return parseSkill(filePath, raw, dir, posix.basename(dir))
-}
-
-const parseLocalSkill = (filePath: string, raw: string): RawSkill | null => {
-  const dir = dirname(filePath)
-
-  return parseSkill(filePath, raw, dir, basename(dir))
+  return parseSkill(filePath, raw, dir, basenameLocationPath(connectionId, dir))
 }
 
 const maxSkillReads = 500
 
-/** Local folders use the same walk as a remote one, through node's async file reads. */
-const localSkillList = async (sourcePath: string): Promise<RawSkill[]> => {
-  let reads = 0
-  const items: RawSkill[] = []
-  const seen = new Set<string>()
+/** The skills one source yielded and every path the scan touched, so a later change invalidates it. */
+type SkillScan = { skills: RawSkill[]; watchPaths: string[] }
 
-  const add = (skill: RawSkill | null) => {
-    if (skill && !seen.has(skill.name)) {
-      seen.add(skill.name)
-      items.push(skill)
-    }
-  }
-
-  const readSkillFile = async (filePath: string): Promise<RawSkill | null> => {
-    if (reads >= maxSkillReads) {
-      return null
-    }
-
-    reads += 1
-
-    try {
-      return parseLocalSkill(filePath, await readFile(filePath, 'utf8'))
-    } catch {
-      return null
-    }
-  }
-
-  const walk = async (dir: string, includeRootFiles: boolean): Promise<void> => {
-    let entries
-
-    try {
-      entries = await readdir(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-
-    if (entries.some((entry) => entry.name === 'SKILL.md' && !entry.isDirectory())) {
-      add(await readSkillFile(join(dir, 'SKILL.md')))
-      return
-    }
-
-    if (includeRootFiles) {
-      const files = entries
-        .filter(
-          (entry) =>
-            !entry.isDirectory() && !entry.name.startsWith('.') && entry.name.endsWith('.md'),
-        )
-        .map((entry) => entry.name)
-        .sort()
-
-      for (const name of files) {
-        if (reads >= maxSkillReads) {
-          break
-        }
-
-        add(await readSkillFile(join(dir, name)))
-      }
-    }
-
-    const dirs = entries
-      .filter((entry) => !entry.name.startsWith('.') && entry.name !== 'node_modules')
-      .map((entry) => entry.name)
-      .sort()
-
-    for (const name of dirs) {
-      if (reads >= maxSkillReads) {
-        break
-      }
-
-      try {
-        if ((await stat(join(dir, name))).isDirectory()) {
-          await walk(join(dir, name), false)
-        }
-      } catch {
-        // A vanished or unreadable entry contributes nothing
-      }
-    }
-  }
-
-  await walk(sourcePath, true)
-
-  return items
-}
-
-const remoteSkillFile = async (connectionId: ConnectionId, path: string) => {
-  try {
-    const content = await workspaceBackend(connectionId).fs.readFile(
-      { connectionId, path },
-      { maxBytes: 4 * 1024 * 1024 },
-    )
-
-    return content.toString('utf8')
-  } catch (error) {
-    if (isMissingFsError(error)) {
-      return null
-    }
-
-    throw error
-  }
-}
-
-const remoteSkillList = async (
+const scanSkillSource = async (
   connectionId: ConnectionId,
   sourcePath: string,
-): Promise<RawSkill[]> => {
+): Promise<SkillScan> => {
   const backend = workspaceBackend(connectionId)
-  const normalized = posix.normalize(sourcePath)
-  let info
+  const normalized = normalizeConnectionPath(connectionId, sourcePath)
+  const watch = new Set<string>([normalized])
+  const info = await statLocation({ connectionId, path: normalized })
 
-  try {
-    info = await backend.fs.stat({ connectionId, path: normalized })
-  } catch (error) {
-    if (isMissingFsError(error)) {
-      return []
-    }
-
-    throw error
+  if (!info || info.type !== 'dir') {
+    return { skills: [], watchPaths: [...watch] }
   }
 
-  if (info.type !== 'dir') {
-    return []
-  }
-
-  const maxReads = 500
   type SkillRead = { skill: RawSkill; read: number }
   type WalkResult = { items: SkillRead[]; reads: number }
 
   const readSkillFile = async (filePath: string, ordinal: number): Promise<SkillRead | null> => {
-    const raw = await remoteSkillFile(connectionId, filePath)
+    watch.add(filePath)
+    let raw: string | null
+
+    try {
+      raw = await readLocationText({ connectionId, path: filePath }, { maxBytes: 4 * 1024 * 1024 })
+    } catch (error) {
+      if (error instanceof RemoteError && error.code === 'unsupported') {
+        return null
+      }
+
+      throw error
+    }
 
     if (raw === null) {
       return null
     }
 
-    const skill = parseRemoteSkill(filePath, raw)
+    const skill = parseSkillFile(connectionId, filePath, raw)
 
     return skill ? { skill, read: ordinal } : null
   }
@@ -273,6 +185,8 @@ const remoteSkillList = async (
     includeRootFiles: boolean,
     budget: number,
   ): Promise<WalkResult> => {
+    watch.add(dir)
+
     if (budget <= 0) {
       return { items: [], reads: 0 }
     }
@@ -289,29 +203,62 @@ const remoteSkillList = async (
       throw error
     }
 
-    if (entries.some((entry) => entry.name === 'SKILL.md' && entry.type === 'file')) {
-      const item = await readSkillFile(posix.join(dir, 'SKILL.md'), 1)
+    const sorted = [...entries].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    const skillEntry = sorted.find((entry) => entry.name === 'SKILL.md')
 
-      return { items: item ? [item] : [], reads: 1 }
+    if (skillEntry) {
+      const skillPath = joinLocationPath(connectionId, dir, 'SKILL.md')
+      const isFile =
+        skillEntry.type === 'file' ||
+        (skillEntry.type === 'symlink' &&
+          (await statLocation({ connectionId, path: skillPath }))?.type === 'file')
+
+      if (isFile) {
+        const item = await readSkillFile(skillPath, 1)
+
+        return { items: item ? [item] : [], reads: 1 }
+      }
     }
+
+    const visible = sorted.filter((entry) => !entry.name.startsWith('.'))
+    const hasSymlink = visible.some((entry) => entry.type === 'symlink')
+    const resolved = hasSymlink
+      ? await mapWithConcurrency(visible, 8, async (entry) => {
+          if (entry.type !== 'symlink') {
+            return entry
+          }
+
+          const child = joinLocationPath(connectionId, dir, entry.name)
+          const target = await statLocation({ connectionId, path: child })
+
+          if (!target) {
+            watch.add(child)
+            return null
+          }
+
+          return { name: entry.name, type: target.type }
+        })
+      : visible
 
     const items: SkillRead[] = []
     let consumed = 0
 
     if (includeRootFiles) {
-      const files = entries
-        .filter(
-          (entry) =>
-            entry.type === 'file' &&
-            !entry.name.startsWith('.') &&
-            entry.name.toLowerCase().endsWith('.md'),
-        )
-        .slice(0, budget)
+      const candidates = resolved.filter(
+        (entry): entry is NonNullable<typeof entry> =>
+          entry !== null && entry.type === 'file' && entry.name.toLowerCase().endsWith('.md'),
+      )
+
+      for (const entry of candidates) {
+        watch.add(joinLocationPath(connectionId, dir, entry.name))
+      }
+
+      const files = candidates.slice(0, budget)
       const base = consumed + 1
       consumed += files.length
 
       const read = await mapWithConcurrency(files, 8, (entry, index) =>
-        readSkillFile(posix.join(dir, entry.name), base + index),
+        readSkillFile(joinLocationPath(connectionId, dir, entry.name), base + index),
       )
 
       for (const item of read) {
@@ -322,14 +269,18 @@ const remoteSkillList = async (
     }
 
     const remaining = budget - consumed
-    const dirs = entries.filter(
-      (entry) =>
-        entry.type === 'dir' && !entry.name.startsWith('.') && entry.name !== 'node_modules',
+    const dirs = resolved.filter(
+      (entry): entry is NonNullable<typeof entry> =>
+        entry !== null && entry.type === 'dir' && entry.name !== 'node_modules',
     )
+
+    for (const entry of dirs) {
+      watch.add(joinLocationPath(connectionId, dir, entry.name))
+    }
 
     if (remaining > 0 && dirs.length > 0) {
       const children = await mapWithConcurrency(dirs, 8, (entry) =>
-        walk(posix.join(dir, entry.name), false, remaining),
+        walk(joinLocationPath(connectionId, dir, entry.name), false, remaining),
       )
       let used = consumed
 
@@ -362,10 +313,39 @@ const remoteSkillList = async (
     return { items, reads: consumed }
   }
 
-  const result = await walk(normalized, true, maxReads)
+  const result = await walk(normalized, true, maxSkillReads)
+  const skills: RawSkill[] = []
+  const seen = new Set<string>()
 
-  return result.items.map((item) => item.skill)
+  for (const item of result.items) {
+    if (!seen.has(item.skill.name)) {
+      seen.add(item.skill.name)
+      skills.push(item.skill)
+    }
+  }
+
+  return { skills, watchPaths: [...watch] }
 }
+
+const catalogs = createGateCache<RawSkill[]>({
+  cap: 64,
+  shouldInvalidate: (keys) => !keys || keys.some((key) => key.startsWith('skills.')),
+})
+
+const sourceKeyOf = (connectionId: ConnectionId, sourcePath: string) =>
+  `${connectionId}\u0000${normalizeConnectionPath(connectionId, sourcePath)}`
+
+const loadCatalog = (connectionId: ConnectionId, sourcePath: string): Promise<RawSkill[]> =>
+  catalogs.get(sourceKeyOf(connectionId, sourcePath), async () => {
+    const scan = await scanSkillSource(connectionId, sourcePath)
+    const gatePaths: GatePaths = new Map()
+
+    for (const path of scan.watchPaths) {
+      addGatePath(gatePaths, connectionId, path)
+    }
+
+    return { value: scan.skills, gatePaths }
+  })
 
 /**
  * Async discovery used by prompts and settings: each folder is read through its own connection.
@@ -377,20 +357,31 @@ export const resolvedSkillsAsync = async (
 ): Promise<ResolvedSkill[]> => {
   const rows: ResolvedSkill[] = []
   const byKey = new Map<string, ResolvedSkill>()
+  const unique = new Map<string, { connectionId: ConnectionId; path: string }>()
+
+  for (const sources of contexts) {
+    for (const source of sources) {
+      const connectionId = source.connectionId ?? localConnectionId
+      const key = sourceKeyOf(connectionId, source.path)
+
+      if (!unique.has(key)) {
+        unique.set(key, { connectionId, path: source.path })
+      }
+    }
+  }
+
+  const entries = [...unique]
+  const lists = await mapWithConcurrency(entries, 8, ([, entry]) =>
+    loadCatalog(entry.connectionId, entry.path),
+  )
+  const loaded = new Map(entries.map(([key], index) => [key, lists[index]!] as const))
 
   for (const sources of contexts) {
     const winners = new Map<string, string>()
 
     for (const source of sources) {
       const connectionId = source.connectionId ?? localConnectionId
-      const local = isLocalConnectionId(connectionId)
-      let skills: RawSkill[]
-
-      if (local) {
-        skills = await localSkillList(source.path)
-      } else {
-        skills = await remoteSkillList(connectionId, source.path)
-      }
+      const skills = loaded.get(sourceKeyOf(connectionId, source.path)) ?? []
 
       const root = normalizeConnectionPath(connectionId, source.path)
 

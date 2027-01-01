@@ -4,14 +4,17 @@ import { computed, shallowRef } from 'vue'
 import ITablerRefresh from '~icons/tabler/refresh'
 import { bestFuzzyScore } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
-import { appActions } from '../../actions/index.js'
-import { isActionEnabled, isBuiltinEnabled } from '../../composables/chat/builtin-toggles.js'
+import { actionDescription, appActions } from '../../actions/index.js'
+import {
+  isActionEnabled,
+  isBuiltinEnabled,
+} from '../../composables/settings/builtin-resource-toggles.js'
+import { setBuiltinResourceEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useActionError } from '../../composables/settings/use-action-error.js'
 import { useGroupTitle } from '../../composables/settings/use-group-title.js'
 import { usePathSources } from '../../composables/settings/use-path-sources.js'
 import { useSectionRefresh } from '../../composables/settings/use-section-refresh.js'
 import { useSettingsWorkspaces } from '../../composables/settings/use-settings-workspaces.js'
-import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import RemoveButton from './RemoveButton.vue'
 import RemoveConfirm from './RemoveConfirm.vue'
@@ -54,13 +57,6 @@ const descriptionOf = (command: CommandRow) => {
   return actionNames.has(command.name) ? `${text} · ${t('settings.commands.shadowed')}` : text
 }
 
-/** Actions are code, so their copy comes from the catalog rather than a file. */
-const actionDescription = (name: string) => {
-  const key = `chat.action.${name}`
-
-  return te(key) ? t(key) : ''
-}
-
 const term = computed(() => query.value.trim())
 
 function filterByScore<T>(items: readonly T[], fieldsOf: (item: T) => readonly string[]) {
@@ -79,7 +75,7 @@ function filterByScore<T>(items: readonly T[], fieldsOf: (item: T) => readonly s
 }
 
 const actionMatches = computed(() =>
-  filterByScore(appActions, (action) => [action.name, actionDescription(action.name)]),
+  filterByScore(appActions, (action) => [action.name, actionDescription(action.name, te, t)]),
 )
 
 // One box filters the whole page; a source matches through the names it holds rather than its path.
@@ -151,23 +147,6 @@ const { error: loadError, refresh } = useSectionRefresh(
   },
 )
 
-/** Only switched-off items are written, so one added later is available by default. */
-const toggleFlag = (setting: 'commandToggles' | 'actionToggles', name: string, value: unknown) => {
-  if (typeof value !== 'boolean') {
-    return
-  }
-
-  const next = { ...appSettings.value[setting] }
-
-  if (value) {
-    delete next[name]
-  } else {
-    next[name] = false
-  }
-
-  void setSetting(setting, next)
-}
-
 const sourceMetaOf = (path: string) => {
   const row = info.value[path]
 
@@ -219,7 +198,7 @@ const sourceMetaOf = (path: string) => {
           v-for="action in actionMatches"
           :key="action.name"
           :label="`/${action.name}`"
-          :description="actionDescription(action.name)"
+          :description="actionDescription(action.name, te, t)"
           :label-class="
             isActionEnabled(action.name) ? '' : 'line-through text-foreground-secondary'
           "
@@ -227,7 +206,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isActionEnabled(action.name)"
-              @change="toggleFlag('actionToggles', action.name, $event)"
+              @change="setBuiltinResourceEnabled('actionToggles', action.name, $event)"
             />
           </template>
         </SettingRow>
@@ -250,7 +229,7 @@ const sourceMetaOf = (path: string) => {
           <template #default>
             <PSwitch
               :model-value="isBuiltinEnabled(command.name)"
-              @change="toggleFlag('commandToggles', command.name, $event)"
+              @change="setBuiltinResourceEnabled('commandToggles', command.name, $event)"
             />
           </template>
         </SettingRow>

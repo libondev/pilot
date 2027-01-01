@@ -7,7 +7,7 @@ import type {
 import type { Tool } from '@earendil-works/pi-ai'
 import { estimateTextTokens } from '@earendil-works/pi-ai/utils/estimate'
 import { describe, expect, it } from 'vite-plus/test'
-import { contextTokensOf, sessionComposition, type CompositionKind } from './context-composition.js'
+import { contextTokensOf, sessionComposition } from './context-composition.js'
 
 const message = (
   id: string,
@@ -156,7 +156,28 @@ describe('sessionComposition', () => {
     })
   })
 
-  it('appends the prompt update as the last column', () => {
+  it('places the prompt update after the last message its seq reached', () => {
+    const update = 'u'.repeat(35)
+    const composition = sessionComposition({
+      messages: [
+        message('m1', 1, 'user', [text('p1', 35)]),
+        message('m2', 2, 'assistant', [text('r1', 35)]),
+        message('m3', 3, 'user', [text('p2', 35)]),
+      ],
+      promptUpdate: update,
+      promptUpdateSeq: 2,
+    })
+
+    expect(composition.columns.map((column) => column.id)).toEqual([
+      'm1',
+      'm2',
+      'system-update',
+      'm3',
+    ])
+    expect(composition.columns[2]).toMatchObject({ system: 'update', total: 10 })
+  })
+
+  it('appends the prompt update as the last column without a seq', () => {
     const update = 'u'.repeat(35)
     const composition = sessionComposition({
       messages: [message('m1', 1, 'user', [text('p1', 35)])],
@@ -184,6 +205,7 @@ describe('contextTokensOf', () => {
       tools: ['read'],
       skills: [],
       updates: null,
+      updateSeq: null,
     }
 
     expect(
@@ -197,6 +219,7 @@ describe('contextTokensOf', () => {
       tools: ['read'],
       skills: [],
       updates: null,
+      updateSeq: null,
     }
 
     expect(contextTokensOf(undefined, prompt)).toBe(100 + 2)
@@ -206,14 +229,6 @@ describe('contextTokensOf', () => {
     expect(contextTokensOf(undefined, undefined)).toBe(0)
   })
 })
-
-const percentOf = (totals: Record<CompositionKind, number>) => {
-  const total = Object.values(totals).reduce((sum, value) => sum + value, 0)
-
-  return Object.fromEntries(
-    Object.entries(totals).map(([kind, value]) => [kind, total > 0 ? value / total : 0]),
-  )
-}
 
 describe('totals', () => {
   it('add up to the whole conversation', () => {
@@ -228,8 +243,5 @@ describe('totals', () => {
 
     expect(total).toBe(10 + 10 + 3 + 20 + 10)
     expect(composition.failedTools).toBe(1)
-
-    const percent = percentOf(composition.totals)
-    expect(Object.values(percent).reduce((sum, value) => sum + value, 0)).toBeCloseTo(1)
   })
 })

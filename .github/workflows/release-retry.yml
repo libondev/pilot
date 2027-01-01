@@ -1,0 +1,34 @@
+name: Retry Release
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: Retry legs that never got a runner
+    # A job cancelled before its first step never reached a runner: GitHub gave up acquiring a
+    # hosted runner after 15 minutes. Real build failures and runs cancelled by a person keep
+    # their conclusion, so only this signature is retried, at most three attempts in total.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run the cancelled legs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          run_id="${{ github.event.workflow_run.id }}"
+          queued_out="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name')"
+          if [ -z "$queued_out" ]; then
+            echo "No leg was cancelled before starting; not retrying."
+            exit 0
+          fi
+          echo "Retrying legs cancelled before starting: $queued_out"
+          gh run rerun "$run_id" --failed --repo "$GITHUB_REPOSITORY"

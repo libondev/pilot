@@ -3,13 +3,13 @@ import type { Api, ClassifierApi, ClassifierModel, Model, Models } from '@earend
 import { parseModelValue } from '../../../shared/chat/chat.js'
 import { AppError } from '../../../shared/core/app-error.js'
 import { modelHasRole } from '../../../shared/providers/model-provider-schema.js'
-import { readModelProviders } from '../../../shared/providers/model-providers.js'
 import { createModelRuntime } from '../../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
 import { credentialStore } from '../credentials.js'
+import { cachedModelProviders } from '../model-providers.js'
 import { currentSettings } from '../settings-store.js'
 
-export type HookPromptTarget =
+type HookPromptTarget =
   | { kind: 'chat'; models: Models; model: Model<Api>; provider: ModelProvider }
   | {
       kind: 'decision'
@@ -19,7 +19,7 @@ export type HookPromptTarget =
     }
 
 const hookRuntime = () => {
-  const providers = readModelProviders().filter((entry) => entry.disabled !== true)
+  const providers = cachedModelProviders().filter((entry) => entry.disabled !== true)
   const models = createModelRuntime(providers, async (entry) =>
     entry.credentialId ? credentialStore.get(entry.credentialId) : undefined,
   )

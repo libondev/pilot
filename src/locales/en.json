@@ -31,7 +31,7 @@
     "sendNowConfirm": "Sends this message next, once the current step finishes, without stopping it.",
     "thinking": "Thinking…",
     "thought": "Thought",
-    "skillCall": "Skill: {name}",
+    "skillCall": "Use skill: {name}",
     "sessionCall": "Read chat: {title}",
     "thoughtRedacted": "Thought redacted",
     "waiting": "Waiting for the model…",
@@ -189,6 +189,7 @@
     },
     "mention": {
       "actions": "App actions",
+      "agents": "Agents",
       "builtin": "Built-in Commands",
       "commands": "Commands",
       "files": "Files",
@@ -202,6 +203,12 @@
       "deleted": "Referenced chat was deleted",
       "count": "{count} referenced chat | {count} referenced chats",
       "limit": "Up to {max} chats per message; extras were skipped"
+    },
+    "agentRef": {
+      "open": "Open subagent: {name}",
+      "missing": "No child session yet for {name}",
+      "count": "{count} mentioned agent | {count} mentioned agents",
+      "limit": "Up to {max} agents per message; extras were skipped"
     },
     "insert": {
       "label": "Add",
@@ -220,7 +227,6 @@
     },
     "builtin": {
       "browser": "Verify a UI flow in the browser and report it with evidence",
-      "commit": "Commit the changes, with a message in the style of the repository's history",
       "ok": "Carry the current task through what is left: take stock, then finish it without asking again",
       "customizations": "Reference for Pilot's commands, skills, agents, hooks and MCP servers; use when creating or fixing one",
       "debug": "Work from evidence: verify whether the issue exists, prove the cause, confirm, then fix at the seam where it broke",
@@ -231,28 +237,24 @@
       "learn": "Turn what this session taught into a reusable skill or rule",
       "migrate": "Bring rules, commands, skills and agents over from another agent tool",
       "plan": "Research the workspace and design a plan without changing anything",
-      "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour",
-      "review": "Review the current changes with evidence and report findings by severity without modifying files",
-      "pull": "Pull the latest changes from the remote",
-      "push": "Push the current branch to its remote",
-      "retry": "Resume the task an interruption or failure cut short, with the same scope"
+      "refactor": "Audit an area for drift, over-design, dead weight and duplication, then refactor in verifiable slices without changing behaviour"
     },
     "builtinAgents": {
-      "codemode": {
-        "name": "Code mode",
-        "description": "Multi-step tool work as one JavaScript program, with the tools called from code."
-      },
-      "minimal": {
-        "name": "Minimal",
-        "description": "A one-line instruction with the shell and file tools; no inherited persona or skills."
+      "coordinator": {
+        "name": "Coordinator",
+        "description": "Read-only squad coordinator that plans work, delegates execution to specialists, and synthesizes verified results."
       },
       "explore": {
         "name": "Explore",
-        "description": "Fast read-only codebase search and discovery in an isolated context."
+        "description": "Fast read-only codebase search, call-path tracing, and fact discovery."
       },
       "worker": {
         "name": "Worker",
-        "description": "Focused code implementation and file editing in an isolated context."
+        "description": "Scoped code implementation, file editing, and targeted verification in the workspace."
+      },
+      "reviewer": {
+        "name": "Reviewer",
+        "description": "Evidence-backed read-only code review across changes or commits, reporting high-confidence findings by severity."
       }
     },
     "builtinSquads": {
@@ -377,9 +379,7 @@
       "stopFailed": "Could not stop the process: {message}"
     },
     "subagents": {
-      "title": "Subagents",
       "openList": "Open the subagent list in the right panel",
-      "stop": "Stop",
       "status": {
         "running": "Running",
         "waiting": "Waiting approval",
@@ -504,6 +504,9 @@
     "agents": {
       "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
     },
+    "squads": {
+      "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the squad."
+    },
     "chat": {
       "busy": "This chat is still running. Stop it before trying again.",
       "compactionFailed": "The history could not be compacted. Nothing was changed.",
@@ -523,7 +526,8 @@
       "notFound": "This chat does not exist.",
       "providerDisabled": "The provider {provider} is turned off. Turn it on in settings to use its models.",
       "regenerateMissingReply": "The last message is not a reply, so there is nothing to regenerate.",
-      "continueMissingReply": "The last message is not a finished reply, so there is nothing to continue.",
+      "regenerateIncomplete": "The last reply did not finish normally, so it cannot be regenerated. Continue it instead.",
+      "continueMissingReply": "The last message is not a stopped, interrupted or failed reply, so there is nothing to continue.",
       "importInvalid": "That file is not a Pilot conversation.",
       "importTooLarge": "That file is too large to import.",
       "rollbackChanged": "Files changed since the preview. Review the changes and try again.",
@@ -870,11 +874,16 @@
     "subagents": {
       "empty": "No subagents in this conversation yet",
       "timeline": "Timeline",
-      "timelineEmpty": "No activity yet"
+      "timelineEmpty": "No activity yet",
+      "history": "History",
+      "historyCount": "Completed subagents ({count})"
     },
     "timeline": {
       "broadcast": "Team",
       "close": "Close",
+      "resultCompleted": "Completed",
+      "resultFiles": "Files changed",
+      "resultNoFiles": "No files changed",
       "kind": {
         "turn": "Turn",
         "task": "Task",
@@ -882,31 +891,42 @@
         "update": "Update",
         "result": "Result",
         "error": "Error",
+        "aborted": "Aborted",
         "note": "Note"
       }
     },
     "squad": {
       "title": "Squad",
-      "open": "Open squad panel",
+      "open": "Open squad panel"
+    },
+    "shared": {
       "tabs": {
-        "members": "Members",
+        "tasks": "Tasks",
         "notes": "Docs"
+      },
+      "tasks": {
+        "empty": "No shared tasks yet",
+        "progress": "{done}/{total}",
+        "fileConflict": "File scope overlaps another active task",
+        "status": {
+          "pending": "Pending",
+          "in_progress": "In progress",
+          "blocked": "Blocked",
+          "done": "Done"
+        }
       },
       "notes": {
         "new": "New doc",
+        "rename": "Rename doc",
         "delete": "Delete doc",
         "deleteDescription": "Delete {name}? This cannot be undone.",
         "deleteConfirm": "Delete",
         "exists": "A doc named {name} already exists.",
-        "updatedExternally": "{name} was changed by a squad member. Saving your edits next will overwrite their change.",
+        "updatedExternally": "{name} was changed by another member. Saving your edits next will overwrite their change.",
         "saving": "Saving…",
         "saved": "Saved",
         "namePlaceholder": "plan.md",
-        "contentPlaceholder": "Shared document visible to the leader and all squad members…",
-        "empty": "No shared docs yet. Create one here or let squad members write to it."
-      },
-      "board": {
-        "placeholder": "Post to the board… Use {'@'}agent-id or {'@'}leader to wake a member"
+        "contentPlaceholder": "Shared document visible to the main conversation and every delegated agent…"
       }
     }
   },
@@ -980,6 +1000,7 @@
     },
     "agents": {
       "add": "New agent",
+      "builtinToggle": "Enable or disable built-in agent {name}",
       "addTitle": "New agent",
       "cancel": "Cancel",
       "close": "Close",
@@ -993,12 +1014,11 @@
       },
       "edit": "Edit agent",
       "editTitle": "Edit agent",
-      "viewTitle": "View agent",
       "invalid": "Invalid file",
       "model": {
         "hint": "A model this computer cannot reach is left alone.",
         "label": "Model",
-        "none": "Not set",
+        "placeholder": "Select model",
         "unavailable": "Unavailable: {model}"
       },
       "effort": {
@@ -1023,15 +1043,16 @@
       "removeDescription": "“{name}”'s agent file goes to the system trash. Conversations already started keep the instructions and tools they froze.",
       "removeHint": "Moves this agent's file to the system trash. Conversations already started keep the instructions and tools they froze.",
       "removeTitle": "Move to trash?",
+      "resetOverride": "Restore built-in default",
       "save": "Save file",
+      "saveOverride": "Save settings",
       "search": "Filter agents by name, description or instructions",
       "shadowed": "Shadowed",
       "shadowedBy": "Another agent already uses this id, so this file is not used.",
       "target": {
         "global": "Global",
+        "hint": "When a workspace has multiple folders, it is created in the first one.",
         "label": "Create in",
-        "roots": "This workspace has {count} folders; the agent goes into the first one.",
-        "workspace": "Specified workspace",
         "workspaceLabel": "Workspace",
         "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the agent."
       },
@@ -1040,7 +1061,7 @@
         "label": "Skills",
         "pick": "Pick the skills this agent may read",
         "scope": {
-          "all": "All",
+          "all": "All skills the model can load on its own",
           "mine": "Only selected"
         }
       },
@@ -1061,13 +1082,13 @@
         "allMcp": "All MCP tools",
         "allMcpAlways": "Always declares every MCP tool in the first request; delayed is usually better.",
         "allMcpHint": "Every MCP tool, including servers added later.",
-        "clear": "Clear",
+        "disableAll": "Disable all",
         "clearMcpOverrides": "Clear overrides",
         "hint": "Only the tools listed here can be called; locked tools stay available. A tool that is off on the Tools page can be turned on for this agent.",
         "label": "Tools",
         "offOverridable": "Off on the Tools page; this agent can turn it on.",
         "search": "Delayed tools also add `tool_search`, which can load only the tools listed here.",
-        "selectAll": "Select all",
+        "enableAll": "Enable all",
         "subagents": "Delegated agents run with their own tools, model, and thinking level; disable `delegate` to keep this agent standalone.",
         "unknown": "Listed in the file but not registered on this computer, so unusable right now: {names}"
       },
@@ -1081,6 +1102,7 @@
     },
     "squads": {
       "add": "New squad",
+      "builtinToggle": "Enable or disable built-in squad {name}",
       "addTitle": "New squad",
       "edit": "Edit squad",
       "editTitle": "Edit squad",
@@ -1102,9 +1124,21 @@
       },
       "leader": {
         "label": "Leader",
+        "badge": "Leader",
         "hint": "Runs the squad's root session; members wake it with {'@'}leader. Default uses the default assistant with your global tools and instructions.",
         "default": "Default coordinator",
-        "others": "Other agents"
+        "others": "Other agents",
+        "delegateDisabled": "{name} disables delegation in its own tool rules, so it cannot dispatch tasks to squad members."
+      },
+      "model": {
+        "label": "Model"
+      },
+      "effort": {
+        "label": "Thinking",
+        "placeholder": "Thinking level"
+      },
+      "overrides": {
+        "notice": "Built-in squad fields are read-only; model and thinking overrides here are saved in your settings. Fork to edit members or instructions."
       },
       "members": {
         "label": "Members",
@@ -1116,14 +1150,9 @@
         "rolePlaceholder": "Leave blank to use this agent's default description",
         "remove": "Remove member"
       },
-      "wakeups": {
-        "label": "Member wakeups",
-        "summaryOff": "Off",
-        "summaryOn": "Up to {count} per turn"
-      },
       "peerCommunication": {
         "label": "Peer {'@'}mention wakeups",
-        "hint": "Allows squad members to wake each other or {'@'}leader directly via squad_board. When off, only you and the leader wake members."
+        "hint": "When off, only member-to-member {'@'}mention wakeups are disabled; members can still {'@'}leader, and you or the leader can wake members."
       },
       "maxWakeups": {
         "label": "Max wakeups per turn",
@@ -1132,7 +1161,10 @@
       "prompt": {
         "label": "Coordination instructions",
         "hint": "Shared by the leader and every delegated member of this squad.",
-        "placeholder": "For example: write shared interfaces to shared docs (squad_note) before parallel edits."
+        "placeholder": "For example: write shared interfaces to shared docs (shared_note) before parallel edits."
+      },
+      "target": {
+        "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write the squad."
       }
     },
     "fonts": {
@@ -1191,7 +1223,7 @@
       "deleteConfirm": "Move to trash",
       "deleteDescription": "“{name}” moves to the system trash.",
       "deleteTitle": "Move to trash?",
-      "discoverable": "The model can load it on its own — off leaves it to /name",
+      "discoverable": "The model can load it on its own — off leaves it to /name, or to an agent that picks it",
       "download": {
         "action": "Download skills",
         "title": "Download skills",
@@ -1201,7 +1233,6 @@
         "check": "Check",
         "scope": "Install to",
         "scopeGlobal": "Global",
-        "scopeWorkspace": "One workspace",
         "workspace": "Workspace",
         "roots": "Writes a copy into all {count} folders of this workspace.",
         "workspaceMissing": "That workspace has no saved folder, so there is nowhere to write. Add one in the sidebar first.",
@@ -1400,7 +1431,7 @@
         "title": "Commands"
       },
       "skills": {
-        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name. A workspace's own skills are offered only there.",
+        "hint": "Switching a skill off drops it from the prompt but keeps it callable as /name, and an isolated agent that picks it still gets it. A workspace's own skills are offered only there.",
         "title": "Skills"
       },
       "tools": {
@@ -1419,6 +1450,10 @@
     "tray": {
       "hint": "Closing the window keeps Pilot running in the tray. Quit from the tray menu to exit.",
       "label": "Keep running in the tray"
+    },
+    "preventSleep": {
+      "hint": "Keeps the system awake while a conversation or subagent is running, while still allowing the display to sleep.",
+      "label": "Prevent sleep while running"
     },
     "tools": {
       "groups": {
@@ -1465,19 +1500,12 @@
       "titleModel": {
         "label": "Title model"
       },
-      "followUpSuggestions": {
-        "label": "Follow-up suggestions",
-        "hint": "Each reply costs one short extra model request.",
-        "model": {
-          "label": "Suggestion model"
-        }
-      },
       "effort": {
         "auto": "Automatic"
       },
       "advisorModel": {
         "label": "Advisor model",
-        "hint": "The model the advisor consults; empty uses the chat's. Every call resends the turns it reads."
+        "hint": "The model the advisor consults; empty uses the chat's."
       },
       "advisorEffort": {
         "label": "Advisor thinking",
@@ -1492,10 +1520,6 @@
         "label": "Decision model",
         "hint": "The model decision uses. Automatic picks the first decision model in Model providers; mark a model there to make one available.",
         "auto": "Automatic"
-      },
-      "advisorTurns": {
-        "label": "Advisor context turns",
-        "hint": "Turns the advisor reads (one turn = a user message and its reply). 0 sends the whole conversation; the current turn is always included."
       },
       "bulk": {
         "always": "All always",
@@ -1612,6 +1636,8 @@
       "notice": "Hook {kind}: {message}",
       "recordsEmpty": "No hook has run yet.",
       "recordsTitle": "Recent runs",
+      "recordsClear": "Clear run history",
+      "recordsClearDescription": "Deletes all recorded hook run history.",
       "refresh": "Refresh",
       "test": "Test",
       "title": "Hooks",
@@ -1707,16 +1733,20 @@
       "description": "Assign a self-contained task to an agent in your current roster; it runs in a persisted child session with its own model, thinking level, tools, skills, and instructions.",
       "label": "Delegate tasks"
     },
-    "squad_note": {
-      "description": "List, read, write, append, or delete shared documents scoped to the current squad conversation.",
-      "label": "Manage squad docs"
+    "shared_note": {
+      "description": "List, read, write, append, or delete shared documents scoped to the current conversation.",
+      "label": "Manage shared docs"
     },
-    "squad_board": {
-      "description": "Read or post concise updates on the current squad conversation's team board.",
-      "label": "Use squad board"
+    "shared_task": {
+      "description": "Manage structured tasks with status, owner, dependencies, and scoped file paths on the conversation's shared task board.",
+      "label": "Manage shared tasks"
+    },
+    "shared_board": {
+      "description": "Read or post concise updates on the current conversation's shared board.",
+      "label": "Use shared board"
     },
     "advisor": {
-      "description": "Consult a stronger model at a decision point; it reads the recent turns of the conversation and answers with guidance only.",
+      "description": "Consult a stronger model at a decision point; it answers only the question you send, with guidance and no tools.",
       "label": "Consult advisor"
     },
     "generate_image": {

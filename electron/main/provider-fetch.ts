@@ -4,6 +4,7 @@ import { AppError } from '../../shared/core/app-error.js'
 import { isRecord } from '../../shared/core/guards.js'
 import { providerMaxAttempts } from '../../shared/providers/model-runtime.js'
 import { logWarn } from './log.js'
+import { isAbort } from './web/http.js'
 
 /**
  * The SDKs reduce a failed request to one fixed sentence — `Connection error.` is all a network failure
@@ -217,11 +218,6 @@ const urlOf = (input: Parameters<typeof fetch>[0]): string => {
 
   return input.url
 }
-
-// A stop the app itself asked for is not a provider failure: run aborts and title timeouts both end
-// their streams with one of these names
-const isAbort = (error: unknown) =>
-  error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')
 
 /** Logs the countdown's reason, keeps it under the caller's signal, and returns what the SDK sees. */
 const timedOut = (signal: AbortSignal | undefined, url: string, expiry: Expiry) => {

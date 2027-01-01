@@ -9,7 +9,6 @@ import type {
   ProviderHeaders,
   ThinkingLevelAliases,
 } from './model-provider-schema.js'
-import { z } from 'zod'
 import { isChatThinkingLevel, modelThinkingLevels } from '../chat/chat.js'
 import { AppError } from '../core/app-error.js'
 import { describeValue, isRecord, omitUndefined } from '../core/guards.js'
@@ -33,114 +32,95 @@ function fail(code: string, params?: Record<string, string | number>): never {
   throw new AppError(code, params)
 }
 
-const nonEmptyStringSchema = (code: string) =>
-  z.unknown().transform((v) => {
-    if (typeof v !== 'string' || !v.trim()) {
-      fail(code)
-    }
+const parseNonEmptyString = (value: unknown, code: string): string => {
+  if (typeof value !== 'string' || !value.trim()) {
+    fail(code)
+  }
 
-    return (v as string).trim()
-  })
+  return value.trim()
+}
 
-const positiveIntSchema = (code: string) =>
-  z
-    .unknown()
-    .optional()
-    .transform((v) => {
-      if (v === undefined) {
-        return undefined
-      }
+const parsePositiveInt = (value: unknown, code: string): number | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
 
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 1) {
-        fail(code)
-      }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+    fail(code)
+  }
 
-      return Math.floor(v as number)
-    })
+  return Math.floor(value)
+}
 
-const costRateSchema = z
-  .unknown()
-  .optional()
-  .transform((v) => {
-    if (v === undefined) {
-      return 0
-    }
+const parseCostRate = (value: unknown): number => {
+  if (value === undefined) {
+    return 0
+  }
 
-    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) {
-      fail('models.model.costInvalid')
-    }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    fail('models.model.costInvalid')
+  }
 
-    return v as number
-  })
+  return value
+}
 
-const costRatesSchema: z.ZodType<ModelCostRates | undefined> = z
-  .unknown()
-  .optional()
-  .transform((v) => {
-    if (v === undefined) {
-      return undefined
-    }
+const parseCostRates = (value: unknown): ModelCostRates | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
 
-    if (!isRecord(v)) {
-      fail('models.model.costInvalid')
-    }
+  if (!isRecord(value)) {
+    fail('models.model.costInvalid')
+  }
 
-    const r = v as Record<string, unknown>
+  return {
+    input: parseCostRate(value.input),
+    output: parseCostRate(value.output),
+    cacheRead: parseCostRate(value.cacheRead),
+    cacheWrite: parseCostRate(value.cacheWrite),
+  }
+}
 
-    return {
-      input: costRateSchema.parse(r.input),
-      output: costRateSchema.parse(r.output),
-      cacheRead: costRateSchema.parse(r.cacheRead),
-      cacheWrite: costRateSchema.parse(r.cacheWrite),
-    }
-  })
+const parseModalityList = (value: unknown, field: string): string[] => {
+  if (!Array.isArray(value)) {
+    fail('models.model.modalitiesInvalid', { field })
+  }
 
-const modalityListSchema = (field: string) =>
-  z.unknown().transform((v): string[] => {
-    if (!Array.isArray(v)) {
+  const list: string[] = []
+
+  for (const entry of value) {
+    if (typeof entry !== 'string' || !entry.trim()) {
       fail('models.model.modalitiesInvalid', { field })
     }
 
-    const list: string[] = []
+    const modality = entry.trim()
 
-    for (const entry of v as unknown[]) {
-      if (typeof entry !== 'string' || !entry.trim()) {
-        fail('models.model.modalitiesInvalid', { field })
-      }
-
-      const modality = (entry as string).trim()
-
-      if (!list.includes(modality)) {
-        list.push(modality)
-      }
+    if (!list.includes(modality)) {
+      list.push(modality)
     }
+  }
 
-    if (list.length === 0) {
-      fail('models.model.modalitiesInvalid', { field })
-    }
+  if (list.length === 0) {
+    fail('models.model.modalitiesInvalid', { field })
+  }
 
-    return list
-  })
+  return list
+}
 
-const modalitiesSchema: z.ZodType<ModelModalities | undefined> = z
-  .unknown()
-  .optional()
-  .transform((v) => {
-    if (v === undefined) {
-      return undefined
-    }
+const parseModalities = (value: unknown): ModelModalities | undefined => {
+  if (value === undefined) {
+    return undefined
+  }
 
-    if (!isRecord(v)) {
-      fail('models.model.modalitiesInvalid', { field: 'modalities' })
-    }
+  if (!isRecord(value)) {
+    fail('models.model.modalitiesInvalid', { field: 'modalities' })
+  }
 
-    const r = v as Record<string, unknown>
-
-    return {
-      input: modalityListSchema('input').parse(r.input),
-      output: modalityListSchema('output').parse(r.output),
-    }
-  })
+  return {
+    input: parseModalityList(value.input, 'input'),
+    output: parseModalityList(value.output, 'output'),
+  }
+}
 
 const parseThinkingLevelAliases = (
   value: unknown,
@@ -176,13 +156,13 @@ const parseThinkingLevelAliases = (
   return Object.keys(aliases).length > 0 ? aliases : undefined
 }
 
-const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
-  if (!isRecord(v)) {
+const parseModel = (value: unknown): ModelDefinition => {
+  if (!isRecord(value)) {
     fail('models.model.idRequired')
   }
 
-  const r = v as Record<string, unknown>
-  const id = nonEmptyStringSchema('models.model.idRequired').parse(r.id)
+  const r = value
+  const id = parseNonEmptyString(r.id, 'models.model.idRequired')
   const name = typeof r.name === 'string' ? r.name.trim() : ''
   let roles: ModelRole[] = []
 
@@ -238,26 +218,26 @@ const modelSchema: z.ZodType<ModelDefinition> = z.unknown().transform((v) => {
     imageApi: isModelImageApi(r.imageApi) ? r.imageApi : undefined,
     decisionApi: isModelDecisionApi(r.decisionApi) ? r.decisionApi : undefined,
     contextWindow: usesContextWindow
-      ? positiveIntSchema('models.model.contextWindowInvalid').parse(r.contextWindow)
+      ? parsePositiveInt(r.contextWindow, 'models.model.contextWindowInvalid')
       : undefined,
     maxTokens: usesMaxTokens
-      ? positiveIntSchema('models.model.maxTokensInvalid').parse(r.maxTokens)
+      ? parsePositiveInt(r.maxTokens, 'models.model.maxTokensInvalid')
       : undefined,
-    cost: costRatesSchema.parse(r.cost),
+    cost: parseCostRates(r.cost),
     thinkingLevels: levels.length > 0 ? levels : undefined,
     thinkingLevelAliases: parseThinkingLevelAliases(r.thinkingLevelAliases, levels),
     defaultThinkingLevel:
       declaredDefault && levels.includes(declaredDefault) ? declaredDefault : undefined,
-    modalities: modalitiesSchema.parse(r.modalities),
+    modalities: parseModalities(r.modalities),
   })
-})
+}
 
-const modelsSchema = z.unknown().transform((v): ModelDefinition[] => {
-  if (!Array.isArray(v)) {
+const parseModels = (value: unknown): ModelDefinition[] => {
+  if (!Array.isArray(value)) {
     fail('models.list.notArray')
   }
 
-  const models = (v as unknown[]).map((entry) => modelSchema.parse(entry))
+  const models = value.map(parseModel)
   const ids = new Set<string>()
 
   for (const model of models) {
@@ -269,65 +249,59 @@ const modelsSchema = z.unknown().transform((v): ModelDefinition[] => {
   }
 
   return models
-})
+}
 
 /** RFC 9110 token: the only header names a fetch implementation takes without quoting. */
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 
-const headersSchema: z.ZodType<ProviderHeaders | undefined> = z
-  .unknown()
-  .optional()
-  .transform((v) => {
-    if (v === undefined) {
-      return undefined
-    }
-
-    if (!isRecord(v)) {
-      fail('models.provider.headersInvalid')
-    }
-
-    const headers: ProviderHeaders = {}
-
-    for (const [name, entry] of Object.entries(v as Record<string, unknown>)) {
-      const key = name.trim()
-
-      if (!key) {
-        fail('models.provider.headersInvalid')
-      }
-
-      if (!headerNamePattern.test(key)) {
-        fail('models.provider.headerNameInvalid', { name: key })
-      }
-
-      if (typeof entry !== 'string') {
-        fail('models.provider.headerValueInvalid', { name: key })
-      }
-
-      for (const existing of Object.keys(headers)) {
-        if (existing.toLowerCase() === key.toLowerCase()) {
-          delete headers[existing]
-        }
-      }
-
-      headers[key] = (entry as string).trim()
-    }
-
-    return Object.keys(headers).length > 0 ? headers : undefined
-  })
-
-export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined =>
-  headersSchema.parse(value)
-
-const websiteSchema = z.unknown().transform((v) => {
-  if (v === undefined || v === null) {
+export const parseProviderHeaders = (value: unknown): ProviderHeaders | undefined => {
+  if (value === undefined) {
     return undefined
   }
 
-  if (typeof v !== 'string') {
-    fail('models.provider.websiteInvalid', { url: describeValue(v) })
+  if (!isRecord(value)) {
+    fail('models.provider.headersInvalid')
   }
 
-  const text = v.trim()
+  const headers: ProviderHeaders = {}
+
+  for (const [name, entry] of Object.entries(value)) {
+    const key = name.trim()
+
+    if (!key) {
+      fail('models.provider.headersInvalid')
+    }
+
+    if (!headerNamePattern.test(key)) {
+      fail('models.provider.headerNameInvalid', { name: key })
+    }
+
+    if (typeof entry !== 'string') {
+      fail('models.provider.headerValueInvalid', { name: key })
+    }
+
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === key.toLowerCase()) {
+        delete headers[existing]
+      }
+    }
+
+    headers[key] = entry.trim()
+  }
+
+  return Object.keys(headers).length > 0 ? headers : undefined
+}
+
+const parseWebsite = (value: unknown): string | undefined => {
+  if (value === undefined || value === null) {
+    return undefined
+  }
+
+  if (typeof value !== 'string') {
+    fail('models.provider.websiteInvalid', { url: describeValue(value) })
+  }
+
+  const text = value.trim()
 
   if (!text) {
     return undefined
@@ -346,37 +320,34 @@ const websiteSchema = z.unknown().transform((v) => {
   }
 
   fail('models.provider.websiteInvalid', { url: text })
-})
+}
 
-const endpointSchema = z.unknown().transform((v) => {
-  const r = v as Record<string, unknown>
-  const baseUrl = nonEmptyStringSchema('models.provider.baseUrlRequired').parse(r.baseUrl)
+export const parseEndpoint = (value: Record<string, unknown>) => {
+  const baseUrl = parseNonEmptyString(value.baseUrl, 'models.provider.baseUrlRequired')
 
   if (!/^https?:\/\//i.test(baseUrl)) {
     fail('models.provider.baseUrlScheme', { url: baseUrl })
   }
 
-  if (!isModelProviderProtocol(r.protocol)) {
-    fail('models.provider.protocolUnknown', { protocol: describeValue(r.protocol) })
+  if (!isModelProviderProtocol(value.protocol)) {
+    fail('models.provider.protocolUnknown', { protocol: describeValue(value.protocol) })
   }
 
-  if (!isModelProviderAuth(r.auth)) {
-    throw new AppError('models.provider.authUnknown', { auth: describeValue(r.auth) })
+  if (!isModelProviderAuth(value.auth)) {
+    throw new AppError('models.provider.authUnknown', { auth: describeValue(value.auth) })
   }
 
-  return { baseUrl, protocol: r.protocol, auth: r.auth }
-})
+  return { baseUrl, protocol: value.protocol, auth: value.auth }
+}
 
-export const parseEndpoint = (value: Record<string, unknown>) => endpointSchema.parse(value)
-
-const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v) => {
-  if (!isRecord(v)) {
+const parseProvider = (value: unknown): ModelProviderConfig => {
+  if (!isRecord(value)) {
     fail('models.provider.notObject')
   }
 
-  const r = v as Record<string, unknown>
-  const name = nonEmptyStringSchema('models.provider.nameRequired').parse(r.name)
-  const { baseUrl, protocol, auth } = endpointSchema.parse(r)
+  const r = value
+  const name = parseNonEmptyString(r.name, 'models.provider.nameRequired')
+  const { baseUrl, protocol, auth } = parseEndpoint(r)
 
   if (r.imageApi !== undefined && !isModelImageApi(r.imageApi)) {
     fail('models.provider.imageApiUnknown', { api: describeValue(r.imageApi) })
@@ -399,63 +370,60 @@ const providerSchema: z.ZodType<ModelProviderConfig> = z.unknown().transform((v)
     baseUrl,
     protocol,
     auth,
-    models: modelsSchema.parse(r.models),
+    models: parseModels(r.models),
     imageApi: r.imageApi as ModelProviderConfig['imageApi'],
     decisionApi: r.decisionApi as ModelProviderConfig['decisionApi'],
-    headers: headersSchema.parse(r.headers),
-    website: websiteSchema.parse(r.website),
+    headers: parseProviderHeaders(r.headers),
+    website: parseWebsite(r.website),
     credentialId: r.credentialId as string | undefined,
     disabled: r.disabled === true ? true : undefined,
   })
-})
+}
 
-const providersFileSchema = z.unknown().transform((v) => {
-  if (!isRecord(v)) {
+const parseProvidersFile = (value: unknown) => {
+  if (!isRecord(value)) {
     fail('models.file.notObject')
   }
 
-  const r = v as Record<string, unknown>
-
-  if (r.version !== 1) {
+  if (value.version !== 1) {
     fail('models.file.unsupportedVersion')
   }
 
-  if (!isRecord(r.providers)) {
+  if (!isRecord(value.providers)) {
     fail('models.file.providersMissing')
   }
 
   const providers: Record<string, ModelProviderConfig> = {}
 
-  for (const [id, config] of Object.entries(r.providers as Record<string, unknown>)) {
+  for (const [id, config] of Object.entries(value.providers)) {
     if (!isCredentialId(id)) {
       fail('models.file.providerIdInvalid', { id: String(id) })
     }
 
-    providers[id] = providerSchema.parse(config)
+    providers[id] = parseProvider(config)
   }
 
   return { version: 1 as const, providers }
-})
+}
 
-const draftSchema: z.ZodType<ProviderDraft> = z.unknown().transform((v) => {
-  if (!isRecord(v)) {
+export const parseProviderDraft = (value: unknown): ProviderDraft => {
+  if (!isRecord(value)) {
     fail('models.draft.notObject')
   }
 
-  const r = v as Record<string, unknown>
-  const config = providerSchema.parse(r)
+  const config = parseProvider(value)
   let id: string | undefined
 
-  if (r.id !== undefined && r.id !== null && r.id !== '') {
-    if (!isCredentialId(r.id)) {
+  if (value.id !== undefined && value.id !== null && value.id !== '') {
+    if (!isCredentialId(value.id)) {
       fail('models.draft.idInvalid')
     }
 
-    id = r.id as string
+    id = value.id as string
   }
 
-  const apiKey = typeof r.apiKey === 'string' ? r.apiKey.trim() : ''
-  const removeApiKey = r.removeApiKey === true
+  const apiKey = typeof value.apiKey === 'string' ? value.apiKey.trim() : ''
+  const removeApiKey = value.removeApiKey === true
 
   if (apiKey && removeApiKey) {
     fail('models.draft.keyConflict')
@@ -473,7 +441,7 @@ const draftSchema: z.ZodType<ProviderDraft> = z.unknown().transform((v) => {
     apiKey: apiKey || undefined,
     removeApiKey: removeApiKey || undefined,
   })
-})
+}
 
 export const readModelProviders = (): ModelProvider[] => {
   const value = readJson<unknown>(modelProvidersFile())
@@ -482,7 +450,7 @@ export const readModelProviders = (): ModelProvider[] => {
     return []
   }
 
-  return Object.entries(providersFileSchema.parse(value).providers).map(([id, config]) => ({
+  return Object.entries(parseProvidersFile(value).providers).map(([id, config]) => ({
     id,
     ...config,
   }))
@@ -506,8 +474,6 @@ export const setModelProviderDisabled = (provider: ModelProvider, disabled: bool
 export const deleteModelProvider = (id: string) => {
   patchJsonFile(modelProvidersFile(), [[['providers', id], undefined]])
 }
-
-export const parseProviderDraft = (value: unknown): ProviderDraft => draftSchema.parse(value)
 
 const slugify = (name: string) =>
   name

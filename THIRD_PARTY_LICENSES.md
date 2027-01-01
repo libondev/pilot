@@ -50,7 +50,6 @@ Generated from the production dependency tree by `scripts/third-party-licenses.m
 - `@codemirror/state` 6.7.6 — MIT
 - `@codemirror/streamparser` 6.0.0 — MIT
 - `@codemirror/view` 6.44.3 — MIT
-- `@comark/vue` 0.10.1 — MIT
 - `@earendil-works/pi-agent-core` 1.10.0 — MIT
 - `@earendil-works/pi-ai` 1.10.0 — MIT
 - `@earendil-works/pi-codemode` 1.10.0 — MIT
@@ -4811,12 +4810,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### MIT — `@comark/vue` 0.10.1 and 1 more
-
-Used by:
-
-- `@comark/vue` 0.10.1
-- `comark` 0.10.1
+### MIT — `comark` 0.10.1
 
 ```text
 MIT License

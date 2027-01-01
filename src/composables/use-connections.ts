@@ -6,7 +6,6 @@ import type {
 } from '../../shared/workspace/connections.js'
 import { computed, shallowRef } from 'vue'
 import { electronApi as api } from '../ipc/electron-api.js'
-import { whenIdle } from './when-idle.js'
 
 export const connectionOverviews = shallowRef<ConnectionOverview[]>([])
 export const wslDistros = shallowRef<WslDistroListing | null>(null)
@@ -58,24 +57,7 @@ if (import.meta.hot) {
   import.meta.hot.accept(() => subscribe())
 }
 
-const probeUnknown = (list: readonly ConnectionOverview[]) => {
-  for (const entry of list) {
-    if (entry.connection.kind === 'local' || entry.state.state !== 'unknown') {
-      continue
-    }
-
-    void api?.connections
-      .ensure(entry.connection.id)
-      .then((overview) => {
-        if (overview) {
-          applyOverview(overview)
-        }
-      })
-      .catch(() => undefined)
-  }
-}
-
-/** Loads every stored connection and probes remote ones in the background. */
+/** Loads the stored connection list; remote connections are established on demand. */
 export const initConnections = async () => {
   subscribe()
 
@@ -84,9 +66,7 @@ export const initConnections = async () => {
   }
 
   try {
-    const list = await api.connections.list()
-    connectionOverviews.value = list
-    whenIdle(() => probeUnknown(list))
+    connectionOverviews.value = await api.connections.list()
   } catch {
     // The sidebar falls back to the container list; a failed read leaves connections unknown
   }

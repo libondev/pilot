@@ -3,6 +3,7 @@ import type {
   ChatPart,
   ChatPicture,
   ChatPromptPart,
+  ChatQueuedPrompt,
   ChatSource,
   ChatToolPart,
 } from '../../../shared/chat/chat.js'
@@ -133,12 +134,10 @@ export const sourcesOfParts = (parts: readonly ChatPart[]): ChatSource[] => {
  * appended. */
 type PartBlock =
   | { kind: 'part'; key: string; entry: PartEntry }
-  | { kind: 'steps'; key: string; entries: PartEntry[]; live: boolean }
+  | { kind: 'steps'; key: string; entries: PartEntry[] }
   | { kind: 'gallery'; key: string; entries: PartEntry[] }
 
 type GroupOptions = {
-  /** A batch that ends on this part is still in flight. */
-  liveId: string
   approval?: ChatApprovalPause
   streaming?: boolean
 }
@@ -166,7 +165,6 @@ export const groupParts = (parts: readonly ChatPart[], options: GroupOptions): P
             kind: 'steps',
             key: `steps:${first.part.id}`,
             entries: run,
-            live: run.at(-1)?.part.id === options.liveId,
           }
         : { kind: 'part', key: `part:${first.part.id}`, entry: first },
     )
@@ -218,6 +216,35 @@ export const groupParts = (parts: readonly ChatPart[], options: GroupOptions): P
 }
 
 export const partsOf = (entries: readonly PartEntry[]) => entries.map((entry) => entry.part)
+
+/** Display label for a queued or steered prompt bubble. */
+export const queuedPromptLabel = (
+  prompt: Pick<
+    ChatQueuedPrompt,
+    'display' | 'text' | 'imageCount' | 'sessionRefCount' | 'agentRefCount'
+  >,
+  t: (key: string, named: Record<string, number>, plural?: number) => string,
+): string => {
+  if (prompt.display) {
+    return prompt.display
+  }
+
+  if (prompt.text) {
+    return prompt.text
+  }
+
+  if (prompt.imageCount) {
+    return t('chat.imageCount', { count: prompt.imageCount })
+  }
+
+  if (prompt.sessionRefCount) {
+    return t('chat.sessionRef.count', { count: prompt.sessionRefCount }, prompt.sessionRefCount)
+  }
+
+  return prompt.agentRefCount
+    ? t('chat.agentRef.count', { count: prompt.agentRefCount }, prompt.agentRefCount)
+    : ''
+}
 
 export type ReplySegment =
   | { kind: 'reply'; key: string; parts: ChatPart[]; last: boolean }

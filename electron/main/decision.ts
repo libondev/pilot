@@ -3,10 +3,10 @@ import type { ProviderHeaders } from '../../shared/providers/model-provider-sche
 import type { DecideOptions, DecideResult } from '../../shared/tools/decision.js'
 import type { ClassifierContext, Models } from '@earendil-works/pi-ai'
 import { parseModelValue } from '../../shared/chat/chat.js'
-import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { createModelRuntime, providerHeaderOverride } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { credentialStore } from './credentials.js'
+import { cachedModelProviders } from './model-providers.js'
 import { providerFetch } from './provider-fetch.js'
 import { currentSettings } from './settings-store.js'
 
@@ -91,7 +91,7 @@ export const makeDecision = async (
   options: DecideOptions & { models?: Models } = {},
 ): Promise<DecideResult> => {
   const stored = currentSettings()[settingsKeys.tools.decisionModel]
-  const providers = readModelProviders()
+  const providers = cachedModelProviders()
   const models =
     options.models ??
     createModelRuntime(providers, async (provider) =>

@@ -8,6 +8,11 @@ export type { WorkspaceRoot } from '../workspace/connections.js'
 /** Becomes a database key and a file name, so nothing is looked up before it matches; a UUID, not a path. */
 export const chatSessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+const entityIdPattern = /^[A-Za-z0-9_-]{1,64}$/
+
+export const isEntityId = (value: unknown): value is string =>
+  typeof value === 'string' && entityIdPattern.test(value)
+
 const workspaceFileSuffix = /\.code-workspace$/i
 
 export const isWorkspaceFile = (path: string) => workspaceFileSuffix.test(path)
@@ -238,6 +243,18 @@ export type ChatSessionRef = {
   title: string
 }
 
+/** One prompt's worth of mentioned agents. */
+export const maxChatAgentRefs = 8
+
+/** Snapshot of a mentioned agent attached to a prompt; `name` survives deletion or rename. */
+export type ChatAgentRef = {
+  agentId: string
+  name: string
+}
+
+export const isValidAgentRef = (value: unknown): value is ChatAgentRef =>
+  isRecord(value) && isEntityId(value.agentId) && typeof value.name === 'string'
+
 /** Generated pictures in one reply; their bytes ride on part events and in the reply row. */
 export const maxChatOutputImages = 8
 
@@ -287,12 +304,6 @@ export type ChatNestedCall = {
   status: 'running' | 'ok' | 'error' | 'denied' | 'cancelled'
   durationMs?: number
   subject?: Record<string, unknown>
-}
-
-/** A follow-up offered under a finished reply: `label` is the button, `text` what it sends. */
-export type ChatSuggestion = {
-  label: string
-  text: string
 }
 
 /** Display-only provenance of a tool call: which environment ran it and where. */
@@ -361,6 +372,14 @@ export type ChatPart =
       [key: string]: unknown
     }
   | {
+      /** An agent mentioned by a prompt; its `name` is a snapshot for deleted agents. */
+      id: string
+      type: 'agent-ref'
+      agentId: string
+      name: string
+      [key: string]: unknown
+    }
+  | {
       /** A steered prompt absorbed by the reply in flight; its id is the queue item's. */
       id: string
       type: 'prompt'
@@ -379,6 +398,13 @@ export type ChatPart =
         type: 'session-ref'
         sessionId: string
         title: string
+        [key: string]: unknown
+      }[]
+      agentRefs?: {
+        id: string
+        type: 'agent-ref'
+        agentId: string
+        name: string
         [key: string]: unknown
       }[]
       [key: string]: unknown
@@ -418,13 +444,6 @@ export type ChatPart =
       [key: string]: unknown
     }
   | {
-      /** Follow-ups for a finished reply; written after the run, never replayed to the model. */
-      id: string
-      type: 'suggestions'
-      items: ChatSuggestion[]
-      [key: string]: unknown
-    }
-  | {
       /** What the turn changed on disk, written after the run and never replayed. */
       id: string
       type: 'changes'
@@ -433,11 +452,18 @@ export type ChatPart =
       files: ChatFileChange[]
       [key: string]: unknown
     }
+  | {
+      /** Marks a user-role row created by an internal wakeup (e.g. `@leader` or background subagent completion). */
+      id: string
+      type: 'wakeup'
+      [key: string]: unknown
+    }
 
-export type ChatImagePart = Extract<ChatPart, { type: 'image' }>
+type ChatImagePart = Extract<ChatPart, { type: 'image' }>
 export type ChatPromptPart = Extract<ChatPart, { type: 'prompt' }>
-export type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
+type ChatOutputImagePart = Extract<ChatPart, { type: 'output-image' }>
 export type ChatSessionRefPart = Extract<ChatPart, { type: 'session-ref' }>
+export type ChatAgentRefPart = Extract<ChatPart, { type: 'agent-ref' }>
 export type ChatToolPart = Extract<ChatPart, { type: 'tool' }>
 
 /**
@@ -494,6 +520,28 @@ export const imagesOf = (message: ChatMessage): ChatImagePart[] =>
 export const sessionRefsOf = (message: ChatMessage): ChatSessionRefPart[] =>
   (message.parts ?? []).filter((part): part is ChatSessionRefPart => part.type === 'session-ref')
 
+export const agentRefsOf = (message: ChatMessage): ChatAgentRefPart[] =>
+  (message.parts ?? []).filter((part): part is ChatAgentRefPart => part.type === 'agent-ref')
+
+/** Every agent a conversation's history mentions, in first-seen order. */
+export const mentionedAgentIdsOf = (messages: readonly ChatMessage[]): string[] => {
+  const ids: string[] = []
+
+  for (const message of messages) {
+    for (const part of message.parts ?? []) {
+      if (part.type === 'agent-ref') {
+        ids.push(part.agentId)
+      } else if (part.type === 'prompt') {
+        for (const ref of part.agentRefs ?? []) {
+          ids.push(ref.agentId)
+        }
+      }
+    }
+  }
+
+  return ids
+}
+
 /** The pictures a reply returned, which the next prompt sends back so the model can edit its own output. */
 export const outputImagePartsOf = (message: ChatMessage): ChatOutputImagePart[] =>
   (message.parts ?? []).filter((part): part is ChatOutputImagePart => part.type === 'output-image')
@@ -518,17 +566,25 @@ export type ChatMessage = {
   model?: ChatModelRef
   /** Wall time of the whole turn, a continue's halves included. */
   durationMs?: number
-  /** The endpoint's own time for the requests behind `usage.totals.output`; tool runs excluded. */
-  responseMs?: number
   ttftMs?: number
   /** The process died while streaming; the turn is never replayed as a finished answer. */
   interrupted?: boolean
   /** The user stopped the run: `content` is what had streamed by then, and may be empty. */
   stopped?: boolean
+  /** The model hit its output token limit mid-reply, so the answer stops unfinished. */
+  truncated?: boolean
   /** From 0; only replies have versions. */
   variantIndex?: number
   variantCount?: number
 }
+
+/** A reply cut short: the user stopped it, it hit the output limit, its process died, or a request failed. */
+export const isIncompleteReply = (reply: {
+  error?: string | null
+  interrupted?: boolean | number
+  stopped?: boolean | number
+  truncated?: boolean | number
+}) => Boolean(reply.error || reply.interrupted || reply.stopped || reply.truncated)
 
 /** One stored message's lightweight history for counts, cost and token-speed charts. */
 export type ChatHistoryEntry = Pick<
@@ -540,7 +596,7 @@ export type ChatHistoryEntry = Pick<
 }
 
 /** What the TOC needs from a question without loading its message. */
-export type ChatHistoryPrompt = {
+type ChatHistoryPrompt = {
   /** One line of prompt text, cut to a fixed length. */
   text: string
   images: number
@@ -560,12 +616,17 @@ export type ChatMessagePage = {
 export const chatHistoryPageChars = 50_000
 
 /** Raw payload one page may still carry: folded tool output is large in bytes but small on screen. */
-export const chatHistoryPageRawChars = 500_000
+export const chatHistoryPageRawChars = 2_000_000
+
+/** Below both floors a short trailing prompt still pulls the message above it onto the same page. */
+export const chatHistoryPageMinChars = 4_000
+export const chatHistoryPageMinRawChars = 64_000
 
 /** A picture part keeps only its id, so its raw size misses the space its thumbnail takes. */
 const imagePartChars = 2048
 const outputImagePartChars = 4096
 const sessionRefPartChars = 128
+const agentRefPartChars = 96
 
 const stringSizeOf = (value: unknown): number => {
   if (typeof value === 'string') {
@@ -599,17 +660,23 @@ export const messageShownSizeOf = (message: ChatMessage) => {
       size += outputImagePartChars
     } else if (part.type === 'session-ref') {
       size += sessionRefPartChars
+    } else if (part.type === 'agent-ref') {
+      size += agentRefPartChars
     } else if (part.type === 'prompt') {
       size += part.text.length + (part.display?.length ?? 0)
       size += (part.images?.length ?? 0) * imagePartChars
       size += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
+      size += (part.agentRefs?.length ?? 0) * agentRefPartChars
     }
   }
 
   return size
 }
 
-const messageRawSizeOf = (message: ChatMessage) => 128 + stringSizeOf(message)
+const messageRawSizeOf = (message: ChatMessage) =>
+  128 +
+  (message.parts?.length ? stringSizeOf(message.parts) : message.content.length) +
+  (message.display?.length ?? 0)
 
 /**
  * First index of the newest suffix that fits both budgets; one huge item still fits alone. The raw
@@ -622,6 +689,8 @@ export const pageStartOf = <T>(
   rawSizeOf: (item: T) => number = () => 0,
   rawBudget = chatHistoryPageRawChars,
 ): number => {
+  const minShown = Math.min(chatHistoryPageMinChars, Math.floor(budget / 10))
+  const minRaw = Math.min(chatHistoryPageMinRawChars, Math.floor(rawBudget / 10))
   let start = items.length
   let total = 0
   let raw = 0
@@ -630,8 +699,9 @@ export const pageStartOf = <T>(
     const item = items[start - 1]!
     const size = sizeOf(item)
     const rawSize = rawSizeOf(item)
+    const hasEnoughOnPage = start < items.length && (total >= minShown || raw >= minRaw)
 
-    if (start < items.length && (total + size > budget || raw + rawSize > rawBudget)) {
+    if (hasEnoughOnPage && (total + size > budget || raw + rawSize > rawBudget)) {
       break
     }
 
@@ -657,8 +727,9 @@ export const pageOfMessages = (
 const outlinePromptChars = 120
 
 /** What the metadata columns store per row so list/view reads never parse `parts` blobs. */
-export type ChatMessageMeta = {
+type ChatMessageMeta = {
   shownLen: number
+  /** Null for non-user rows or internal wakeup prompts; empty string for image-only prompts. */
   tocPreview: string | null
   imageCount: number
   toolCallCount: number
@@ -685,6 +756,7 @@ export const messageMetaOf = (
   let imageCount = 0
   let toolCallCount = 0
   let text = ''
+  let wakeup = false
 
   for (const part of parts) {
     if (part.type === 'text') {
@@ -701,10 +773,15 @@ export const messageMetaOf = (
       shownLen += outputImagePartChars
     } else if (part.type === 'session-ref') {
       shownLen += sessionRefPartChars
+    } else if (part.type === 'agent-ref') {
+      shownLen += agentRefPartChars
+    } else if (part.type === 'wakeup') {
+      wakeup = true
     } else if (part.type === 'prompt') {
       shownLen += part.text.length + (part.display?.length ?? 0)
       shownLen += (part.images?.length ?? 0) * imagePartChars
       shownLen += (part.sessionRefs?.length ?? 0) * sessionRefPartChars
+      shownLen += (part.agentRefs?.length ?? 0) * agentRefPartChars
     } else if (part.type === 'tool') {
       toolCallCount += 1
     }
@@ -712,7 +789,7 @@ export const messageMetaOf = (
 
   return {
     shownLen,
-    tocPreview: role === 'user' ? truncateOutlineText(display ?? text) : null,
+    tocPreview: role === 'user' && !wakeup ? truncateOutlineText(display ?? text) : null,
     imageCount,
     toolCallCount,
   }
@@ -762,7 +839,7 @@ const compactHistoryRequests = (
   return [...byModel.values()]
 }
 
-const compactHistoryUsage = (usage: ChatUsage | undefined): ChatUsage | undefined => {
+export const compactHistoryUsage = (usage: ChatUsage | undefined): ChatUsage | undefined => {
   if (!usage?.totals?.requests || usage.totals.requests.length <= 1) {
     return usage
   }
@@ -788,7 +865,7 @@ export const historyEntryOf = (message: ChatMessage): ChatHistoryEntry => {
     ...(model ? { model } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof ttftMs === 'number' ? { ttftMs } : {}),
-    ...(role === 'user' ? { prompt: outlinePromptOf(message) } : {}),
+    ...(role === 'user' && !isWakeupMessage(message) ? { prompt: outlinePromptOf(message) } : {}),
   }
 }
 
@@ -917,8 +994,11 @@ export type ChatCompactionSegment = {
   /**
    * The tool declarations loaded by transcript events up to `coveredSeq`, replayed right after the
    * summary: a cut replaces the messages that carried them, not the machine state they left behind.
+   * Stripped over IPC and replaced by `toolsTokens`.
    */
-  tools: Tool[]
+  tools?: Tool[]
+  /** Estimated token count of `tools`, set when declarations are stripped for the renderer. */
+  toolsTokens?: number
 }
 
 /**
@@ -994,7 +1074,7 @@ export type ChatCompactionOutcome =
   | 'not-worth-cutting'
   | 'cancelled'
 
-export type SquadNote = {
+export type SharedNote = {
   sessionId: string
   name: string
   content: string
@@ -1003,17 +1083,71 @@ export type SquadNote = {
   updatedAt: string
 }
 
-const squadBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
-export type SquadBoardKind = (typeof squadBoardKinds)[number]
+const sharedBoardKinds = ['dispatch', 'update', 'result', 'error', 'note'] as const
+export type SharedBoardKind = (typeof sharedBoardKinds)[number]
 
-export type SquadBoardEntry = {
+const sharedBoardOutcomes = ['completed', 'error', 'aborted'] as const
+export type SharedBoardOutcome = (typeof sharedBoardOutcomes)[number]
+
+export const isSharedBoardOutcome = (value: unknown): value is SharedBoardOutcome =>
+  typeof value === 'string' && (sharedBoardOutcomes as readonly string[]).includes(value)
+
+export const sharedTaskStatuses = ['pending', 'in_progress', 'blocked', 'done'] as const
+
+export type SharedTaskStatus = (typeof sharedTaskStatuses)[number]
+
+export const isSharedTaskStatus = (value: unknown): value is SharedTaskStatus =>
+  typeof value === 'string' && (sharedTaskStatuses as readonly string[]).includes(value)
+
+export type SharedTask = {
+  id: number
+  sessionId: string
+  title: string
+  description?: string
+  status: SharedTaskStatus
+  owner?: string
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type SharedTaskFileConflict = {
+  taskId: number
+  title: string
+  owner?: string
+  files: string[]
+}
+
+export type SharedTaskCreateInput = {
+  title: string
+  description?: string
+  status?: SharedTaskStatus
+  owner?: string
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+}
+
+export type SharedTaskUpdateInput = {
+  title?: string
+  description?: string
+  status?: SharedTaskStatus
+  owner?: string | null
+  dependsOn?: number[]
+  files?: string[]
+  note?: string
+}
+
+export type SharedBoardEntry = {
   id: string
   sessionId: string
   seq: number
   authorSessionId: string | null
   authorAgentId: string | null
   authorName: string
-  kind: SquadBoardKind
+  kind: SharedBoardKind
   body: string
   mentions?: string[]
   /** Task thread shared by a dispatch, the posts of the member it spawned, and its result. */
@@ -1022,6 +1156,10 @@ export type SquadBoardEntry = {
   targetAgentId?: string
   /** seq of the entry this one answers, e.g. a result or error pointing at its dispatch. */
   replyToSeq?: number
+  /** Files the member reported changing when it settled. */
+  files?: string[]
+  /** Terminal outcome a settled subagent reported. */
+  outcome?: SharedBoardOutcome
   createdAt: string
 }
 
@@ -1073,7 +1211,7 @@ export type ChatSession = {
   compaction?: ChatContextCompaction
   /** Kept on the session so a conversation reopened after an interruption still shows the plan. */
   todos: ChatTodo[]
-  /** Request-level totals for session-level side calls (titles, follow-up suggestions). */
+  /** Request-level totals for session-level side calls (e.g. automatic titles). */
   sideUsage?: ChatUsageTotals
 }
 
@@ -1120,7 +1258,7 @@ export type ChatDraft = {
   updatedAt: string
 }
 
-export type ChatLimitReason = 'rounds' | 'calls'
+type ChatLimitReason = 'rounds' | 'calls'
 
 /** `unlimited` carries on and turns the budget off in settings, so no later reply pauses either. */
 export type ChatLimitDecision = 'continue' | 'stop' | 'unlimited'
@@ -1169,9 +1307,9 @@ export const chatQueueDrainModes = ['one', 'all'] as const
 export type ChatQueueDrainMode = (typeof chatQueueDrainModes)[number]
 
 export const chatAfterFailedRunPolicies = ['keep', 'continue', 'withdraw'] as const
-export type ChatAfterFailedRunPolicy = (typeof chatAfterFailedRunPolicies)[number]
+type ChatAfterFailedRunPolicy = (typeof chatAfterFailedRunPolicies)[number]
 
-export type ChatQueuePolicy = {
+type ChatQueuePolicy = {
   afterFailedRun: ChatAfterFailedRunPolicy
   steeringMode: ChatQueueDrainMode
   followUpMode: ChatQueueDrainMode
@@ -1203,7 +1341,11 @@ export type ChatQueuedPrompt = {
   imageCount: number
   /** Present when the prompt references other conversations. */
   sessionRefCount?: number
+  /** Present when the prompt mentions agents. */
+  agentRefCount?: number
   mode: ChatQueuePromptMode
+  /** True when queued by an internal wakeup rather than typed by the user. */
+  internal?: boolean
 }
 
 /** A queued prompt taken back for editing: the pictures come with it, which the state does not carry. */
@@ -1212,6 +1354,7 @@ export type ChatQueuedPromptContent = {
   display?: string
   images: ChatImage[]
   sessionRefs: ChatSessionRef[]
+  agentRefs: ChatAgentRef[]
 }
 
 export type ChatRunState = {
@@ -1267,7 +1410,6 @@ export type ChatSessionState = {
   draft?: ChatDraft | null
   hasDraftImages?: boolean
   subagents?: ChatSubagentSummary[]
-  hasSquadActivity?: boolean
 } & ChatRunState
 
 /** One skill the frozen prompt offered, read back out of it: plain text, `…` when the prompt cut it short. */
@@ -1286,11 +1428,13 @@ export type ChatPromptInfo = {
   skills: ChatPromptSkill[]
   /** The system message appended while the prompt inputs differ from what was frozen; null when they match. */
   updates: string | null
+  /** The last message seq the conversation held when that update was rendered; null with it. */
+  updateSeq: number | null
 }
 
 export type ChatRollbackRestore = 'conversation' | 'code' | 'both'
 
-export type ChatRollbackFile = {
+type ChatRollbackFile = {
   path: string
   action: 'restore' | 'delete'
   /** The file changed after the turn that snapshotted it, so restoring drops that work too. */
@@ -1307,7 +1451,6 @@ export type ChatRollbackPreview = {
 }
 
 export type ChatRollbackOutcome = {
-  state: ChatSessionState
   restored: number
   deleted: number
   /** Files the restore could not touch, with the reason shown to the user. */
@@ -1408,8 +1551,9 @@ export type ChatEvent =
   | { type: 'part'; sessionId: string; revision: number; part: ChatPart }
   | { type: 'sessions'; sessions: ChatSessionSummary[] }
   | { type: 'subagents'; parentSessionId: string; subagents: ChatSubagentSummary[] }
-  | { type: 'squad-notes'; sessionId: string; notes: SquadNote[] }
-  | { type: 'squad-board'; sessionId: string; entries: SquadBoardEntry[] }
+  | { type: 'shared-notes'; sessionId: string; notes: SharedNote[] }
+  | { type: 'shared-tasks'; sessionId: string; tasks: SharedTask[] }
+  | { type: 'shared-board'; sessionId: string }
   | { type: 'containers'; containers: ChatContainer[] }
 
 const isOptionalNumber = (value: unknown) => value === undefined || typeof value === 'number'
@@ -1450,9 +1594,6 @@ const isValidNestedCall = (value: unknown): value is ChatNestedCall =>
   isOptionalNumber(value.durationMs) &&
   (value.subject === undefined || isRecord(value.subject))
 
-const isValidSuggestion = (value: unknown): value is ChatSuggestion =>
-  isRecord(value) && typeof value.label === 'string' && typeof value.text === 'string'
-
 const isValidToolEnvironment = (value: unknown): value is ChatToolEnvironment => {
   if (!isRecord(value) || typeof value.cwd !== 'string') {
     return false
@@ -1491,6 +1632,13 @@ const isValidSessionRefPart = (value: unknown) =>
   value.type === 'session-ref' &&
   typeof value.sessionId === 'string' &&
   typeof value.title === 'string'
+
+const isValidAgentRefPart = (value: unknown) =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  value.type === 'agent-ref' &&
+  isEntityId(value.agentId) &&
+  typeof value.name === 'string'
 
 const isValidTranslation = (value: unknown) =>
   isRecord(value) &&
@@ -1593,6 +1741,9 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
         ? (value as ChatPart)
         : undefined
 
+    case 'agent-ref':
+      return isValidAgentRefPart(value) ? (value as ChatPart) : undefined
+
     case 'prompt':
       if (typeof value.text !== 'string') {
         return undefined
@@ -1608,6 +1759,13 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
       if (
         value.sessionRefs !== undefined &&
         (!Array.isArray(value.sessionRefs) || !value.sessionRefs.every(isValidSessionRefPart))
+      ) {
+        return undefined
+      }
+
+      if (
+        value.agentRefs !== undefined &&
+        (!Array.isArray(value.agentRefs) || !value.agentRefs.every(isValidAgentRefPart))
       ) {
         return undefined
       }
@@ -1644,11 +1802,6 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
         ? (value as ChatPart)
         : undefined
 
-    case 'suggestions':
-      return Array.isArray(value.items) && value.items.every(isValidSuggestion)
-        ? (value as ChatPart)
-        : undefined
-
     case 'changes':
       return typeof value.seq === 'number' &&
         Array.isArray(value.files) &&
@@ -1656,10 +1809,16 @@ const parseChatPart = (value: unknown): ChatPart | undefined => {
         ? (value as ChatPart)
         : undefined
 
+    case 'wakeup':
+      return value as ChatPart
+
     default:
       return undefined
   }
 }
+
+export const isWakeupMessage = (message: Pick<ChatMessage, 'parts'>): boolean =>
+  Boolean(message.parts?.some((part) => part.type === 'wakeup'))
 
 export const parseChatParts = (value: unknown): ChatPart[] | undefined => {
   if (typeof value !== 'string' || !value) {

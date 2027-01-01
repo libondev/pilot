@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { GitUnstaged } from '../../../shared/git/changes.js'
-import type { ActionContext } from '../../actions/types.js'
+import type { ActionContext } from '../../actions/index.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, onMounted, shallowRef } from 'vue'
 import { errorText } from '../../i18n/errors.js'
@@ -105,7 +105,7 @@ const apply = async () => {
 
         <div class="max-h-64 overflow-auto rounded-lg border bg-background-100">
           <div v-for="project in projects" :key="project.path">
-            <div class="px-2 py-1 text-[11px] font-medium text-foreground-secondary">
+            <div class="px-2 py-1 text-xs font-medium text-foreground-secondary">
               {{ project.label }}
             </div>
 

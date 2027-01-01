@@ -2,8 +2,8 @@ import type { Agent } from '../../shared/agents/profile.js'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { isAgentId } from '../../shared/agents/profile.js'
 import { parseAgentDocument } from './agents-file.js'
+import { parseSquadDocument } from './squads-file.js'
 
 const dir = join(process.cwd(), 'resources', 'builtin', 'agents')
 const agents: Agent[] = readdirSync(dir)
@@ -21,70 +21,78 @@ const agentOf = (id: string): Agent => {
 }
 
 describe('builtin agents', () => {
-  it('ships builtin agents under valid ids', () => {
-    expect(agents.map((entry) => entry.id).sort()).toEqual([
-      'codemode',
-      'explore',
-      'minimal',
-      'worker',
-    ])
-
-    for (const entry of agents) {
-      expect(isAgentId(entry.id)).toBe(true)
-      expect(entry.name.trim()).not.toBe('')
-      expect(entry.description.trim()).not.toBe('')
-    }
-  })
-
-  it('routes code mode through codemode, leaving the tools it cannot script direct', () => {
-    const tools = agentOf('codemode').profile.tools
-
-    expect(tools.codemode).toBe('always')
-    // A script cannot ask the user, so a lazy listing would hide the only way to ask
-    expect(tools.ask_user).toBe('always')
-    expect(tools.bash).toBe('lazy')
-    expect(tools.edit).toBe('lazy')
-    expect(Object.keys(tools).sort()).toEqual([
-      'ask_user',
-      'bash',
-      'codemode',
-      'delegate',
-      'edit',
-      'find',
-      'grep',
-      'ls',
-      'pilot_config',
-      'subagent',
-      'todo_list',
-      'web_search',
-      'write',
-    ])
-  })
-
-  it('keeps minimal to a one-line system prompt and the shell and file tools', () => {
-    const profile = agentOf('minimal').profile
-
-    expect(profile.tools).toEqual({ bash: 'always', edit: 'always', write: 'always' })
-    expect(profile.instructionScope).toBe('isolated')
-    // `isolated` makes the agent self-contained: no skill catalog unless it names some
-    expect(profile.skillScope).toBe('isolated')
-    expect(profile.skillNames).toEqual([])
-  })
-
-  it('ships explore as read-only with low effort and worker with file edits', () => {
+  it('ships coordinator as read-only planner/delegator, explore as read-only with low effort, bash, and lazy web tools, worker with bash edits, and reviewer read-only with bash', () => {
+    const coordinator = agentOf('coordinator')
     const explore = agentOf('explore')
     const worker = agentOf('worker')
+    const reviewer = agentOf('reviewer')
+
+    expect(coordinator.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      ask_user: 'always',
+      web_browser: 'lazy',
+      read_session: 'lazy',
+      advisor: 'inherit',
+      delegate: 'always',
+      subagent: 'always',
+    })
+    expect(coordinator.profile.skillScope).toBe('inherit')
+    expect(coordinator.profile.instructionScope).toBe('inherit')
 
     expect(explore.effort).toBe('low')
-    expect(Object.keys(explore.profile.tools).sort()).toEqual(['find', 'grep', 'ls', 'read'])
+    expect(explore.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      bash: 'always',
+      web_search: 'lazy',
+      web_fetch: 'lazy',
+      read_session: 'lazy',
+    })
     expect(explore.profile.skillScope).toBe('isolated')
-    expect(Object.keys(worker.profile.tools).sort()).toEqual([
-      'edit',
-      'find',
-      'grep',
-      'ls',
-      'read',
-      'write',
-    ])
+    expect(worker.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      edit: 'always',
+      write: 'always',
+      bash: 'always',
+      background: 'always',
+      web_fetch: 'lazy',
+      web_search: 'lazy',
+      web_browser: 'lazy',
+      generate_image: 'inherit',
+      'mcp__*': 'inherit',
+    })
+    expect(reviewer.profile.tools).toEqual({
+      read: 'always',
+      grep: 'always',
+      find: 'always',
+      ls: 'always',
+      bash: 'always',
+      read_session: 'lazy',
+      advisor: 'inherit',
+    })
+    expect(reviewer.profile.skillScope).toBe('inherit')
+  })
+
+  it('ships dev-team with members that resolve to builtin agents', () => {
+    const squadPath = join(process.cwd(), 'resources', 'builtin', 'squads', 'dev-team.md')
+    const { squad } = parseSquadDocument(readFileSync(squadPath, 'utf8'), 'dev-team.md')
+    const ids = new Set(agents.map((entry) => entry.id))
+
+    expect(squad.id).toBe('dev-team')
+    expect(squad.leaderId).toBe('coordinator')
+    expect(ids.has(squad.leaderId!)).toBe(true)
+    expect(squad.members.map((member) => member.agentId)).toEqual(['explore', 'worker'])
+
+    for (const member of squad.members) {
+      expect(ids.has(member.agentId)).toBe(true)
+    }
   })
 })

@@ -30,6 +30,8 @@ export const settingsKeys = {
   window: {
     // On: the close button hides the window into the tray, so a reply in flight keeps running
     keepInTray: 'window.keepInTray',
+    // On: holds an OS app-suspension blocker while any run or compaction is active
+    preventSleepWhileRunning: 'window.preventSleepWhileRunning',
   },
   chat: {
     defaultModel: 'chat.defaultModel',
@@ -67,10 +69,6 @@ export const settingsKeys = {
     // "partial" guards the writing tools, "allow" lets everything through, "ask" guards every call
     approvalMode: 'tools.approvalMode',
     approvals: 'tools.approvals',
-    // Chips under a finished reply; each reply costs one short extra request when on
-    followUpSuggestions: 'tools.followUpSuggestions',
-    // The model that writes reply suggestions; empty follows the conversation's own model
-    suggestionModel: 'tools.suggestionModel',
     // The first message gets a model-written title; a title the user renamed is kept
     autoTitles: 'tools.autoTitles',
     // The model that writes titles; empty follows the conversation's own model
@@ -83,7 +81,6 @@ export const settingsKeys = {
     imageModel: 'tools.imageModel',
     // The model of the decision tool; empty uses the first decision model on offer
     decisionModel: 'tools.decisionModel',
-    advisorTurns: 'tools.advisorTurns',
     webSearchProvider: 'tools.webSearchProvider',
     webFetchProvider: 'tools.webFetchProvider',
   },
@@ -100,6 +97,16 @@ export const settingsKeys = {
   commands: {
     files: 'commands.files',
     toggles: 'commands.toggles',
+  },
+  agents: {
+    toggles: 'agents.toggles',
+    // Model and effort overrides for built-in agents, keyed by agent id
+    overrides: 'agents.overrides',
+  },
+  squads: {
+    toggles: 'squads.toggles',
+    // Model and effort overrides for built-in squads, keyed by squad id
+    overrides: 'squads.overrides',
   },
   actions: {
     toggles: 'actions.toggles',

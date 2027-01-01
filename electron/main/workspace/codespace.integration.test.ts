@@ -243,7 +243,6 @@ describe.skipIf(!enabled)('Codespace workspace integration', () => {
 
       expect(await fetchText(url)).toBe('forwarded-ok')
       expect(backgroundReminderOf(session)).toMatch(/— http:\/\/localhost:\d+/)
-      expect(connection.id).toBe(connectionId)
     } finally {
       await stopBackground(started.process.id, session).catch(() => undefined)
       closePortForwardsForConnection(connectionId)

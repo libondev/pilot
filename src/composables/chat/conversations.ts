@@ -9,6 +9,7 @@ import { refreshChatCatalog } from './catalog.js'
 import { adoptDraftOf, clearDraftRow } from './drafts.js'
 import { dispatchChatEvent, dispatchSessionsChanged } from './session.js'
 import { refreshChatState, requestError, sessions, setContainers } from './state.js'
+import { dispatchSubagentsEvent } from './use-subagents.js'
 
 /** The chat features every page shares: one subscription, and the actions on the list of conversations. */
 
@@ -39,7 +40,17 @@ const handleEvent = (event: ChatEvent) => {
     return
   }
 
-  if (event.type === 'subagents' || event.type === 'squad-notes' || event.type === 'squad-board') {
+  if (event.type === 'subagents') {
+    dispatchSubagentsEvent(event.parentSessionId, event.subagents)
+
+    return
+  }
+
+  if (
+    event.type === 'shared-notes' ||
+    event.type === 'shared-tasks' ||
+    event.type === 'shared-board'
+  ) {
     return
   }
 

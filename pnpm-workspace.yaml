@@ -1,6 +1,9 @@
 allowBuilds:
   electron-winstaller: false
 
+electronBuilderBinariesMirror: https://npmmirror.com/mirrors/electron-builder-binaries/
+electronMirror: https://npmmirror.com/mirrors/electron/
+
 catalog:
   '@codemirror/autocomplete': ^6.20.4
   '@codemirror/commands': ^6.11.2
@@ -17,7 +20,6 @@ catalog:
   '@codemirror/search': ^6.7.3
   '@codemirror/state': ^6.7.6
   '@codemirror/view': ^6.44.5
-  '@comark/vue': ^0.10.1
   '@earendil-works/pi-agent-core': ^1.12.0
   '@earendil-works/pi-ai': ^1.12.0
   '@earendil-works/pi-codemode': ^1.12.0
@@ -28,13 +30,14 @@ catalog:
   '@lezer/highlight': ^1.2.5
   '@lezer/markdown': ^1.8.3
   '@mozilla/readability': ^0.6.0
-  '@opencode-ai/models': ^0.0.167
+  '@opencode-ai/models': ^0.0.178
   '@tailwindcss/vite': ^4.3.5
   '@tanstack/vue-hotkeys': ^1.1.0
   '@vscode/ripgrep': ^1.18.0
   '@types/node': ^26.6.12
   '@types/turndown': ^5.0.6
   '@vitejs/plugin-vue': ^6.1.2
+  comark: ^0.10.1
   commander: ^15.1.0
   electron: ^45.8.2
   electron-builder: ^26.18.0
@@ -43,7 +46,7 @@ catalog:
   jsonc-parser: ^3.3.1
   linkedom: ^0.18.15
   lru-cache: ^11.6.8
-  pxd: ^0.7.0
+  pxd: ^0.7.1
   skills: 1.10.0
   tailwindcss: ^4.3.5
   turndown: ^7.2.5
@@ -54,7 +57,6 @@ catalog:
   uplot: ^1.6.32
   vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
   vite-plugin-electron: ^1.2.0
-  vite-plugin-electron-renderer: ^1.0.0
   vite-plus: 1.12.0
   vue: ^3.5.48
   vue-i18n: ^11.7.0
@@ -76,3 +78,4 @@ peerDependencyRules:
     vite: '*'
 
 shamefullyHoist: true
+shellEmulator: true

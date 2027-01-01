@@ -18,8 +18,6 @@ export type ChatRun = {
   continuing?: boolean
   /** What the reply cost before this run appended to it, so its totals stay the reply's own. */
   resumeUsage?: ChatUsage
-  /** The endpoint's time for that earlier half, so the reply's rate keeps one denominator. */
-  resumeResponseMs?: number
   /** The reply's duration before this run appended to it, so the total keeps growing. */
   resumeDurationMs?: number
   /** Epoch ms the turn began; the renderer's live clock counts from it. */
@@ -39,7 +37,7 @@ export type Claim =
   | { kind: 'run'; run: ChatRun }
   | { kind: 'compaction'; controller: AbortController }
 
-export type SessionRuntime = {
+type SessionRuntime = {
   claim?: Claim
   /** The last failure the user should see; the next turn clears it. */
   error?: string
@@ -49,8 +47,6 @@ export type SessionRuntime = {
   revision: number
   /** Forces this reply's parts to disk on quit, so a lost window does not lose the text. */
   flusher?: () => void
-  /** The follow-up suggestion job of the last finished reply. */
-  suggestion?: AbortController
   /** The automatic title request in flight. */
   title?: AbortController
   /** Background pre-compaction job running independently of blocking UI state. */
@@ -122,6 +118,38 @@ export const setCascadeAbort = (fn: (id: string) => void) => {
   cascadeAbort = fn
 }
 
+const busyListeners = new Set<(busy: boolean) => void>()
+
+export const hasBusySessions = () => {
+  for (const runtime of runtimes.values()) {
+    if (runtime.claim !== undefined) {
+      return true
+    }
+  }
+
+  return false
+}
+
+export const onBusyStateChange = (listener: (busy: boolean) => void): (() => void) => {
+  busyListeners.add(listener)
+
+  return () => {
+    busyListeners.delete(listener)
+  }
+}
+
+const notifyBusyChange = (wasBusy: boolean) => {
+  const nowBusy = hasBusySessions()
+
+  if (nowBusy === wasBusy) {
+    return
+  }
+
+  for (const listener of busyListeners) {
+    listener(nowBusy)
+  }
+}
+
 /**
  * Aborts the run or the manual compaction in flight; `false` means the conversation is idle.
  * Direct child subagents are aborted alongside their parent.
@@ -160,9 +188,11 @@ export const claimRun = (id: string): ChatRun => {
     throw new AppError('chat.busy')
   }
 
+  const wasBusy = hasBusySessions()
   const run: ChatRun = { controller: new AbortController(), parts: [], hookContext: [] }
 
   runtime.claim = { kind: 'run', run }
+  notifyBusyChange(wasBusy)
 
   return run
 }
@@ -174,11 +204,14 @@ export const claimCompaction = (id: string): AbortController => {
     throw new AppError('chat.busy')
   }
 
+  const wasBusy = hasBusySessions()
+
   abortBackgroundCompaction(id)
 
   const controller = new AbortController()
 
   runtime.claim = { kind: 'compaction', controller }
+  notifyBusyChange(wasBusy)
 
   return controller
 }
@@ -188,7 +221,10 @@ export const releaseRun = (id: string, run: ChatRun) => {
   const runtime = runtimes.get(id)
 
   if (runtime?.claim?.kind === 'run' && runtime.claim.run === run) {
+    const wasBusy = hasBusySessions()
+
     runtime.claim = undefined
+    notifyBusyChange(wasBusy)
   }
 }
 
@@ -196,7 +232,10 @@ export const releaseCompaction = (id: string, controller: AbortController) => {
   const runtime = runtimes.get(id)
 
   if (runtime?.claim?.kind === 'compaction' && runtime.claim.controller === controller) {
+    const wasBusy = hasBusySessions()
+
     runtime.claim = undefined
+    notifyBusyChange(wasBusy)
   }
 }
 
@@ -210,16 +249,18 @@ export const dropRuntime = (id: string) => {
     return
   }
 
+  const wasBusy = hasBusySessions()
+
   if (runtime.claim?.kind === 'run') {
     runtime.claim.run.controller.abort()
   } else {
     runtime.claim?.controller.abort()
   }
 
-  runtime.suggestion?.abort()
   runtime.title?.abort()
   runtime.backgroundCompaction?.abort()
   runtimes.delete(id)
+  notifyBusyChange(wasBusy)
 }
 
 export const revisionOf = (id: string) => runtimes.get(id)?.revision ?? 0

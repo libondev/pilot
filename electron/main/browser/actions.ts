@@ -217,17 +217,7 @@ export const snapshot = async (input: {
   if (tab.refused) {
     sections.push(
       '',
-      `A navigation to ${tab.refused} was refused: only http and https pages open here.`,
-    )
-  }
-
-  if (tab.downloads.length > 0) {
-    sections.push(
-      '',
-      'Downloads:',
-      ...tab.downloads.map(
-        (entry) => `  ${entry.name} → ${entry.path} (${entry.state}, ${entry.bytes} bytes)`,
-      ),
+      `A navigation to ${tab.refused} was refused: only http, https and local file pages open here.`,
     )
   }
 

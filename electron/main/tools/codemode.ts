@@ -9,6 +9,7 @@ import type {
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
+import { unpackedAsarPath } from '../../../shared/core/path-text.js'
 import { codemodeName } from '../../../shared/tools/codemode.js'
 import { delegateName } from '../../../shared/tools/delegate.js'
 import { maxToolResultChars } from '../chat-prune.js'
@@ -112,11 +113,7 @@ const reserveWorker = (signal: AbortSignal, timeoutMs: number) =>
   })
 
 /** Worker threads cannot load ESM scripts from inside app.asar, so packaged runs use the unpacked copy. */
-export const unpackedAsarUrl = (url: string) => {
-  const filePath = fileURLToPath(url)
-
-  return pathToFileURL(filePath.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked'))
-}
+export const unpackedAsarUrl = (url: string) => pathToFileURL(unpackedAsarPath(fileURLToPath(url)))
 
 const codemodeWorkerUrl = () =>
   unpackedAsarUrl(import.meta.resolve('@earendil-works/pi-codemode/worker'))

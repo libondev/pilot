@@ -1,12 +1,6 @@
 import * as z from 'zod'
 import { messageOf } from '../../../shared/core/guards.js'
 import {
-  browserActions,
-  captureActions,
-  tabActions,
-  webBrowserName,
-} from '../../../shared/tools/browser.js'
-import {
   click,
   closeTab,
   evaluate,
@@ -38,6 +32,33 @@ import { defineTool, textResult } from './define.js'
 // Electron's Chromium, with the user's own sign-ins. A `tab` belongs to this conversation
 // and a `ref` to one snapshot: both are short-lived, because the page is the source of truth.
 
+const webBrowserName = 'web_browser'
+
+const browserActions = [
+  'navigate',
+  'snapshot',
+  'click',
+  'fill',
+  'type',
+  'press',
+  'scroll',
+  'screenshot',
+  'wait_for',
+  'upload',
+  'console',
+  'network',
+  'back',
+  'forward',
+  'eval',
+  'tabs',
+  'show',
+  'close',
+] as const
+
+const tabActions = ['list', 'new', 'select', 'close'] as const
+
+const captureActions = ['start', 'read', 'stop'] as const
+
 const textOf = (value: unknown) => JSON.stringify(value, null, 2)
 
 const browserSchema = z.object({
@@ -49,7 +70,9 @@ const browserSchema = z.object({
   url: z
     .string()
     .optional()
-    .describe('navigate: the page to open. "https://" is added when the value names no scheme.'),
+    .describe(
+      'navigate: the page to open. "https://" is added when the value names no scheme; a file URL or an absolute local path opens that file.',
+    ),
   tab: z
     .string()
     .optional()

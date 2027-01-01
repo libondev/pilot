@@ -16,3 +16,7 @@ export const takeHookReminders = (sessionId: string): string[] => {
   pending.delete(sessionId)
   return list
 }
+
+export const clearHookReminders = (sessionId: string) => {
+  pending.delete(sessionId)
+}

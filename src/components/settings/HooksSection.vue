@@ -7,7 +7,6 @@ import type {
   HookView,
 } from '../../../shared/hooks/types.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import type { DeepReadonly } from 'vue'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { messageOf } from '../../../shared/core/guards.js'
@@ -45,7 +44,6 @@ const editorDraft = shallowRef<{ event: HookEvent; group: HookMatcherGroup }>({
   group: { id: '', source: 'user', hooks: [] },
 })
 
-type HookRow = DeepReadonly<HookView>
 type EditorDraft = { event: HookEvent; group: HookMatcherGroup }
 
 let hydrating = false
@@ -54,7 +52,7 @@ let lastSaved = ''
 /** The draft moved while a save was in flight; it has to run once more when that one lands. */
 let pendingSave = false
 
-const configFromViews = (views: readonly HookRow[]): HookConfig => {
+const configFromViews = (views: readonly HookView[]): HookConfig => {
   const config: HookConfig = { version: 1, hooks: {} }
 
   for (const view of views) {
@@ -103,7 +101,7 @@ const persist = async () => {
   busy.value = true
 
   try {
-    await saveUserHooks(JSON.parse(json) as HookConfig)
+    await saveUserHooks(draft.value)
     lastSaved = json
     await refreshHooks()
 
@@ -272,7 +270,7 @@ const toggleEnabled = async (value: unknown) => {
   }
 }
 
-const describeHandler = (handler: CommonHookHandler | DeepReadonly<CommonHookHandler>) => {
+const describeHandler = (handler: CommonHookHandler) => {
   if (handler.type === 'command') {
     return [handler.command, ...(handler.args ?? [])].join(' ')
   }
@@ -294,7 +292,7 @@ const testCwd = computed(
   () => chatContainers.value.flatMap((container) => containerRootsOf(container.id))[0]?.path ?? '',
 )
 
-const test = async (view: HookView | HookRow) => {
+const test = async (view: HookView) => {
   busy.value = true
 
   try {
@@ -327,17 +325,18 @@ onMounted(() => {
     </template>
 
     <div class="space-y-3">
-      <SettingRow
-        class="p-0!"
-        :label="t('settings.hooks.enabled.label')"
-        :description="t('settings.hooks.enabled.hint')"
-      >
-        <PSwitch
-          :model-value="appSettings.hooksEnabled"
-          :aria-label="t('settings.hooks.enabled.label')"
-          @change="toggleEnabled"
-        />
-      </SettingRow>
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.hooks.enabled.label')"
+          :description="t('settings.hooks.enabled.hint')"
+        >
+          <PSwitch
+            :model-value="appSettings.hooksEnabled"
+            :aria-label="t('settings.hooks.enabled.label')"
+            @change="toggleEnabled"
+          />
+        </SettingRow>
+      </div>
 
       <PAlert v-if="hooksError" variant="error">{{ hooksError }}</PAlert>
       <PAlert v-if="hookLastNotice" variant="warning">
@@ -398,8 +397,8 @@ onMounted(() => {
 
       <PAlert v-else>{{ t('settings.hooks.form.empty') }}</PAlert>
 
-      <div v-if="otherViews.length" class="rounded-lg border bg-background-100 p-3">
-        <p class="mb-2 text-xs text-foreground-secondary">
+      <div v-if="otherViews.length" class="rounded-lg border bg-background-100">
+        <p class="border-b px-3 py-2 text-xs text-foreground-secondary">
           {{ t('settings.hooks.otherSources') }}
         </p>
         <div class="divide-y">
@@ -454,17 +453,28 @@ onMounted(() => {
       <PAlert v-else>{{ t('settings.hooks.noWorkspaces') }}</PAlert>
 
       <div v-if="hooks.records.length" class="rounded-lg border bg-background-100 p-3">
-        <div class="mb-2 flex items-center justify-between">
+        <div class="mbe-2 flex items-center justify-between">
           <p class="text-xs text-foreground-secondary">{{ t('settings.hooks.recordsTitle') }}</p>
-          <PButton
-            icon-only
-            size="xs"
-            variant="ghost"
-            :disabled="!hooks.records.length"
-            @click="clearHookRecords"
+          <PPopconfirm
+            :heading="t('settings.hooks.recordsClear')"
+            :description="t('settings.hooks.recordsClearDescription')"
+            :confirm-text="t('settings.hooks.recordsClear')"
+            :cancel-text="t('settings.hooks.form.cancel')"
+            confirm-variant="error"
+            position="bottom-end"
+            @confirm="clearHookRecords"
           >
-            <ITablerTrash />
-          </PButton>
+            <PButton
+              icon-only
+              size="xs"
+              variant="ghost"
+              class="text-red-900"
+              :title="t('settings.hooks.recordsClear')"
+              :aria-label="t('settings.hooks.recordsClear')"
+            >
+              <ITablerTrash />
+            </PButton>
+          </PPopconfirm>
         </div>
 
         <div

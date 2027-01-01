@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,8 @@ import (
 	"sync"
 )
 
+var emptyResult = struct{}{}
+
 type server struct {
 	reader  *bufio.Reader
 	writer  *bufio.Writer
@@ -21,7 +22,6 @@ type server struct {
 	log     *log.Logger
 
 	mu       sync.Mutex
-	cancels  map[int64]context.CancelFunc
 	procs    map[string]*process
 	procSeq  uint64
 	writes   map[string]*openWrite
@@ -30,12 +30,11 @@ type server struct {
 
 func newServer() *server {
 	return &server{
-		reader:  bufio.NewReaderSize(os.Stdin, 64*1024),
-		writer:  bufio.NewWriterSize(os.Stdout, 64*1024),
-		log:     log.New(os.Stderr, "pilot-helper: ", log.LstdFlags),
-		cancels: map[int64]context.CancelFunc{},
-		procs:   map[string]*process{},
-		writes:  map[string]*openWrite{},
+		reader: bufio.NewReaderSize(os.Stdin, 64*1024),
+		writer: bufio.NewWriterSize(os.Stdout, 64*1024),
+		log:    log.New(os.Stderr, "pilot-helper: ", log.LstdFlags),
+		procs:  map[string]*process{},
+		writes: map[string]*openWrite{},
 	}
 }
 
@@ -124,7 +123,7 @@ func (s *server) send(message any) error {
 
 func (s *server) respondResult(id int64, result any) {
 	if result == nil {
-		result = map[string]any{}
+		result = emptyResult
 	}
 
 	if err := s.send(response{ID: id, OK: true, Result: result}); err != nil {
@@ -147,12 +146,6 @@ func (s *server) sendEvent(name string, params any) {
 }
 
 func (s *server) dispatch(req *request) {
-	ctx, cancel := context.WithCancel(context.Background())
-
-	s.mu.Lock()
-	s.cancels[req.ID] = cancel
-	s.mu.Unlock()
-
 	go func() {
 		defer func() {
 			if recovered := recover(); recovered != nil {
@@ -160,14 +153,7 @@ func (s *server) dispatch(req *request) {
 			}
 		}()
 
-		defer func() {
-			s.mu.Lock()
-			delete(s.cancels, req.ID)
-			s.mu.Unlock()
-			cancel()
-		}()
-
-		result, err, after := s.handle(ctx, req.Method, req.Params)
+		result, err, after := s.handle(req.Method, req.Params)
 
 		if err != nil {
 			s.respondError(req.ID, err)
@@ -182,14 +168,12 @@ func (s *server) dispatch(req *request) {
 	}()
 }
 
-func (s *server) handle(ctx context.Context, method string, raw json.RawMessage) (any, error, func()) {
+func (s *server) handle(method string, raw json.RawMessage) (any, error, func()) {
 	switch method {
 	case "hello":
 		return s.handleHello(raw)
-	case "ping":
-		return map[string]any{}, nil, nil
 	case "cancel":
-		return s.handleCancel(raw)
+		return emptyResult, nil, nil
 	case "fs.stat":
 		return s.handleStat(raw)
 	case "fs.probe":
@@ -199,7 +183,9 @@ func (s *server) handle(ctx context.Context, method string, raw json.RawMessage)
 	case "fs.realpath":
 		return s.handleRealpath(raw)
 	case "fs.read":
-		return s.handleRead(ctx, raw)
+		return s.handleRead(raw)
+	case "fs.write":
+		return s.handleWrite(raw)
 	case "fs.writeOpen":
 		return s.handleWriteOpen(raw)
 	case "fs.writeChunk":
@@ -233,7 +219,6 @@ type helloResult struct {
 	OS            string `json:"os"`
 	Arch          string `json:"arch"`
 	Home          string `json:"home"`
-	UID           int    `json:"uid"`
 }
 
 func (s *server) handleHello(raw json.RawMessage) (any, error, func()) {
@@ -262,29 +247,7 @@ func (s *server) handleHello(raw json.RawMessage) (any, error, func()) {
 		OS:            runtime.GOOS,
 		Arch:          runtime.GOARCH,
 		Home:          home,
-		UID:           os.Getuid(),
 	}, nil, nil
-}
-
-type cancelParams struct {
-	ID int64 `json:"id"`
-}
-
-func (s *server) handleCancel(raw json.RawMessage) (any, error, func()) {
-	var params cancelParams
-	if err := decodeParams(raw, &params); err != nil {
-		return nil, err, nil
-	}
-
-	s.mu.Lock()
-	cancel := s.cancels[params.ID]
-	s.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
-
-	return map[string]any{}, nil, nil
 }
 
 func (s *server) shutdown() {

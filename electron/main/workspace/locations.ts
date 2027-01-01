@@ -1,11 +1,24 @@
 import type { ConnectionId, WorkspaceLocation } from '../../../shared/workspace/connections.js'
 import type { FsProbe } from './types.js'
-import { dirname, join, posix } from 'node:path'
+import { basename, dirname, join, posix } from 'node:path'
 import { listChatContainers } from '../../../shared/chat/chat-store.js'
 import { canonicalPath } from '../../../shared/chat/workspace-file.js'
 import { isLocalConnectionId, localConnectionId } from '../../../shared/workspace/connections.js'
 import { RemoteError } from './protocol.js'
 import { workspaceBackend } from './registry.js'
+
+/** In-process notification that prompt inputs changed, so gate caches skip the next stat check. */
+const promptInputListeners = new Set<(keys?: readonly string[]) => void>()
+
+export const onPromptInputsInvalidated = (listener: (keys?: readonly string[]) => void) => {
+  promptInputListeners.add(listener)
+}
+
+export const invalidatePromptInputs = (keys?: readonly string[]) => {
+  for (const listener of promptInputListeners) {
+    listener(keys)
+  }
+}
 
 /** POSIX for remote connections, host-native for local ones. */
 export const joinLocationPath = (connectionId: ConnectionId, base: string, ...parts: string[]) =>
@@ -13,6 +26,9 @@ export const joinLocationPath = (connectionId: ConnectionId, base: string, ...pa
 
 export const dirnameLocationPath = (connectionId: ConnectionId, path: string) =>
   isLocalConnectionId(connectionId) ? dirname(path) : posix.dirname(path)
+
+export const basenameLocationPath = (connectionId: ConnectionId, path: string) =>
+  isLocalConnectionId(connectionId) ? basename(path) : posix.basename(path)
 
 export const normalizeConnectionPath = (connectionId: ConnectionId, path: string): string =>
   isLocalConnectionId(connectionId) ? canonicalPath(path) : posix.normalize(path)
@@ -57,8 +73,25 @@ const probeLocationPaths = async (
   })
 }
 
+export type GatePaths = Map<ConnectionId, Set<string>>
+
+export const addGatePath = (
+  byConnection: GatePaths,
+  connectionId: ConnectionId,
+  path: string,
+): void => {
+  let paths = byConnection.get(connectionId)
+
+  if (!paths) {
+    paths = new Set()
+    byConnection.set(connectionId, paths)
+  }
+
+  paths.add(normalizeConnectionPath(connectionId, path))
+}
+
 /** A stable string of what a set of paths looks like, for comparing one turn's probe with the last. */
-export const probeGateSignature = async (
+const probeGateSignature = async (
   byConnection: ReadonlyMap<ConnectionId, ReadonlySet<string>>,
 ): Promise<string> => {
   const items: string[] = []
@@ -81,6 +114,77 @@ export const probeGateSignature = async (
   }
 
   return JSON.stringify(items.sort())
+}
+
+/** Memoizes async discovery results while their probed gate paths keep the same signature. */
+export const createGateCache = <T>(
+  options: { cap?: number; shouldInvalidate?: (keys?: readonly string[]) => boolean } = {},
+) => {
+  const cap = options.cap ?? 32
+  const entries = new Map<string, { signature: string; gatePaths: GatePaths; value: T }>()
+  const pending = new Map<string, Promise<T>>()
+  let generation = 0
+
+  const clear = () => {
+    generation += 1
+    entries.clear()
+    pending.clear()
+  }
+
+  onPromptInputsInvalidated((keys) => {
+    if (!options.shouldInvalidate || options.shouldInvalidate(keys)) {
+      clear()
+    }
+  })
+
+  const get = (
+    key: string,
+    load: () => Promise<{ value: T; gatePaths: GatePaths }>,
+  ): Promise<T> => {
+    const inFlight = pending.get(key)
+
+    if (inFlight) {
+      return inFlight
+    }
+
+    let task: Promise<T>
+
+    task = (async () => {
+      const gen = generation
+      const cached = entries.get(key)
+
+      if (cached) {
+        const current = await probeGateSignature(cached.gatePaths)
+
+        if (current === cached.signature && gen === generation) {
+          return cached.value
+        }
+      }
+
+      const loaded = await load()
+      const signature = await probeGateSignature(loaded.gatePaths)
+
+      if (gen === generation) {
+        if (entries.size >= cap) {
+          entries.clear()
+        }
+
+        entries.set(key, { signature, gatePaths: loaded.gatePaths, value: loaded.value })
+      }
+
+      return loaded.value
+    })().finally(() => {
+      if (pending.get(key) === task) {
+        pending.delete(key)
+      }
+    })
+
+    pending.set(key, task)
+
+    return task
+  }
+
+  return { get, clear }
 }
 
 /** Remote roots win over the local fallback; the most specific root owns the path. */

@@ -7,6 +7,7 @@ import type {
   GitWorkspaceChanges,
 } from '../../../shared/git/changes.js'
 import type { PanelTarget } from '../../composables/layout/use-right-panel.js'
+import PScrollArea from 'pxd/components/scroll-area'
 import { computed, onMounted, shallowRef, watch } from 'vue'
 import { fuzzyMatch } from '../../../shared/chat/fuzzy.js'
 import { fileNameOf } from '../../../shared/core/file-name.js'
@@ -41,10 +42,10 @@ const statusMark: Record<GitChangeStatus, string> = {
 }
 
 const statusClass: Record<GitChangeStatus, string> = {
-  added: 'text-green-700',
-  modified: 'text-amber-700',
-  deleted: 'text-red-700',
-  renamed: 'text-blue-700',
+  added: 'text-green-900',
+  modified: 'text-amber-900',
+  deleted: 'text-red-900',
+  renamed: 'text-blue-900',
 }
 
 const changes = shallowRef<GitWorkspaceChanges>({ projects: [], truncated: false })
@@ -53,6 +54,8 @@ const failure = shallowRef('')
 
 const selectedKey = shallowRef('')
 const expandedKeys = shallowRef<string[]>([])
+const query = shallowRef('')
+const treeArea = shallowRef<InstanceType<typeof PScrollArea>>()
 
 const text = shallowRef<Extract<GitFileText, { ok: true }> | null>(null)
 const textFailure = shallowRef('')
@@ -115,7 +118,7 @@ const markClass = (file?: GitFileChange) => {
     return ''
   }
 
-  return file.conflict ? 'text-purple-700' : statusClass[file.status]
+  return file.conflict ? 'text-purple-900' : statusClass[file.status]
 }
 
 const titleOf = (file?: GitFileChange) => {
@@ -262,18 +265,34 @@ onMounted(() => void load())
 
     <div class="changes-view-split flex-1 min-h-0">
       <div class="changes-view-list min-h-0 flex flex-col">
-        <PScrollArea class="flex-1 min-h-0" content-class="p-1" fader-direction="vertical">
+        <div class="shrink-0 px-1 pt-1 pb-1">
+          <PInputSearch
+            v-model="query"
+            clearable
+            :placeholder="t('rightPanel.changes.search')"
+            :aria-label="t('rightPanel.changes.search')"
+            :loading="loading"
+          />
+        </div>
+
+        <PScrollArea
+          ref="treeArea"
+          class="flex-1 min-h-0"
+          content-class="px-1 pb-1"
+          fader-direction="vertical"
+        >
           <PTree
             :expanded-keys="expandedKeys"
             :data="tree"
             :model-value="selectedKey"
+            virtual
+            :scroll-target="treeArea?.contentEl ?? null"
+            :search-value="query"
             :indent="0"
             :show-switcher="false"
             :show-checkbox="false"
             expand-only
-            filterable
             :filter-method="nodeMatches"
-            :search-placeholder="t('rightPanel.changes.search')"
             @update:expanded-keys="onExpanded"
             @update:model-value="onSelect"
           >

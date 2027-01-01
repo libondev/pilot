@@ -45,12 +45,7 @@ type RawMessageRow = {
 
 type ReadSessionMode = 'summary' | 'messages' | 'search'
 
-const escapeAttr = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
+import { formatXmlAttrs as formatAttrs } from '../../shared/core/xml.js'
 
 const escapeLike = (value: string) =>
   value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')
@@ -189,13 +184,6 @@ const dedupeRefs = (
 
   return unique
 }
-
-const formatAttrs = (attrs: readonly [string, string | number | undefined][]) =>
-  attrs
-    .flatMap(([key, value]) =>
-      value === undefined || value === '' ? [] : [`${key}="${escapeAttr(String(value))}"`],
-    )
-    .join(' ')
 
 const buildSingleSessionBlock = (
   meta: SessionMetaRow | undefined,

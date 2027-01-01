@@ -22,9 +22,17 @@ const maxOutputChars = 16 * 1024
 const maxRunning = 8
 const maxEntries = 20
 const killGraceMs = 2000
-const stopWaitMs = 5000
-const startGraceMs = 2000
-const startSettleMs = 200
+const stopWaitMs = 10_000
+const defaultStartGraceMs = 2000
+const defaultStartSettleMs = 200
+let startGraceMs = defaultStartGraceMs
+let startSettleMs = defaultStartSettleMs
+
+/** Widens the startup window so tests do not race a slow shell launch. */
+export const setBackgroundStartWindowForTest = (window?: { graceMs: number; settleMs: number }) => {
+  startGraceMs = window?.graceMs ?? defaultStartGraceMs
+  startSettleMs = window?.settleMs ?? defaultStartSettleMs
+}
 
 // Built from the escape code so the pattern carries no control character of its own.
 const ansiPattern = new RegExp(
@@ -59,6 +67,7 @@ type Entry = {
   logTail: string
   stopping: boolean
   killTimer?: NodeJS.Timeout
+  killPromise?: Promise<void>
   exited: Promise<void>
   sawOutput: () => void
 }
@@ -225,14 +234,21 @@ const tailText = (text: string, lines: number) => {
 }
 
 const killEntry = (entry: Entry, signal: 'TERM' | 'KILL' = 'TERM') => {
-  void entry.handle.kill(signal).catch(() => undefined)
+  if (!entry.killPromise) {
+    entry.killPromise = entry.handle
+      .kill(signal)
+      .catch(() => undefined)
+      .finally(() => {
+        entry.killPromise = undefined
+      })
+  }
 
   if (signal === 'TERM' && !entry.killTimer) {
     entry.killTimer = setTimeout(() => {
       entry.killTimer = undefined
 
       if (entry.info.status === 'running') {
-        void entry.handle.kill('KILL').catch(() => undefined)
+        killEntry(entry, 'KILL')
       }
     }, killGraceMs)
     entry.killTimer.unref?.()
@@ -393,7 +409,9 @@ const stopEntries = async (list: Entry[]) => {
   await Promise.all(list.map(stopEntry))
 
   for (const entry of list) {
-    entries.delete(entry.info.id)
+    if (entry.info.status !== 'running') {
+      entries.delete(entry.info.id)
+    }
   }
 }
 

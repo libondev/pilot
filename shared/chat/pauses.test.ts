@@ -196,3 +196,21 @@ it('lists the earliest stored pause kind of every session in one query', () => {
   expect(kinds.get(second.id)).toBe('approval')
   expect(kinds.get(idle.id)).toBeUndefined()
 })
+
+it('filters storedPauseKinds to the requested session ids', () => {
+  const first = startReply()
+  const second = startReply()
+  const third = startReply()
+
+  saveStoredPause({ requestId: 'f-1', sessionId: first.id, kind: 'question', payload: {} })
+  saveStoredPause({ requestId: 'f-2', sessionId: second.id, kind: 'approval', payload: {} })
+  saveStoredPause({ requestId: 'f-3', sessionId: third.id, kind: 'question', payload: {} })
+
+  expect(storedPauseKinds([]).size).toBe(0)
+
+  const subset = storedPauseKinds([first.id, second.id])
+
+  expect(subset.get(first.id)).toBe('question')
+  expect(subset.get(second.id)).toBe('approval')
+  expect(subset.has(third.id)).toBe(false)
+})

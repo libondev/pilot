@@ -16,7 +16,7 @@ describe.skipIf(!enabled)('remote workspace hooks integration', () => {
   let dispatch: typeof import('./dispatch.js').dispatch
   let workspaceBackend: typeof import('../workspace/registry.js').workspaceBackend
   let removeWorkspaceConnection: typeof import('../workspace/registry.js').removeWorkspaceConnection
-  let writeSettings: typeof import('../settings-write.js').writeSettings
+  let writeSettings: typeof import('../settings-store.js').writeSettings
   let backend: ReturnType<typeof import('../workspace/registry.js').workspaceBackend>
   let closeChatDatabase: () => void
 
@@ -35,7 +35,7 @@ describe.skipIf(!enabled)('remote workspace hooks integration', () => {
     const db = await import('../../../shared/chat/chat-db.js')
     const registry = await import('../workspace/registry.js')
     const hooksDispatch = await import('./dispatch.js')
-    const settingsWrite = await import('../settings-write.js')
+    const settingsWrite = await import('../settings-store.js')
 
     closeChatDatabase = db.closeChatDatabase
     dispatch = hooksDispatch.dispatch

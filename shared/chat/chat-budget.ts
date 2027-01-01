@@ -16,7 +16,7 @@ export type CompactionConfig = {
   background?: boolean
 }
 
-export type ResolvedCompactionPolicy = {
+type ResolvedCompactionPolicy = {
   enabled: boolean
   background: boolean
 }

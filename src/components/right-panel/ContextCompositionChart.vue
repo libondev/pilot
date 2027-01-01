@@ -21,11 +21,14 @@ const props = withDefaults(
     systemPromptTokens?: number
     /** The system message appended while the prompt inputs differ from what was frozen. */
     promptUpdate?: string | null
+    /** The last message seq the conversation held when that update was rendered. */
+    promptUpdateSeq?: number | null
     compaction?: ChatContextCompaction
-    height?: number
   }>(),
-  { systemPromptTokens: 0, promptUpdate: null, height: 140 },
+  { systemPromptTokens: 0, promptUpdate: null, promptUpdateSeq: null },
 )
+
+const chartHeight = 140
 
 const { t, n } = useI18n()
 
@@ -58,6 +61,7 @@ const composition = computed(() =>
     messages: props.messages,
     systemPromptTokens: props.systemPromptTokens,
     promptUpdate: props.promptUpdate,
+    promptUpdateSeq: props.promptUpdateSeq,
     ...(props.compaction ? { compaction: props.compaction } : {}),
   }),
 )
@@ -469,9 +473,17 @@ const tooltipStyle = computed(() => {
   return { left: `${center}px`, top: '0px', transform: 'translateX(-50%)' }
 })
 
+let isDark = document.documentElement.classList.contains('dark')
 useMutationObserver(
   () => document.documentElement,
-  () => build(),
+  () => {
+    const nextDark = document.documentElement.classList.contains('dark')
+
+    if (nextDark !== isDark) {
+      isDark = nextDark
+      build()
+    }
+  },
   { attributeFilter: ['class'] },
 )
 
@@ -531,7 +543,7 @@ watch(chartData, () => {
 
 <template>
   <div class="flex flex-col gap-2">
-    <div v-show="hasData" class="relative w-full border-b" :style="{ height: `${height}px` }">
+    <div v-show="hasData" class="relative w-full border-b" :style="{ height: `${chartHeight}px` }">
       <div ref="chartEl" class="size-full" @pointerleave="hovered = null"></div>
 
       <div
@@ -574,7 +586,7 @@ watch(chartData, () => {
           <span class="min-w-0 flex-1 truncate text-foreground-secondary">{{ item.label }}</span>
           <template v-if="item.value !== undefined">
             <span class="tabular-nums text-foreground">{{ item.value }}</span>
-            <span class="w-10 text-right tabular-nums text-foreground-secondary">{{
+            <span class="w-10 text-end tabular-nums text-foreground-secondary">{{
               item.percent
             }}</span>
           </template>

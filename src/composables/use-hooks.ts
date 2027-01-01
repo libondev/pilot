@@ -6,7 +6,7 @@ import type {
   HookState,
   HookTrustedRoot,
 } from '../../shared/hooks/types.js'
-import { onScopeDispose, readonly, shallowRef } from 'vue'
+import { onScopeDispose, shallowReadonly, shallowRef } from 'vue'
 import { errorText } from '../i18n/errors.js'
 import { whenApi } from '../ipc/action.js'
 import { electronApi as api } from '../ipc/electron-api.js'
@@ -117,11 +117,11 @@ export const useHooks = () => {
   }
 
   return {
-    hooks: readonly(state),
-    hooksError: readonly(error),
-    hooksLoading: readonly(loading),
-    hookLastRecord: readonly(lastRecord),
-    hookLastNotice: readonly(lastNotice),
+    hooks: shallowReadonly(state),
+    hooksError: shallowReadonly(error),
+    hooksLoading: shallowReadonly(loading),
+    hookLastRecord: shallowReadonly(lastRecord),
+    hookLastNotice: shallowReadonly(lastNotice),
     refreshHooks,
     saveUserHooks,
     trustHookRoot,

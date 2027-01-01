@@ -106,7 +106,7 @@ onBeforeUnmount(() => stopReveal?.())
             role="tab"
             :aria-selected="tab.id === activeId"
             :title="pathOf(tab)"
-            class="min-w-0 h-7 px-2 flex items-center font-medium outline-none self-focus-ring gap-1 text-xs truncate max-w-44 motion-safe:transition-colors"
+            class="min-w-0 h-7 ps-2 pe-1 flex items-center font-medium outline-none self-focus-ring gap-1 text-xs truncate max-w-44 rounded-md transition-colors motion-reduced:transition-none"
             :class="tab.id === activeId ? 'text-foreground' : 'text-foreground-secondary'"
             @click="activate(tab.id)"
             @click.middle.prevent="closeTab(tab)"
@@ -117,15 +117,15 @@ onBeforeUnmount(() => stopReveal?.())
               class="size-3 shrink-0 text-foreground-secondary"
             />
             <span class="min-w-0 truncate">{{ titleOf(tab) }}</span>
-            <span
-              class="cursor-pointer p-1 rounded-sm -me-1 outline-none self-focus-ring hover:bg-background-hover active:bg-background-active motion-safe:transition-colors"
-              :aria-label="$t('rightPanel.closeTab')"
-              :title="$t('rightPanel.closeTab')"
-              tabindex="0"
-              @click.stop="closeTab(tab)"
-            >
-              <ITablerX />
-            </span>
+          </button>
+          <button
+            type="button"
+            class="h-7 w-6 shrink-0 me-0.5 flex items-center justify-center rounded-md outline-none self-focus-ring hover:bg-background-hover active:bg-background-active transition-colors motion-reduced:transition-none"
+            :aria-label="$t('rightPanel.closeTab')"
+            :title="$t('rightPanel.closeTab')"
+            @click.stop="closeTab(tab)"
+          >
+            <ITablerX />
           </button>
         </div>
       </div>

@@ -20,9 +20,9 @@ export type ReplySnapshot = {
   error?: string
   interrupted?: boolean
   stopped?: boolean
+  truncated?: boolean
   usage?: ChatUsage
   durationMs?: number
-  responseMs?: number
   ttftMs?: number
 }
 
@@ -44,11 +44,11 @@ export const parseSnapshot = (text: string): ReplySnapshot | undefined => {
       ...(typeof value.error === 'string' ? { error: value.error } : {}),
       ...(value.interrupted ? { interrupted: true } : {}),
       ...(value.stopped ? { stopped: true } : {}),
+      ...(value.truncated ? { truncated: true } : {}),
       ...(value.usage && typeof value.usage === 'object'
         ? { usage: value.usage as ChatUsage }
         : {}),
       ...(typeof value.durationMs === 'number' ? { durationMs: value.durationMs } : {}),
-      ...(typeof value.responseMs === 'number' ? { responseMs: value.responseMs } : {}),
       ...(typeof value.ttftMs === 'number' ? { ttftMs: value.ttftMs } : {}),
     }
   } catch {
@@ -69,9 +69,9 @@ const snapshotOf = (row: MessageRow): ReplySnapshot => {
     ...(row.error ? { error: row.error } : {}),
     ...(row.interrupted ? { interrupted: true } : {}),
     ...(row.stopped ? { stopped: true } : {}),
+    ...(row.truncated ? { truncated: true } : {}),
     ...(usage ? { usage } : {}),
     ...(typeof row.duration_ms === 'number' ? { durationMs: row.duration_ms } : {}),
-    ...(typeof row.response_ms === 'number' ? { responseMs: row.response_ms } : {}),
     ...(typeof row.ttft_ms === 'number' ? { ttftMs: row.ttft_ms } : {}),
   }
 }
@@ -95,18 +95,23 @@ export const archiveReply = (
   promptId: string,
   row: MessageRow,
 ) => {
-  if (!row.parts && !row.error && !row.stopped && !row.interrupted) {
+  if (!row.parts && !row.error && !row.stopped && !row.interrupted && !row.truncated) {
     return
   }
 
   db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      on conflict (session_id, prompt_id, variant_index) do update set
        variant_count = excluded.variant_count,
        archived_at = excluded.archived_at,
-       snapshot = excluded.snapshot`,
+       snapshot = excluded.snapshot,
+       provider_id = excluded.provider_id,
+       model_id = excluded.model_id,
+       used_at = excluded.used_at,
+       usage_totals = excluded.usage_totals`,
   ).run(
     sessionId,
     promptId,
@@ -114,6 +119,10 @@ export const archiveReply = (
     row.variant_count,
     new Date().toISOString(),
     JSON.stringify(snapshotOf(row)),
+    row.provider_id,
+    row.model_id,
+    row.created_at,
+    row.usage_totals,
   )
 }
 
@@ -125,9 +134,9 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
 
   db.prepare(
     `update messages set parts = ?, transcript = ?, provider_id = ?, model_id = ?, error = ?,
-         interrupted = ?, stopped = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
+         interrupted = ?, stopped = ?, truncated = ?, input_tokens = ?, output_tokens = ?, cache_read_tokens = ?,
          cache_write_tokens = ?, total_tokens = ?, context_breakdown = ?, usage_totals = ?,
-         duration_ms = ?, response_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
+         duration_ms = ?, ttft_ms = ?, created_at = ?, finished = 1,
          shown_len = ?, toc_preview = ?, image_count = ?, tool_call_count = ?
        where id = ?`,
   ).run(
@@ -138,6 +147,7 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     snapshot.error ?? null,
     snapshot.interrupted ? 1 : 0,
     snapshot.stopped ? 1 : 0,
+    snapshot.truncated ? 1 : 0,
     usage?.input ?? null,
     usage?.output ?? null,
     usage?.cacheRead ?? null,
@@ -146,7 +156,6 @@ const applySnapshot = (db: DatabaseSync, messageId: string, snapshot: ReplySnaps
     usage?.context ? JSON.stringify(usage.context) : null,
     usage?.totals ? JSON.stringify(usage.totals) : null,
     snapshot.durationMs ?? null,
-    snapshot.responseMs ?? null,
     snapshot.ttftMs ?? null,
     snapshot.createdAt,
     meta.shownLen,
@@ -201,8 +210,9 @@ export const insertArchivedVariant = (
 ) => {
   db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)`,
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.sessionId,
     input.promptId,
@@ -210,6 +220,10 @@ export const insertArchivedVariant = (
     Math.max(1, input.variantCount),
     input.archivedAt,
     JSON.stringify(input.snapshot),
+    input.snapshot.providerId ?? null,
+    input.snapshot.modelId ?? null,
+    input.snapshot.createdAt ?? null,
+    input.snapshot.usage?.totals ? JSON.stringify(input.snapshot.usage.totals) : null,
   )
 }
 
@@ -258,18 +272,27 @@ export const copyPromptVariants = (
   promptIds: ReadonlyMap<string, string>,
 ) => {
   const variants = db
-    .prepare('select * from reply_variants where session_id = ?')
+    .prepare(
+      `select prompt_id, variant_index, variant_count, archived_at, snapshot,
+              provider_id, model_id, used_at, usage_totals
+         from reply_variants where session_id = ?`,
+    )
     .all(sourceId) as {
     prompt_id: string
     variant_index: number
     variant_count: number
     archived_at: string
     snapshot: string
+    provider_id: string | null
+    model_id: string | null
+    used_at: string | null
+    usage_totals: string | null
   }[]
   const insert = db.prepare(
     `insert into reply_variants
-       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot)
-     values (?, ?, ?, ?, ?, ?)`,
+       (session_id, prompt_id, variant_index, variant_count, archived_at, snapshot,
+        provider_id, model_id, used_at, usage_totals)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
 
   for (const variant of variants) {
@@ -283,6 +306,10 @@ export const copyPromptVariants = (
         variant.variant_count,
         variant.archived_at,
         variant.snapshot,
+        variant.provider_id,
+        variant.model_id,
+        variant.used_at,
+        variant.usage_totals,
       )
     }
   }

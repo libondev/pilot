@@ -1,8 +1,13 @@
 import type { ChatMessage } from '../../../shared/chat/chat.js'
-import type { ChatListItem } from './message-capabilities.js'
 import { describe, expect, it } from 'vite-plus/test'
-import { ref } from 'vue'
-import { createMessageCapabilities } from './message-capabilities.js'
+import {
+  canContinueReply,
+  canCopyReply,
+  canRegenerateReply,
+  hasReplyText,
+  hasVariants,
+  lastReplyIdOf,
+} from './message-capabilities.js'
 
 const prompt = (id: string): ChatMessage => ({
   id,
@@ -21,50 +26,56 @@ const reply = (id: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
   ...extra,
 })
 
-const capabilitiesOf = (items: ChatListItem[]) =>
-  createMessageCapabilities({
-    items: ref(items),
-    streaming: ref(false),
-    writable: ref(true),
-    editing: ref(false),
-    followUps: ref(false),
+describe('message capabilities', () => {
+  it('offers continue and not regenerate for a stopped, interrupted, failed or truncated reply', () => {
+    for (const extra of [
+      { stopped: true },
+      { interrupted: true },
+      { error: 'chat.requestFailed' },
+      { truncated: true },
+      { stopped: true, content: '' },
+      { interrupted: true, content: '' },
+      { error: 'chat.requestFailed', content: '' },
+      { truncated: true, content: '' },
+    ] satisfies Partial<ChatMessage>[]) {
+      const incomplete = reply('r1', extra)
+
+      expect(canContinueReply(incomplete)).toBe(true)
+      expect(canRegenerateReply(incomplete)).toBe(false)
+    }
   })
 
-describe('canContinue', () => {
-  it('offers continue for an interrupted reply, with or without text', () => {
-    const interrupted = reply('r1', { content: '', interrupted: true })
-
-    expect(capabilitiesOf([prompt('p1'), interrupted]).canContinue(interrupted)).toBe(true)
-  })
-
-  it('offers continue for a stopped reply with words or a tool call, and not for one that wrote nothing', () => {
-    const stopped = reply('r1', {
-      stopped: true,
-      parts: [{ id: 't1', type: 'text', text: 'answer' }],
-    })
-    const toolOnly = reply('r2', {
-      stopped: true,
-      content: '',
-      parts: [{ id: 'c1', type: 'tool', name: 'read', input: '{}' }],
-    })
-    const empty = reply('r3', {
-      stopped: true,
-      content: '',
-      parts: [{ id: 's1', type: 'suggestions', items: [] }],
-    })
-
-    expect(capabilitiesOf([prompt('p1'), stopped]).canContinue(stopped)).toBe(true)
-    expect(capabilitiesOf([prompt('p1'), toolOnly]).canContinue(toolOnly)).toBe(true)
-    expect(capabilitiesOf([prompt('p1'), empty]).canContinue(empty)).toBe(false)
-  })
-
-  it('does not offer continue for a plain answer or a reply that is not the last', () => {
+  it('offers regenerate and not continue for a reply that finished normally', () => {
     const plain = reply('r1')
-    const interrupted = reply('r1', { interrupted: true })
 
-    expect(capabilitiesOf([prompt('p1'), plain]).canContinue(plain)).toBe(false)
-    expect(capabilitiesOf([prompt('p1'), interrupted, prompt('p2')]).canContinue(interrupted)).toBe(
-      false,
-    )
+    expect(canRegenerateReply(plain)).toBe(true)
+    expect(canContinueReply(plain)).toBe(false)
+  })
+
+  it('identifies the last reply only when idle and ending with an assistant message', () => {
+    const p1 = prompt('p1')
+    const r1 = reply('r1', { interrupted: true })
+    const p2 = prompt('p2')
+    const r2 = reply('r2')
+
+    expect(lastReplyIdOf([p1, r1, p2, r2], false)).toBe('r2')
+    expect(lastReplyIdOf([p1, r1, p2, r2], true)).toBeUndefined()
+    expect(lastReplyIdOf([p1, r1, p2], false)).toBeUndefined()
+  })
+
+  it('gates reply text, copy and variants', () => {
+    const plain = reply('r1', { variantCount: 2 })
+    const failed = reply('r2', { error: 'chat.requestFailed', content: 'partial' })
+    const interrupted = reply('r3', { interrupted: true })
+
+    expect(hasReplyText(plain)).toBe(true)
+    expect(canCopyReply(plain)).toBe(true)
+    expect(hasVariants(plain)).toBe(true)
+
+    expect(hasReplyText(failed)).toBe(false)
+    expect(canCopyReply(failed)).toBe(false)
+    expect(hasReplyText(interrupted)).toBe(true)
+    expect(canCopyReply(interrupted)).toBe(false)
+    expect(hasVariants(interrupted)).toBe(false)
   })
 })

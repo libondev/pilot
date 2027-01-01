@@ -1,7 +1,6 @@
 import type {
   ChatEvent,
   ChatHistory,
-  ChatMessage,
   ChatMessageOp,
   ChatRunState,
   ChatSession,
@@ -13,13 +12,14 @@ import type {
 import {
   listChatContainers,
   listChatSessions,
+  listChildIdsByParent,
   listChildSessions,
   readChatSessionMeta,
 } from '../../shared/chat/chat-store.js'
-import { wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
+import { wireCompactionOf, wireMessageOf, wirePartOf } from '../../shared/chat/chat-wire.js'
 import { historyEntryOf, pageOfMessages } from '../../shared/chat/chat.js'
 import { storedPauseKinds, storedPausesOfSession } from '../../shared/chat/pauses.js'
-import { listLatestSquadBoard, listSquadNotes } from '../../shared/chat/squad-store.js'
+import { listSharedNotes, listSharedTasks } from '../../shared/chat/shared-store.js'
 import { ipcChannels } from '../../shared/ipc/channels.js'
 import { broadcastToWindows } from './broadcast.js'
 import { approvalFromPauses, approvalPauseOf } from './chat-approval.js'
@@ -79,12 +79,32 @@ export const broadcastChatEvent = (event: ChatEvent) =>
 // lease row does; the store only holds what has landed in the database.
 export const listSummaries = (): ChatSessionSummary[] => {
   const pauses = storedPauseKinds()
+  const childrenByParent = listChildIdsByParent()
 
-  return listChatSessions().map((session) => ({
-    ...session,
-    running: runOf(session.id) !== undefined,
-    waiting: pauseKindOf(session.id) ?? pauses.get(session.id) ?? null,
-  }))
+  return listChatSessions().map((session) => {
+    const childIds = childrenByParent.get(session.id) ?? []
+    const running =
+      runOf(session.id) !== undefined || childIds.some((childId) => runOf(childId) !== undefined)
+    const ownWaiting = pauseKindOf(session.id) ?? pauses.get(session.id)
+    let waiting = ownWaiting ?? null
+
+    if (!waiting) {
+      for (const childId of childIds) {
+        const childWaiting = pauseKindOf(childId) ?? pauses.get(childId)
+
+        if (childWaiting) {
+          waiting = childWaiting
+          break
+        }
+      }
+    }
+
+    return {
+      ...session,
+      running,
+      waiting,
+    }
+  })
 }
 
 export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSummary[] => {
@@ -94,7 +114,7 @@ export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSumm
     return []
   }
 
-  const pauses = storedPauseKinds()
+  const pauses = storedPauseKinds(children.map((child) => child.id))
 
   return children.map((child) => ({
     ...child,
@@ -103,40 +123,51 @@ export const listSubagentSummaries = (parentSessionId: string): ChatSubagentSumm
   }))
 }
 
-export const emitSubagents = (parentSessionId: string) => {
+export const emitSubagents = (
+  parentSessionId: string,
+  options?: { broadcastSessions?: boolean },
+) => {
   try {
     broadcastChatEvent({
       type: 'subagents',
       parentSessionId,
       subagents: listSubagentSummaries(parentSessionId),
     })
+
+    if (options?.broadcastSessions !== false) {
+      broadcastSessions()
+    }
   } catch (error) {
     logError('chat', 'failed to list subagents', error)
   }
 }
 
-export const emitSquadNotes = (sessionId: string) => {
+export const emitSharedNotes = (sessionId: string) => {
   try {
     broadcastChatEvent({
-      type: 'squad-notes',
+      type: 'shared-notes',
       sessionId,
-      notes: listSquadNotes(sessionId),
+      notes: listSharedNotes(sessionId),
     })
   } catch (error) {
-    logError('chat', 'failed to list squad notes', error)
+    logError('chat', 'failed to list shared notes', error)
   }
 }
 
-export const emitSquadBoard = (sessionId: string) => {
+export const emitSharedTasks = (sessionId: string) => {
   try {
     broadcastChatEvent({
-      type: 'squad-board',
+      type: 'shared-tasks',
       sessionId,
-      entries: listLatestSquadBoard(sessionId, 500),
+      tasks: listSharedTasks(sessionId),
     })
   } catch (error) {
-    logError('chat', 'failed to list squad board', error)
+    logError('chat', 'failed to list shared tasks', error)
   }
+}
+
+export const emitSharedBoard = (sessionId: string) => {
+  broadcastChatEvent({ type: 'shared-board', sessionId })
 }
 
 export const broadcastSessions = () => {
@@ -155,17 +186,19 @@ export const broadcastContainers = () => {
   }
 }
 
-/** Drops an image's bytes: the renderer asks for them by part id when it first draws the picture. */
-export const messageRefOf = (message: ChatMessage): ChatMessage => wireMessageOf(message)
-
 const metaOf = (session: ChatSession | ChatSessionMeta): ChatSessionMeta => {
+  let base: ChatSessionMeta
+
   if ('messages' in session) {
     const { messages: _messages, ...meta } = session
-
-    return meta
+    base = meta
+  } else {
+    base = session
   }
 
-  return session
+  const compaction = wireCompactionOf(base.compaction)
+
+  return compaction ? { ...base, compaction } : base
 }
 
 const runStateOf = (sessionId: string): ChatRunState => {
@@ -208,32 +241,24 @@ const historyOf = (session: ChatSession, hasEarlier: boolean): ChatHistory => ({
   entries: session.messages.map(historyEntryOf),
 })
 
-const stateWith = (
-  session: ChatSession,
-  messages: ChatSession['messages'],
-  history: ChatHistory,
-): ChatSessionState => {
+/** The store already split the window and wired image refs; no message is parsed twice here. */
+export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState => {
   flushRunDeltas(session.id)
+  const compaction = wireCompactionOf(session.compaction)
 
   return {
-    session: { ...session, messages, history },
+    session: {
+      ...session,
+      ...(compaction ? { compaction } : {}),
+      messages: session.messages,
+      history,
+    },
     revision: revisionOf(session.id),
     ...runStateOf(session.id),
   }
 }
 
-export const stateOf = (session: ChatSession): ChatSessionState => {
-  const page = pageOfMessages(session.messages)
-
-  return stateWith(session, page.messages.map(wireMessageOf), historyOf(session, page.hasEarlier))
-}
-
-/** The store already split the window and wired image refs; no message is parsed twice here. */
-export const stateOfWindow = (session: ChatSession, history: ChatHistory): ChatSessionState =>
-  stateWith(session, session.messages, history)
-
-/** The durable half changed; the transcript is not part of this event. */
-export const emitSession = (session: ChatSession | ChatSessionMeta) => {
+const sendSessionEvent = (session: ChatSession | ChatSessionMeta) => {
   flushRunDeltas(session.id)
 
   broadcastChatEvent({
@@ -242,13 +267,9 @@ export const emitSession = (session: ChatSession | ChatSessionMeta) => {
     revision: bumpRevision(session.id),
     session: metaOf(session),
   })
-
-  if (session.parentSessionId) {
-    emitSubagents(session.parentSessionId)
-  }
 }
 
-export const emitRun = (sessionId: string) => {
+const sendRunEvent = (sessionId: string) => {
   flushRunDeltas(sessionId)
 
   broadcastChatEvent({
@@ -257,6 +278,19 @@ export const emitRun = (sessionId: string) => {
     revision: bumpRevision(sessionId),
     run: runStateOf(sessionId),
   })
+}
+
+/** The durable half changed; the transcript is not part of this event. */
+export const emitSession = (session: ChatSession | ChatSessionMeta) => {
+  sendSessionEvent(session)
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
+}
+
+export const emitRun = (sessionId: string) => {
+  sendRunEvent(sessionId)
 
   const parentId = readChatSessionMeta(sessionId)?.parentSessionId
 
@@ -285,15 +319,19 @@ export const emitMessagesReset = (session: ChatSession) => {
   emitMessages(session.id, [
     {
       op: 'reset',
-      messages: page.messages.map(messageRefOf),
+      messages: page.messages.map(wireMessageOf),
       history: historyOf(session, page.hasEarlier),
     },
   ])
 }
 
 export const emitState = (session: ChatSession) => {
-  emitSession(session)
-  emitRun(session.id)
+  sendSessionEvent(session)
+  sendRunEvent(session.id)
+
+  if (session.parentSessionId) {
+    emitSubagents(session.parentSessionId)
+  }
 }
 
 /** Reads the session back and re-emits it, for work that wrote rows outside the turn runner. */
@@ -302,6 +340,9 @@ export const refreshSession = (id: string) => {
 
   if (meta) {
     emitSession(meta)
-    broadcastSessions()
+
+    if (!meta.parentSessionId) {
+      broadcastSessions()
+    }
   }
 }

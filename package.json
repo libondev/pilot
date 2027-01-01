@@ -1,6 +1,6 @@
 {
   "name": "pilot",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "An agent that runs on your computer, on the models you bring.",
   "keywords": [
@@ -57,7 +57,6 @@
     "@codemirror/search": "catalog:",
     "@codemirror/state": "catalog:",
     "@codemirror/view": "catalog:",
-    "@comark/vue": "catalog:",
     "@earendil-works/pi-agent-core": "catalog:",
     "@earendil-works/pi-ai": "catalog:",
     "@earendil-works/pi-coding-agent": "catalog:",
@@ -72,6 +71,7 @@
     "@types/node": "catalog:",
     "@types/turndown": "catalog:",
     "@vitejs/plugin-vue": "catalog:",
+    "comark": "catalog:",
     "commander": "catalog:",
     "electron": "catalog:",
     "electron-builder": "catalog:",
@@ -91,7 +91,6 @@
     "uplot": "catalog:",
     "vite": "catalog:",
     "vite-plugin-electron": "catalog:",
-    "vite-plugin-electron-renderer": "catalog:",
     "vite-plus": "catalog:",
     "vue": "catalog:",
     "vue-i18n": "catalog:",

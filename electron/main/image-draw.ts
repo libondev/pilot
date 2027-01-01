@@ -12,11 +12,11 @@ import {
   maxChatImagesTotalBytes,
 } from '../../shared/chat/chat.js'
 import { detectImageMimeType } from '../../shared/core/image-bytes.js'
-import { readModelProviders } from '../../shared/providers/model-providers.js'
 import { createModelRuntime } from '../../shared/providers/model-runtime.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
 import { credentialStore } from './credentials.js'
 import { generateImage } from './generate-image.js'
+import { cachedModelProviders } from './model-providers.js'
 import { currentSettings } from './settings-store.js'
 
 const mbOf = (bytes: number) => Math.round(bytes / 1024 / 1024)
@@ -99,7 +99,7 @@ export const drawPicture = async (
   const stored = currentSettings()[settingsKeys.tools.imageModel]
   const models =
     options.models ??
-    createModelRuntime(readModelProviders(), async (provider) =>
+    createModelRuntime(cachedModelProviders(), async (provider) =>
       provider.credentialId ? await credentialStore.get(provider.credentialId) : undefined,
     )
 

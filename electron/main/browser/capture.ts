@@ -20,7 +20,7 @@ export const createNetworkCapture = (): Tab['network'] => ({
   pending: new Map(),
 })
 
-export const redactUrl = (value: string) => {
+const redactUrl = (value: string) => {
   try {
     const url = new URL(value)
 

@@ -9,7 +9,7 @@ import type {
 } from '../../../shared/hooks/types.js'
 import type { FileState } from '../../../shared/settings/settings-schema.js'
 import type { ConnectionId } from '../../../shared/workspace/connections.js'
-import { statSync } from 'node:fs'
+import { LRUCache } from 'lru-cache'
 import path, { posix } from 'node:path'
 import { isRecord, messageOf } from '../../../shared/core/guards.js'
 import { emptyHooksConfig } from '../../../shared/hooks/config-schema.js'
@@ -18,7 +18,6 @@ import {
   mergeHookSources,
   parseHooksText,
   readHooks,
-  readHooksAt,
 } from '../../../shared/hooks/config.js'
 import { ipcChannels } from '../../../shared/ipc/channels.js'
 import { settingsKeys } from '../../../shared/settings/settings-keys.js'
@@ -26,8 +25,7 @@ import { isLocalConnectionId, localConnectionId } from '../../../shared/workspac
 import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore, type FileStore } from '../file-store.js'
 import { logWarn } from '../log.js'
-import { currentSettings } from '../settings-store.js'
-import { writeSettings } from '../settings-write.js'
+import { currentSettings, writeSettings } from '../settings-store.js'
 import { joinLocationPath } from '../workspace/locations.js'
 import { workspaceBackend } from '../workspace/registry.js'
 import { hookRecords } from './records.js'
@@ -41,7 +39,7 @@ const getGlobalStore = (): FileStore<ParsedHooks> => {
 
   return globalStore
 }
-const remoteReadMaxBytes = 1024 * 1024
+const workspaceReadMaxBytes = 1024 * 1024
 
 type CacheEntry = {
   mtimeMs: number
@@ -54,11 +52,10 @@ type CacheEntry = {
 const cacheCheckIntervalMs = 500
 // mtime of -1 marks a file the last check found absent
 const absentMtime = -1
-const workspaceCache = new Map<string, CacheEntry>()
-const remoteWorkspaceCache = new Map<string, CacheEntry>()
+const workspaceCache = new LRUCache<string, CacheEntry>({ max: 256 })
 /** Roots seen this process, for the settings UI only: execution always uses the session's own roots. */
 const seenRoots = new Set<string>()
-const untrustedChecks = new Map<string, string[]>()
+const untrustedChecks = new LRUCache<string, string[]>({ max: 128 })
 
 const normalizeRoot = (root: string) => path.resolve(root)
 
@@ -73,70 +70,14 @@ const workspaceFiles = (connectionId: ConnectionId, root: string): [string, Hook
   [joinLocationPath(connectionId, root, '.agents', 'hooks.local.json'), 'local'],
 ]
 
-const readWorkspaceFile = (file: string, source: HookSource): ParsedHooks => {
-  const now = Date.now()
-  const cached = workspaceCache.get(file)
-
-  if (cached && now - cached.checkedAt < cacheCheckIntervalMs) {
-    return cached.parsed
-  }
-
-  let stats: ReturnType<typeof statSync>
-
-  try {
-    stats = statSync(file)
-  } catch {
-    workspaceCache.set(file, {
-      mtimeMs: absentMtime,
-      size: 0,
-      parsed: empty,
-      checkedAt: now,
-    })
-    return empty
-  }
-
-  if (cached && cached.mtimeMs === stats.mtimeMs && cached.size === stats.size) {
-    cached.checkedAt = now
-    return cached.parsed
-  }
-
-  try {
-    const parsed = readHooksAt(file, source)
-    workspaceCache.set(file, {
-      mtimeMs: stats.mtimeMs,
-      size: stats.size,
-      parsed,
-      checkedAt: now,
-    })
-    return parsed
-  } catch (error) {
-    // A broken project file is kept as a warning instead of a silent empty layer
-    const issue = messageOf(error)
-    const next = workspaceCache.get(file)
-
-    if (next?.issue !== issue) {
-      logWarn('hooks', `failed to read ${file}`, error)
-    }
-
-    workspaceCache.set(file, {
-      mtimeMs: stats.mtimeMs,
-      size: stats.size,
-      parsed: empty,
-      issue,
-      checkedAt: now,
-    })
-    return empty
-  }
-}
-
-const readRemoteWorkspaceFile = async (
+const readWorkspaceFile = async (
   connectionId: ConnectionId,
   file: string,
   source: HookSource,
 ): Promise<ParsedHooks> => {
   const key = `${connectionId}\u0000${file}`
   const now = Date.now()
-  const cached = remoteWorkspaceCache.get(key)
+  const cached = workspaceCache.get(key)
 
   if (cached && now - cached.checkedAt < cacheCheckIntervalMs) {
     return cached.parsed
@@ -148,7 +89,7 @@ const readRemoteWorkspaceFile = async (
   try {
     stats = await backend.fs.stat({ connectionId, path: file })
   } catch {
-    remoteWorkspaceCache.set(key, {
+    workspaceCache.set(key, {
       mtimeMs: absentMtime,
       size: 0,
       parsed: empty,
@@ -165,10 +106,10 @@ const readRemoteWorkspaceFile = async (
   try {
     const content = await backend.fs.readFile(
       { connectionId, path: file },
-      { maxBytes: remoteReadMaxBytes },
+      { maxBytes: workspaceReadMaxBytes },
     )
     const parsed = parseHooksText(content.toString('utf8'), source)
-    remoteWorkspaceCache.set(key, {
+    workspaceCache.set(key, {
       mtimeMs: stats.mtimeMs,
       size: stats.size,
       parsed,
@@ -182,7 +123,7 @@ const readRemoteWorkspaceFile = async (
       logWarn('hooks', `failed to read ${file}`, error)
     }
 
-    remoteWorkspaceCache.set(key, {
+    workspaceCache.set(key, {
       mtimeMs: stats.mtimeMs,
       size: stats.size,
       parsed: empty,
@@ -195,7 +136,15 @@ const readRemoteWorkspaceFile = async (
 
 const workspaceWarnings = (): string[] =>
   [...workspaceCache.entries()]
-    .flatMap(([file, entry]) => (entry.issue ? [`${file}: ${entry.issue}`] : []))
+    .flatMap(([key, entry]) => {
+      if (!entry.issue) {
+        return []
+      }
+
+      const file = key.slice(key.indexOf('\u0000') + 1)
+
+      return [`${file}: ${entry.issue}`]
+    })
     .sort()
 
 export const trustedRoots = (): HookTrustedRoot[] => {
@@ -278,9 +227,7 @@ const workspaceSources = async (
   return Promise.all(
     targets.map(async ({ file, source }) => ({
       source,
-      config: isLocalConnectionId(connectionId)
-        ? readWorkspaceFile(file, source).config
-        : (await readRemoteWorkspaceFile(connectionId, file, source)).config,
+      config: (await readWorkspaceFile(connectionId, file, source)).config,
     })),
   )
 }
@@ -329,7 +276,7 @@ const remoteHookLayers = async (): Promise<
   const parsed = await Promise.all(
     files.map(async (entry) => ({
       ...entry,
-      config: (await readRemoteWorkspaceFile(entry.connectionId, entry.file, entry.source)).config,
+      config: (await readWorkspaceFile(entry.connectionId, entry.file, entry.source)).config,
     })),
   )
 
@@ -337,19 +284,6 @@ const remoteHookLayers = async (): Promise<
     .filter((entry) => Object.keys(entry.config.hooks).length > 0)
     .map(({ connectionId, root, source, config }) => ({ connectionId, root, source, config }))
 }
-
-const remoteWorkspaceWarnings = (): string[] =>
-  [...remoteWorkspaceCache.entries()]
-    .flatMap(([key, entry]) => {
-      if (!entry.issue) {
-        return []
-      }
-
-      const file = key.slice(key.indexOf('\u0000') + 1)
-
-      return [`${file}: ${entry.issue}`]
-    })
-    .sort()
 
 export const hookState = async (): Promise<FileState<HookState>> => {
   const state = getGlobalStore().get()
@@ -404,7 +338,7 @@ export const hookState = async (): Promise<FileState<HookState>> => {
   return {
     value: {
       hooks,
-      warnings: [...state.value.warnings, ...workspaceWarnings(), ...remoteWorkspaceWarnings()],
+      warnings: [...state.value.warnings, ...workspaceWarnings()],
       trustedRoots: trustedRoots(),
       records: hookRecords(),
     },
@@ -454,7 +388,7 @@ export const untrustRoot = (root: HookTrustedRoot) => {
   setTrustedRoots(trustedRoots().filter((entry) => rootKey(entry.connectionId, entry.path) !== key))
 }
 
-const remoteHasHooks = async (connectionId: ConnectionId, root: string): Promise<boolean> => {
+const hasHooks = async (connectionId: ConnectionId, root: string): Promise<boolean> => {
   const backend = workspaceBackend(connectionId)
   const sizes = await Promise.all(
     workspaceFiles(connectionId, root).map(([file]) =>
@@ -482,22 +416,8 @@ export const untrustedWithHooks = async (
 
   const trusted = trustedKeys()
   const candidates = normalized.filter((root) => !trusted.has(`${connectionId}\u0000${root}`))
-  let untrusted: string[]
-
-  if (isLocalConnectionId(connectionId)) {
-    untrusted = candidates.filter((root) =>
-      workspaceFiles(connectionId, root).some(([file]) => {
-        try {
-          return statSync(file).size > 0
-        } catch {
-          return false
-        }
-      }),
-    )
-  } else {
-    const checked = await Promise.all(candidates.map((root) => remoteHasHooks(connectionId, root)))
-    untrusted = candidates.filter((_, index) => checked[index])
-  }
+  const checked = await Promise.all(candidates.map((root) => hasHooks(connectionId, root)))
+  const untrusted = candidates.filter((_, index) => checked[index])
 
   untrustedChecks.set(key, untrusted)
   return untrusted

@@ -6,7 +6,7 @@ import { isNil } from 'pxd/utils/is'
 import { computed } from 'vue'
 import { delegateName } from '../../../shared/tools/delegate.js'
 import { useToolLabel } from '../../composables/use-tool-label.js'
-import { prettyJson } from '../../utils/code-output.js'
+import { formattedJsonOf } from '../../settings/json-text.js'
 import ChatMarkdown from './ChatMarkdown.vue'
 import { parseToolInput, toolStatus } from './part-rules.js'
 
@@ -21,8 +21,25 @@ const { t } = useI18n()
 
 const toolLabel = useToolLabel()
 
+const parsedInput = computed(() => parseToolInput(props.part.input))
+
+const heading = computed(() => {
+  const base = toolLabel(props.part.name)
+
+  if (props.part.name !== delegateName) {
+    return base
+  }
+
+  const input = parsedInput.value
+  const title = typeof input?.title === 'string' ? input.title.trim() : ''
+  const agent = typeof input?.agent === 'string' ? input.agent.trim() : ''
+  const target = title || (agent ? `@${agent}` : '')
+
+  return target ? `${base}: ${target}` : base
+})
+
 const inputOf = computed(() => {
-  const parsed = parseToolInput(props.part.input)
+  const parsed = parsedInput.value
 
   if (parsed) {
     if ('code' in parsed) {
@@ -45,7 +62,19 @@ const inputOf = computed(() => {
   return { text: props.part.input, language: '' }
 })
 
-const outputOf = computed(() => prettyJson(props.part.output ?? ''))
+const formatCodeOutput = (output: string) => {
+  const formatted = formattedJsonOf(output)
+
+  return formatted !== undefined
+    ? { text: formatted, language: 'json' }
+    : { text: output, language: undefined }
+}
+
+const outputOf = computed(() =>
+  props.part.name === delegateName
+    ? { text: props.part.output ?? '', language: '' }
+    : formatCodeOutput(props.part.output ?? ''),
+)
 
 const statusOf = (call: ChatNestedCall) => t(`chat.nested.status.${call.status}`)
 
@@ -75,7 +104,7 @@ const detailOf = (call: ChatNestedCall) => {
 <template>
   <PToolCall
     variant="simple"
-    :heading="toolLabel(part.name)"
+    :heading="heading"
     :status="toolStatus(part, streaming)"
     :expand="false"
   >
@@ -84,7 +113,7 @@ const detailOf = (call: ChatNestedCall) => {
     </template>
 
     <template #output>
-      <div class="flex flex-col gap-1.5 p-3 border rounded-lg bg-background-100">
+      <div class="flex flex-col gap-1 p-3 border rounded-lg bg-background-100 empty:hidden">
         <div
           v-if="part.calls?.length"
           role="list"

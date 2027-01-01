@@ -7,17 +7,34 @@ import { resolvedSkillsAsync } from './skill-sources.js'
 const root = process.cwd()
 const commandsDir = join(root, 'resources', 'builtin', 'commands')
 const skillsDir = join(root, 'resources', 'builtin', 'skills')
+const agentsDir = join(root, 'resources', 'builtin', 'agents')
+const squadsDir = join(root, 'resources', 'builtin', 'squads')
 
-type Catalog = { chat: { builtin: Record<string, string> } }
+type BuiltinEntryCopy = { name: string; description: string }
+
+type Catalog = {
+  chat: {
+    builtin: Record<string, string>
+    builtinAgents: Record<string, BuiltinEntryCopy>
+    builtinSquads: Record<string, BuiltinEntryCopy>
+  }
+}
 
 const catalogOf = (name: string) =>
   JSON.parse(readFileSync(join(root, 'src', 'locales', name), 'utf8')) as Catalog
+
+const readMarkdownDir = (dir: string) =>
+  readdirSync(dir)
+    .filter((name) => name.endsWith('.md'))
+    .map((name) => parseFrontmatter<Record<string, unknown>>(readFileSync(join(dir, name), 'utf8')))
 
 const commandNames = readdirSync(commandsDir)
   .filter((name) => name.endsWith('.md'))
   .map((name) => name.slice(0, -'.md'.length))
 
 const loadedSkills = await resolvedSkillsAsync([[{ path: skillsDir }]])
+const builtinAgents = readMarkdownDir(agentsDir)
+const builtinSquads = readMarkdownDir(squadsDir)
 
 describe('builtin commands', () => {
   it('parses each file and gives it a name and a description', () => {
@@ -62,7 +79,8 @@ describe('customization examples', () => {
 
     expect(command.frontmatter.name).toBe('review')
     expect(skill.frontmatter.name).toBe('data-migrations')
-    expect(agent.frontmatter.id).toBe('reviewer')
+    expect(agent.frontmatter.id).toBe('doc-reviewer')
+    expect(builtinAgents.map((entry) => entry.frontmatter.id)).not.toContain(agent.frontmatter.id)
     expect(String(agent.frontmatter.tools)).toContain('read')
   })
 })
@@ -76,6 +94,31 @@ describe('builtin translations', () => {
     for (const name of names) {
       expect(en[name]).toBeTruthy()
       expect(zh[name]).toBeTruthy()
+    }
+  })
+
+  it('names and matches every builtin agent and squad in both catalogs', () => {
+    const en = catalogOf('en.json').chat
+    const zh = catalogOf('zh-CN.json').chat
+
+    for (const entry of builtinAgents) {
+      const id = String(entry.frontmatter.id)
+      expect(en.builtinAgents[id]).toEqual({
+        name: entry.frontmatter.name,
+        description: entry.frontmatter.description,
+      })
+      expect(zh.builtinAgents[id]?.name?.trim()).toBeTruthy()
+      expect(zh.builtinAgents[id]?.description?.trim()).toBeTruthy()
+    }
+
+    for (const entry of builtinSquads) {
+      const id = String(entry.frontmatter.id)
+      expect(en.builtinSquads[id]).toEqual({
+        name: entry.frontmatter.name,
+        description: entry.frontmatter.description,
+      })
+      expect(zh.builtinSquads[id]?.name?.trim()).toBeTruthy()
+      expect(zh.builtinSquads[id]?.description?.trim()).toBeTruthy()
     }
   })
 })

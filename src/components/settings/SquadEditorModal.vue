@@ -1,25 +1,57 @@
 <script setup lang="ts">
 import type { AgentRow } from '../../../shared/agents/profile.js'
+import type { ChatEffortLevel, ChatModelRef } from '../../../shared/chat/chat.js'
 import type { SettingsWorkspace } from '../../../shared/settings/workspaces.js'
-import type { Squad, SquadRow } from '../../../shared/squads/squad.js'
+import type {
+  Squad,
+  SquadMemberOverride,
+  SquadModelDefaults,
+  SquadOverride,
+  SquadRow,
+  StoredSquadOverride,
+} from '../../../shared/squads/squad.js'
 import { useMessage } from 'pxd/composables/use-message'
 import { computed, shallowRef, watch } from 'vue'
 import ITablerPencil from '~icons/tabler/pencil'
 import ITablerTrash from '~icons/tabler/trash'
+import {
+  chatThinkingLevels,
+  isChatEffortLevel,
+  modelValueOf,
+  parseModelValue,
+  sameModel,
+} from '../../../shared/chat/chat.js'
 import { plain } from '../../../shared/ipc/plain.js'
 import {
   clampSquadMaxWakeups,
   defaultSquadMaxWakeups,
   squadDelegateMembers,
   squadMaxWakeupsBounds,
+  storedSquadOverride,
 } from '../../../shared/squads/squad.js'
+import { delegateName } from '../../../shared/tools/delegate.js'
 import { useAgentCopy } from '../../composables/agents/use-agent-copy.js'
 import { useAgents } from '../../composables/agents/use-agents.js'
+import { availableModels, chatModelOptions } from '../../composables/chat/catalog.js'
+import { isBuiltinAgentEnabled } from '../../composables/settings/builtin-resource-toggles.js'
 import { useTargetWorkspaceScope } from '../../composables/settings/use-workspace-scope.js'
+import { appSettings, setSetting } from '../../composables/use-app-settings.js'
 import { errorText } from '../../i18n/errors.js'
 import { electronApi as api } from '../../ipc/electron-api.js'
 import InfoHint from '../common/InfoHint.vue'
 import SettingRow from './SettingRow.vue'
+
+const setSquadOverride = async (id: string, override: SquadOverride | null) => {
+  const next: Record<string, StoredSquadOverride> = { ...appSettings.value.squadOverrides }
+
+  if (override) {
+    next[id] = storedSquadOverride(override)
+  } else {
+    delete next[id]
+  }
+
+  await setSetting('squadOverrides', next)
+}
 
 const props = defineProps<{
   squad: SquadRow | null
@@ -39,36 +71,59 @@ const showMessage = useMessage
 const { nameOf: agentNameOf, descriptionOf: agentDescriptionOf } = useAgentCopy()
 
 const isNew = computed(() => !props.squad)
+const builtin = computed(() => !isNew.value && props.squad?.source === 'builtin')
 const writable = computed(() => props.squad?.writable !== false)
-const deletable = computed(() => props.squad?.source === 'global' && props.squad.writable)
-const {
-  scope,
-  workspaceId,
-  scopeOptions,
-  workspaceOptions,
-  targetWorkspace,
-  workspaceMissing,
-  initScope,
-} = useTargetWorkspaceScope(() => props.workspaces, isNew)
+const editable = computed(() => writable.value || builtin.value)
+const deletable = computed(
+  () => props.squad?.source !== 'builtin' && props.squad?.writable === true,
+)
+const builtinBase = shallowRef<SquadModelDefaults | null>(null)
+const { target, targetOptions, targetWorkspace, workspaceMissing, initScope } =
+  useTargetWorkspaceScope(() => props.workspaces, isNew)
 
 const draft = shallowRef<Squad | null>(null)
 const saving = shallowRef(false)
 const memberToAdd = shallowRef('')
 const editingRoleId = shallowRef<string | null>(null)
 
-const { rows: agentRows } = useAgents(
-  computed(() => props.workspaces),
-  open,
-)
-const activeAgents = computed<AgentRow[]>(() =>
+const effectiveWorkspaces = computed<SettingsWorkspace[]>(() => {
+  if (isNew.value) {
+    return targetWorkspace.value ? [targetWorkspace.value] : []
+  }
+
+  const targetId = props.squad?.workspace?.id
+  const match = targetId ? props.workspaces.find((entry) => entry.id === targetId) : undefined
+
+  return match ? [match] : []
+})
+
+const { rows: agentRows, loading: agentsLoading } = useAgents(effectiveWorkspaces, open)
+const validAgents = computed<AgentRow[]>(() =>
   agentRows.value.filter((row) => !row.error && !row.shadowedBy),
+)
+const activeAgents = computed<AgentRow[]>(() => validAgents.value.filter(isBuiltinAgentEnabled))
+const selectedLeader = computed(() => {
+  const leaderId = draft.value?.leaderId
+
+  return leaderId ? (validAgents.value.find((row) => row.id === leaderId) ?? null) : null
+})
+const leaderDelegateDisabled = computed(
+  () => selectedLeader.value?.profile.tools[delegateName] === 'off',
 )
 const title = computed(() => {
   if (isNew.value) {
     return t('settings.squads.addTitle')
   }
 
-  return writable.value ? t('settings.squads.editTitle') : t('settings.squads.viewTitle')
+  return editable.value ? t('settings.squads.editTitle') : t('settings.squads.viewTitle')
+})
+
+const saveLabel = computed(() => {
+  if (builtin.value) {
+    return t('settings.agents.saveOverride')
+  }
+
+  return isNew.value ? t('settings.agents.create') : t('settings.agents.save')
 })
 
 const agentOption = (row: AgentRow) => ({
@@ -79,8 +134,17 @@ const agentOption = (row: AgentRow) => ({
 
 const leaderOptions = computed(() => {
   const memberIds = new Set((draft.value?.members ?? []).map((member) => member.agentId))
-  const members = activeAgents.value.filter((row) => memberIds.has(row.id))
+  const members = validAgents.value.filter((row) => memberIds.has(row.id))
+  const leaderId = draft.value?.leaderId ?? null
   const others = activeAgents.value.filter((row) => !memberIds.has(row.id))
+  const disabledLeader =
+    leaderId && !others.some((row) => row.id === leaderId)
+      ? validAgents.value.find((row) => row.id === leaderId)
+      : undefined
+
+  if (disabledLeader && !memberIds.has(disabledLeader.id)) {
+    others.unshift(disabledLeader)
+  }
 
   return [
     { value: '', label: t('settings.squads.leader.default') },
@@ -114,16 +178,196 @@ const addableAgents = computed(() => {
     .map(agentOption)
 })
 
+const agentOf = (agentId: string) => validAgents.value.find((row) => row.id === agentId) ?? null
+
 const agentLabelOf = (agentId: string) => {
-  const found = activeAgents.value.find((row) => row.id === agentId)
+  const found = agentOf(agentId)
 
   return found ? agentNameOf(found) : agentId
 }
 
 const agentDefaultRoleOf = (agentId: string) => {
-  const found = activeAgents.value.find((row) => row.id === agentId)
+  const found = agentOf(agentId)
 
   return found ? agentDescriptionOf(found) : ''
+}
+
+const displayedLeaderModel = computed<ChatModelRef | null>(() => {
+  const current = draft.value
+
+  if (!current) {
+    return null
+  }
+
+  return current.leaderModel !== undefined
+    ? current.leaderModel
+    : (selectedLeader.value?.model ?? null)
+})
+
+const displayedLeaderEffort = computed<ChatEffortLevel | null>(() => {
+  const current = draft.value
+
+  if (!current) {
+    return null
+  }
+
+  return current.leaderEffort !== undefined
+    ? current.leaderEffort
+    : (selectedLeader.value?.effort ?? null)
+})
+
+const displayedMemberModel = (member: Squad['members'][number]): ChatModelRef | null =>
+  member.model !== undefined ? member.model : (agentOf(member.agentId)?.model ?? null)
+
+const displayedMemberEffort = (member: Squad['members'][number]): ChatEffortLevel | null =>
+  member.effort !== undefined ? member.effort : (agentOf(member.agentId)?.effort ?? null)
+
+const modelOptionsFor = (displayedModel: ChatModelRef | null) => {
+  const options = [...chatModelOptions.value]
+  const value = modelValueOf(displayedModel)
+
+  if (
+    displayedModel &&
+    value &&
+    !availableModels.value.some((entry) => sameModel(entry, displayedModel))
+  ) {
+    options.push({
+      value,
+      label: t('settings.agents.model.unavailable', { model: value }),
+    })
+  }
+
+  return options
+}
+
+const effortOptionsFor = (displayedModel: ChatModelRef | null) => {
+  const model = displayedModel
+    ? availableModels.value.find((entry) => sameModel(entry, displayedModel))
+    : undefined
+  const levels = model && model.thinkingLevels.length ? model.thinkingLevels : chatThinkingLevels
+  const labels = model?.thinkingLevelLabels ?? {}
+
+  return levels.map((level) => ({
+    value: level,
+    label: labels[level] ?? level.charAt(0).toUpperCase() + level.slice(1),
+  }))
+}
+
+const sameOptModel = (
+  left: ChatModelRef | null | undefined,
+  right: ChatModelRef | null | undefined,
+) => {
+  if (left === undefined || right === undefined) {
+    return left === right
+  }
+
+  return modelValueOf(left) === modelValueOf(right)
+}
+
+const resolveModelOverride = (
+  picked: ChatModelRef | null,
+  agentDefault: ChatModelRef | null,
+): ChatModelRef | null | undefined =>
+  modelValueOf(picked) === modelValueOf(agentDefault) ? undefined : picked
+
+const resolveEffortOverride = (
+  picked: ChatEffortLevel | null,
+  agentDefault: ChatEffortLevel | null,
+): ChatEffortLevel | null | undefined =>
+  (picked ?? null) === (agentDefault ?? null) ? undefined : picked
+
+const defaultsOf = (squad: Squad): SquadModelDefaults => ({
+  leaderModel: squad.leaderModel,
+  leaderEffort: squad.leaderEffort,
+  members: Object.fromEntries(
+    squad.members.map((member) => [member.agentId, { model: member.model, effort: member.effort }]),
+  ),
+})
+
+const buildOverride = (current: Squad, base: SquadModelDefaults): SquadOverride => {
+  const override: SquadOverride = {}
+
+  if (!sameOptModel(current.leaderModel, base.leaderModel)) {
+    override.leaderModel = current.leaderModel
+  }
+
+  if (current.leaderEffort !== base.leaderEffort) {
+    override.leaderEffort = current.leaderEffort
+  }
+
+  const members: Record<string, SquadMemberOverride> = {}
+
+  for (const member of current.members) {
+    const memberBase = base.members[member.agentId] ?? {}
+    const patch: SquadMemberOverride = {}
+
+    if (!sameOptModel(member.model, memberBase.model)) {
+      patch.model = member.model
+    }
+
+    if (member.effort !== memberBase.effort) {
+      patch.effort = member.effort
+    }
+
+    if (Object.keys(patch).length) {
+      members[member.agentId] = patch
+    }
+  }
+
+  if (Object.keys(members).length) {
+    override.members = members
+  }
+
+  return override
+}
+
+const overridePending = computed(() => {
+  const squad = props.squad
+  const current = draft.value
+
+  if (!squad || squad.source !== 'builtin' || !current) {
+    return false
+  }
+
+  return Object.keys(buildOverride(current, defaultsOf(squad))).length > 0
+})
+
+const canResetOverride = computed(() => {
+  const base = builtinBase.value
+  const current = draft.value
+
+  return Boolean(
+    builtin.value && base && current && Object.keys(buildOverride(current, base)).length > 0,
+  )
+})
+
+const resetOverride = () => {
+  const base = builtinBase.value
+  const current = draft.value
+
+  if (!base || !current) {
+    return
+  }
+
+  draft.value = {
+    ...current,
+    ...(base.leaderModel !== undefined
+      ? { leaderModel: base.leaderModel }
+      : { leaderModel: undefined }),
+    ...(base.leaderEffort !== undefined
+      ? { leaderEffort: base.leaderEffort }
+      : { leaderEffort: undefined }),
+    members: current.members.map((member) => {
+      const memberBase = base.members[member.agentId] ?? {}
+
+      return {
+        agentId: member.agentId,
+        role: member.role,
+        ...(memberBase.model !== undefined ? { model: memberBase.model } : {}),
+        ...(memberBase.effort !== undefined ? { effort: memberBase.effort } : {}),
+      }
+    }),
+  }
 }
 
 const blank = (): Squad => ({
@@ -149,6 +393,8 @@ const prepare = () => {
         name: source.name,
         description: source.description,
         leaderId,
+        ...(source.leaderModel !== undefined ? { leaderModel: source.leaderModel } : {}),
+        ...(source.leaderEffort !== undefined ? { leaderEffort: source.leaderEffort } : {}),
         members: squadDelegateMembers({ leaderId, members: source.members }).map((member) => ({
           ...member,
         })),
@@ -157,6 +403,12 @@ const prepare = () => {
         prompt: source.prompt,
       }
     : blank()
+
+  if (squad && squad.source === 'builtin') {
+    builtinBase.value = plain(squad.overridden ?? defaultsOf(squad))
+  } else {
+    builtinBase.value = null
+  }
 
   initScope(Boolean(squad), preset?.workspace?.id)
 
@@ -216,6 +468,103 @@ const setLeader = (value: unknown) => {
   }
 }
 
+const setLeaderModel = (value: unknown) => {
+  const picked = typeof value === 'string' ? parseModelValue(value) : null
+  const leaderModel = resolveModelOverride(picked, selectedLeader.value?.model ?? null)
+
+  update({ leaderModel })
+}
+
+const setLeaderEffort = (value: unknown) => {
+  let picked: ChatEffortLevel | null
+
+  if (value === '' || value === null) {
+    picked = null
+  } else if (isChatEffortLevel(value)) {
+    picked = value
+  } else {
+    return
+  }
+
+  const leaderEffort = resolveEffortOverride(picked, selectedLeader.value?.effort ?? null)
+  update({ leaderEffort })
+}
+
+const setMemberModel = (index: number, value: unknown) => {
+  const current = draft.value
+
+  if (!current) {
+    return
+  }
+
+  const target = current.members[index]
+
+  if (!target) {
+    return
+  }
+
+  const picked = typeof value === 'string' ? parseModelValue(value) : null
+  const model = resolveModelOverride(picked, agentOf(target.agentId)?.model ?? null)
+  const next = current.members.map((member, idx) => {
+    if (idx !== index) {
+      return member
+    }
+
+    const updated = { ...member }
+
+    if (model === undefined) {
+      delete updated.model
+    } else {
+      updated.model = model
+    }
+
+    return updated
+  })
+  update({ members: next })
+}
+
+const setMemberEffort = (index: number, value: unknown) => {
+  const current = draft.value
+
+  if (!current) {
+    return
+  }
+
+  const target = current.members[index]
+
+  if (!target) {
+    return
+  }
+
+  let picked: ChatEffortLevel | null
+
+  if (value === '' || value === null) {
+    picked = null
+  } else if (isChatEffortLevel(value)) {
+    picked = value
+  } else {
+    return
+  }
+
+  const effort = resolveEffortOverride(picked, agentOf(target.agentId)?.effort ?? null)
+  const next = current.members.map((member, idx) => {
+    if (idx !== index) {
+      return member
+    }
+
+    const updated = { ...member }
+
+    if (effort === undefined) {
+      delete updated.effort
+    } else {
+      updated.effort = effort
+    }
+
+    return updated
+  })
+  update({ members: next })
+}
+
 const setPeerCommunication = (value: unknown) => {
   update({ peerCommunication: Boolean(value) })
 }
@@ -224,6 +573,23 @@ const setMaxWakeups = (value: unknown) => {
   const parsed = typeof value === 'number' ? value : Number(value)
   update({ maxWakeups: clampSquadMaxWakeups(parsed) })
 }
+
+watch([target, validAgents], () => {
+  const current = draft.value
+
+  if (!isNew.value || agentsLoading.value || !current) {
+    return
+  }
+
+  const allowedIds = new Set(validAgents.value.map((row) => row.id))
+  const nextLeaderId =
+    current.leaderId && allowedIds.has(current.leaderId) ? current.leaderId : null
+  const nextMembers = current.members.filter((member) => allowedIds.has(member.agentId))
+
+  if (nextLeaderId !== current.leaderId || nextMembers.length !== current.members.length) {
+    update({ leaderId: nextLeaderId, members: nextMembers })
+  }
+})
 
 watch(memberToAdd, (id) => {
   const current = draft.value
@@ -273,16 +639,6 @@ const removeMember = (index: number) => {
   update({ members: current.members.filter((_member, idx) => idx !== index) })
 }
 
-const wakeupsSummary = computed(() => {
-  const current = draft.value
-
-  if (!current || !current.peerCommunication) {
-    return t('settings.squads.wakeups.summaryOff')
-  }
-
-  return t('settings.squads.wakeups.summaryOn', { count: current.maxWakeups })
-})
-
 const commit = async () => {
   const current = draft.value
 
@@ -293,14 +649,39 @@ const commit = async () => {
   saving.value = true
 
   try {
-    const squad = plain({
+    const squad = props.squad
+
+    if (squad && squad.source === 'builtin') {
+      const base =
+        builtinBase.value ??
+        defaultsOf(
+          squad.overridden
+            ? {
+                ...squad,
+                leaderModel: squad.overridden.leaderModel,
+                leaderEffort: squad.overridden.leaderEffort,
+                members: squad.members.map((member) => ({
+                  ...member,
+                  ...(squad.overridden?.members[member.agentId] ?? { model: null, effort: null }),
+                })),
+              }
+            : squad,
+        )
+      const override = buildOverride(current, base)
+
+      await setSquadOverride(squad.id, Object.keys(override).length ? override : null)
+      emits('saved', squad)
+      open.value = false
+      return
+    }
+
+    const payload = {
       ...current,
       name: current.name.trim() || t('settings.squads.defaultName'),
-    })
-    const target = scope.value === 'workspace' ? plain(targetWorkspace.value) : null
-    const row = props.squad
-      ? await api.squads.save(props.squad.path, squad)
-      : await api.squads.create(squad, target)
+    }
+    const row = squad
+      ? await api.squads.save(squad.path, payload)
+      : await api.squads.create(payload, targetWorkspace.value)
 
     emits('saved', row)
     open.value = false
@@ -342,10 +723,13 @@ const remove = async () => {
     :close-on-outside-click="false"
     :close-on-press-escape="!saving"
   >
-    <PForm v-if="draft" :model="draft" :disabled="!writable" class="space-y-4 -me-1.5">
+    <PForm v-if="draft" :model="draft" :disabled="!editable" class="space-y-4 -me-1.5">
+      <PAlert v-if="builtin" size="sm" :text="t('settings.squads.overrides.notice')" />
+
       <div :class="isNew ? 'grid gap-3 sm:grid-cols-2' : ''">
         <PFormItem :label="t('settings.squads.name.label')" label-class="text-xs font-medium">
           <PInput
+            :disabled="!writable"
             :model-value="draft.name"
             :max-length="120"
             :placeholder="t('settings.squads.name.placeholder')"
@@ -353,22 +737,22 @@ const remove = async () => {
           />
         </PFormItem>
 
-        <div v-if="isNew" class="flex flex-col gap-3">
-          <PFormItem :label="t('settings.agents.target.label')" label-class="text-xs font-medium">
-            <PSelect v-model="scope" class="w-full" :options="scopeOptions" />
-          </PFormItem>
+        <PFormItem v-if="isNew" label-class="text-xs font-medium">
+          <template #label>
+            <span class="flex items-center gap-1">
+              {{ t('settings.agents.target.label') }}
+              <InfoHint
+                :label="t('settings.agents.target.label')"
+                :text="t('settings.agents.target.hint')"
+              />
+            </span>
+          </template>
 
-          <PFormItem
-            v-if="scope === 'workspace'"
-            :label="t('settings.agents.target.workspaceLabel')"
-            label-class="text-xs font-medium"
-          >
-            <PSelect v-model="workspaceId" class="w-full" :options="workspaceOptions" />
-          </PFormItem>
-        </div>
+          <PSelect v-model="target" filterable class="w-full" :options="targetOptions" />
+        </PFormItem>
       </div>
 
-      <PAlert v-if="workspaceMissing" :text="t('settings.agents.target.workspaceMissing')" />
+      <PAlert v-if="workspaceMissing" :text="t('settings.squads.target.workspaceMissing')" />
 
       <div class="grid gap-3 sm:grid-cols-2">
         <PFormItem label-class="text-xs font-medium">
@@ -386,6 +770,7 @@ const remove = async () => {
             v-model="memberToAdd"
             filterable
             class="w-full"
+            :disabled="!writable"
             :options="addableAgents"
             content-class="w-(--popover-trigger-width)"
             :placeholder="t('settings.squads.members.addPlaceholder')"
@@ -405,6 +790,7 @@ const remove = async () => {
 
           <PSelect
             class="w-full"
+            :disabled="!writable"
             :model-value="draft.leaderId ?? ''"
             :options="leaderOptions"
             content-class="w-(--popover-trigger-width)"
@@ -413,7 +799,60 @@ const remove = async () => {
         </PFormItem>
       </div>
 
-      <div v-if="draft.members.length" class="divide-y rounded-lg border bg-background-100">
+      <PAlert
+        v-if="leaderDelegateDisabled && selectedLeader"
+        size="sm"
+        variant="warning"
+        :text="t('settings.squads.leader.delegateDisabled', { name: agentNameOf(selectedLeader) })"
+      />
+
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="
+            selectedLeader ? agentNameOf(selectedLeader) : t('settings.squads.leader.default')
+          "
+          :label-suffix="draft.leaderId ? `@${draft.leaderId}` : undefined"
+          :description="
+            selectedLeader ? agentDescriptionOf(selectedLeader) : t('chat.agent.defaultHint')
+          "
+        >
+          <template #badge>
+            <PTag variant="blue-subtle">
+              {{ t('settings.squads.leader.badge') }}
+            </PTag>
+          </template>
+
+          <template #note>
+            <div class="mbs-2 grid gap-2 sm:grid-cols-2">
+              <PSelect
+                size="sm"
+                filterable
+                clearable
+                class="w-full"
+                :disabled="!editable"
+                :model-value="modelValueOf(displayedLeaderModel) || null"
+                :options="modelOptionsFor(displayedLeaderModel)"
+                :placeholder="t('settings.agents.model.placeholder')"
+                content-class="w-(--popover-trigger-width)"
+                :aria-label="t('settings.squads.model.label')"
+                @update:model-value="setLeaderModel"
+              />
+              <PSelect
+                size="sm"
+                clearable
+                class="w-full"
+                :disabled="!editable"
+                :model-value="displayedLeaderEffort ?? null"
+                :options="effortOptionsFor(displayedLeaderModel)"
+                :placeholder="t('settings.squads.effort.placeholder')"
+                content-class="w-(--popover-trigger-width)"
+                :aria-label="t('settings.squads.effort.label')"
+                @update:model-value="setLeaderEffort"
+              />
+            </div>
+          </template>
+        </SettingRow>
+
         <SettingRow
           v-for="(member, index) in draft.members"
           :key="member.agentId"
@@ -450,8 +889,36 @@ const remove = async () => {
             </PButton>
           </template>
 
-          <template v-if="writable && editingRoleId === member.agentId" #note>
-            <div class="mbs-2">
+          <template #note>
+            <div class="mbs-2 grid gap-2 sm:grid-cols-2">
+              <PSelect
+                size="sm"
+                filterable
+                clearable
+                class="w-full"
+                :disabled="!editable"
+                :model-value="modelValueOf(displayedMemberModel(member)) || null"
+                :options="modelOptionsFor(displayedMemberModel(member))"
+                :placeholder="t('settings.agents.model.placeholder')"
+                content-class="w-(--popover-trigger-width)"
+                :aria-label="t('settings.squads.model.label')"
+                @update:model-value="setMemberModel(index, $event)"
+              />
+              <PSelect
+                size="sm"
+                clearable
+                class="w-full"
+                :disabled="!editable"
+                :model-value="displayedMemberEffort(member) ?? null"
+                :options="effortOptionsFor(displayedMemberModel(member))"
+                :placeholder="t('settings.squads.effort.placeholder')"
+                content-class="w-(--popover-trigger-width)"
+                :aria-label="t('settings.squads.effort.label')"
+                @update:model-value="setMemberEffort(index, $event)"
+              />
+            </div>
+
+            <div v-if="writable && editingRoleId === member.agentId" class="mbs-2">
               <PInput
                 clearable
                 class="w-full"
@@ -469,6 +936,7 @@ const remove = async () => {
 
       <PFormItem :label="t('settings.squads.description.label')" label-class="text-xs font-medium">
         <PInput
+          :disabled="!writable"
           :model-value="draft.description"
           :max-length="500"
           :placeholder="t('settings.squads.description.placeholder')"
@@ -482,55 +950,43 @@ const remove = async () => {
         label-class="text-xs font-medium"
       >
         <PTextarea
+          :disabled="!writable"
           :model-value="draft.prompt"
           :rows="5"
           :max-length="20000"
           trim-overflow
-          show-word-limit
           :placeholder="t('settings.squads.prompt.placeholder')"
           @update:model-value="setText('prompt', $event)"
         />
       </PFormItem>
 
-      <PDisclosure :expand="false" content-class="p-0">
-        <template #header>
-          <span class="flex min-w-0 flex-1 items-center gap-2">
-            <span class="text-xs font-medium">{{ t('settings.squads.wakeups.label') }}</span>
-            <span class="ms-auto me-1 text-xs font-normal text-foreground-secondary">
-              {{ wakeupsSummary }}
-            </span>
-          </span>
-        </template>
+      <div class="divide-y rounded-lg border bg-background-100">
+        <SettingRow
+          :label="t('settings.squads.peerCommunication.label')"
+          :description="t('settings.squads.peerCommunication.hint')"
+        >
+          <PSwitch
+            :disabled="!writable"
+            :model-value="draft.peerCommunication"
+            @update:model-value="setPeerCommunication"
+          />
+        </SettingRow>
 
-        <div class="divide-y">
-          <SettingRow
-            :label="t('settings.squads.peerCommunication.label')"
-            :description="t('settings.squads.peerCommunication.hint')"
-          >
-            <PSwitch
-              :disabled="!writable"
-              :model-value="draft.peerCommunication"
-              @update:model-value="setPeerCommunication"
-            />
-          </SettingRow>
-
-          <SettingRow
-            v-if="draft.peerCommunication"
-            :label="t('settings.squads.maxWakeups.label')"
-            :description="t('settings.squads.maxWakeups.hint')"
-          >
-            <PInputNumber
-              class="w-24"
-              input-mode="numeric"
-              :disabled="!writable"
-              :model-value="draft.maxWakeups"
-              :min="squadMaxWakeupsBounds.min"
-              :max="squadMaxWakeupsBounds.max"
-              @update:model-value="setMaxWakeups"
-            />
-          </SettingRow>
-        </div>
-      </PDisclosure>
+        <SettingRow
+          :label="t('settings.squads.maxWakeups.label')"
+          :description="t('settings.squads.maxWakeups.hint')"
+        >
+          <PInputNumber
+            class="w-24"
+            input-mode="numeric"
+            :disabled="!writable"
+            :model-value="draft.maxWakeups"
+            :min="squadMaxWakeupsBounds.min"
+            :max="squadMaxWakeupsBounds.max"
+            @update:model-value="setMaxWakeups"
+          />
+        </SettingRow>
+      </div>
     </PForm>
 
     <template #footer>
@@ -559,19 +1015,29 @@ const remove = async () => {
         </PButton>
       </PPopconfirm>
 
+      <PButton
+        v-else-if="canResetOverride"
+        variant="ghost"
+        class="me-auto"
+        :disabled="saving"
+        @click="resetOverride"
+      >
+        {{ t('settings.agents.resetOverride') }}
+      </PButton>
+
       <div class="ms-auto flex items-center gap-2">
         <PButton :disabled="saving" @click="open = false">
-          {{ writable ? t('settings.agents.cancel') : t('settings.agents.close') }}
+          {{ editable ? t('settings.agents.cancel') : t('settings.agents.close') }}
         </PButton>
 
         <PButton
-          v-if="writable"
+          v-if="editable"
           variant="primary"
           :loading="saving"
-          :disabled="workspaceMissing"
+          :disabled="workspaceMissing || (builtin && !overridePending)"
           @click="commit"
         >
-          {{ isNew ? t('settings.agents.create') : t('settings.agents.save') }}
+          {{ saveLabel }}
         </PButton>
       </div>
     </template>

@@ -41,8 +41,7 @@ import { broadcastToWindows } from '../broadcast.js'
 import { createFileStore } from '../file-store.js'
 import { emitConfigChange } from '../hooks/emit.js'
 import { logError } from '../log.js'
-import { currentSettings } from '../settings-store.js'
-import { writeSettings } from '../settings-write.js'
+import { currentSettings, writeSettings } from '../settings-store.js'
 import { authorizeServer, NeedsAuthorizationError, silentProvider } from './oauth.js'
 
 /** MCP servers are child processes, so this file owns their lifecycle; the registry reads a snapshot. */
@@ -87,6 +86,7 @@ const states = new Map<string, ServerState>()
 const attempts = new Map<string, Promise<void>>()
 /** Bumped on every start and disconnect; older work checks this before installing anything. */
 const generations = new Map<string, number>()
+let mcpStarted = false
 
 const bumpGeneration = (id: string) => {
   const next = (generations.get(id) ?? 0) + 1
@@ -542,6 +542,10 @@ const readyWaitMs = 1500
 
 /** Hook tool calls wait for one connecting server instead of failing while its handshake runs. */
 export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: AbortSignal) => {
+  if (!mcpStarted) {
+    startMcpServers()
+  }
+
   const attempt = attempts.get(id)
 
   if (!attempt) {
@@ -550,34 +554,70 @@ export const whenMcpServerReady = async (id: string, ms = 15_000, signal?: Abort
 
   signal?.throwIfAborted()
 
-  await Promise.race([
-    attempt,
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, ms).unref()
-    }),
-    new Promise<void>((_resolve, reject) => {
-      signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
-    }),
-  ])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+
+  try {
+    await Promise.race([
+      attempt,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+        timer.unref()
+      }),
+      ...(signal
+        ? [
+            new Promise<void>((_resolve, reject) => {
+              onAbort = () => reject(new Error('aborted'))
+              signal.addEventListener('abort', onAbort, { once: true })
+            }),
+          ]
+        : []),
+    ])
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+
+    if (signal && onAbort) {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
 }
 
 export const whenMcpReady = async (ms = readyWaitMs) => {
+  if (!mcpStarted) {
+    startMcpServers()
+  }
+
   const running = [...attempts.values()]
 
   if (running.length === 0) {
     return
   }
 
-  await Promise.race([
-    Promise.allSettled(running),
-    new Promise<void>((resolve) => {
-      setTimeout(resolve, ms).unref()
-    }),
-  ])
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    await Promise.race([
+      Promise.allSettled(running),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+        timer.unref()
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+  }
 }
 
 /** Starts every enabled server, each on its own: one failure never delays another. */
 export const startMcpServers = () => {
+  if (mcpStarted) {
+    return
+  }
+
   let servers: McpServer[] = []
 
   try {
@@ -587,6 +627,8 @@ export const startMcpServers = () => {
 
     return
   }
+
+  mcpStarted = true
 
   for (const server of servers) {
     if (server.disabled !== true) {
@@ -646,6 +688,7 @@ const reconcileServers = async (servers: readonly McpServer[]) => {
 
 /** Ends every child process; called on the way out so no `npx` survives the app. */
 export const stopMcpServers = async () => {
+  mcpStarted = false
   await Promise.all([...connections.keys()].map((id) => disconnect(id)))
 }
 
@@ -715,19 +758,15 @@ export const registerMcp = () => {
     rememberConfigs(initial.value)
   }
 
-  config.subscribe(() => {
-    let servers: McpServer[] = []
-
-    try {
-      servers = readMcpServers()
-    } catch {
+  config.subscribe((state) => {
+    if (state.error) {
       // A file that does not parse changes nothing connectable; the error rides in the snapshot
       broadcastToWindows(ipcChannels.mcp.changed, snapshot())
 
       return
     }
 
-    void reconcileServers(servers)
+    void reconcileServers(state.value)
     broadcastToWindows(ipcChannels.mcp.changed, snapshot())
     emitConfigChange(mcpServersFile())
   })

@@ -9,9 +9,9 @@ import { toToolDeclaration } from '@earendil-works/pi-ai/utils/transcript'
 import { randomUUID } from 'node:crypto'
 import { toolResultText } from '../../shared/chat/tool-result.js'
 import { sourcesOf } from '../../shared/chat/tool-sources.js'
+import { mapWithConcurrency } from '../../shared/core/concurrency.js'
 import { withNewPart, withToolOutput } from './chat-parts.js'
 import { capToolOutput } from './chat-prune.js'
-import { runLimited } from './chat-tools.js'
 import { isConcurrencySafe } from './tools/types.js'
 
 export type ToolRoundDeps = {
@@ -83,7 +83,7 @@ export const createToolRound = (deps: ToolRoundDeps): ToolRound => {
 
     for (const batch of toolBatchesOf(ready)) {
       if (batch.parallel) {
-        await runLimited(batch.entries, deps.concurrency, (entry) =>
+        await mapWithConcurrency(batch.entries, deps.concurrency, (entry) =>
           deps.gate.run(entry, { signal: deps.signal }),
         )
         continue

@@ -37,10 +37,10 @@ type ThinkingLevelAlias = {
 export type ThinkingLevelAliases = Partial<Record<ChatThinkingLevel, ThinkingLevelAlias>>
 
 /** What a model without a declared window is measured against. */
-export const defaultModelContextWindow = 128_000
+const defaultModelContextWindow = 128_000
 
 /** What a model without a declared output budget may produce per reply. */
-export const defaultModelMaxTokens = 8_192
+const defaultModelMaxTokens = 8_192
 
 /** The pair a saved model runs with everywhere; a missing figure is a gap in the file, not a limit. */
 export const modelLimitsOf = (model: { contextWindow?: number; maxTokens?: number }) => ({

@@ -14,7 +14,12 @@ const { t, n } = useI18n()
 const { chat: activeChat } = useChatSessionContext()
 const { panel } = usePanesContext()
 
-const { rows: subagentRows } = useSubagentUsage(() => activeChat.value?.session.id)
+const popoverOpen = shallowRef(false)
+
+const { rows: subagentRows } = useSubagentUsage(
+  () => activeChat.value?.session.id,
+  () => popoverOpen.value,
+)
 
 const {
   limit,
@@ -86,6 +91,11 @@ const canReview = computed(() => (activeChat.value?.session.history.entries.leng
 // Opening the page beside the popover would leave the popover hanging over it
 const usagePopover = shallowRef<InstanceType<typeof PPopover>>()
 
+const onPopoverShow = () => {
+  popoverOpen.value = true
+  void loadCatalogCosts()
+}
+
 const openDetails = () => {
   const current = activeChat.value?.session
 
@@ -104,9 +114,10 @@ const openDetails = () => {
     trigger="click"
     position="top-end"
     content-class="p-2 bg-background-100 shadow-border-menu rounded-xl text-xs w-56 cursor-default"
-    @show="loadCatalogCosts"
+    @show="onPopoverShow"
+    @hide="popoverOpen = false"
   >
-    <PButton variant="ghost" icon-only data-press-ok>
+    <PButton variant="ghost" icon-only data-press-ok :aria-label="contextText" :title="contextText">
       <PGauge :model-value="percent" size="xs" :colors="contextGaugeColors" />
     </PButton>
 

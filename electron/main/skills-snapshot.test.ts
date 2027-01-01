@@ -1,3 +1,4 @@
+import type { Agent } from '../../shared/agents/profile.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,4 +71,61 @@ it('keeps the skills version while nothing changed and follows edits, additions 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 20_000)
+
+it('leaves a manual-only skill out of the inherited catalog but includes it when an isolated agent picks it', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pilot-skills-manual-'))
+  const skills = join(root, '.agents', 'skills')
+  const roots = [{ label: 'repo', path: root, connectionId: localConnectionId }]
+
+  const write = (name: string, manual: boolean) => {
+    const folder = join(skills, name)
+
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(
+      join(folder, 'SKILL.md'),
+      [
+        '---',
+        `name: ${name}`,
+        `description: ${name} description.`,
+        ...(manual ? ['disable-model-invocation: true'] : []),
+        '---',
+        '',
+        '# Body',
+      ].join('\n'),
+      'utf8',
+    )
+  }
+
+  const agent = (skillNames: string[]): Agent => ({
+    id: 'pick-probe',
+    name: 'Pick probe',
+    description: '',
+    model: null,
+    effort: null,
+    prompt: '',
+    profile: { tools: {}, skillScope: 'isolated', skillNames, instructionScope: 'inherit' },
+  })
+
+  try {
+    write('auto-skill', false)
+    write('manual-skill', true)
+
+    const inherited = await skillsSnapshot(roots, null)
+
+    expect(inherited.text).toContain('<name>auto-skill</name>')
+    expect(inherited.text).not.toContain('<name>manual-skill</name>')
+
+    const picked = await skillsSnapshot(roots, agent(['manual-skill']))
+
+    expect(picked.text).toContain('<name>manual-skill</name>')
+    expect(picked.text).not.toContain('<name>auto-skill</name>')
+    expect(picked.version).not.toBe(inherited.version)
+
+    const none = await skillsSnapshot(roots, agent([]))
+
+    expect(none.text).toBe('')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 20_000)

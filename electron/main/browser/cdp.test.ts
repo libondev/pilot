@@ -27,9 +27,22 @@ it('passes http and https through untouched', () => {
   expect(absoluteUrl('https://example.com')).toBe('https://example.com')
 })
 
+it('opens local files from a file URL or a path', () => {
+  const file = 'file:///D:/Users/Downloads/%E6%96%B0%E5%BB%BA.html'
+
+  expect(absoluteUrl(file)).toBe(file)
+  expect(absoluteUrl('file:///tmp/demo.html')).toBe('file:///tmp/demo.html')
+})
+
+it.skipIf(process.platform !== 'win32')('turns a Windows path into a file URL', () => {
+  expect(absoluteUrl('D:\\Users\\Downloads\\demo.html')).toBe(
+    'file:///D:/Users/Downloads/demo.html',
+  )
+  expect(absoluteUrl('D:/Users/Downloads/demo.html')).toBe('file:///D:/Users/Downloads/demo.html')
+})
+
 it('refuses other schemes', () => {
-  expect(() => absoluteUrl('file:///c:/x')).toThrow(/Only http and https/)
-  expect(() => absoluteUrl('javascript:alert(1)')).toThrow(/Only http and https/)
-  expect(() => absoluteUrl('about:blank')).toThrow(/Only http and https/)
+  expect(() => absoluteUrl('javascript:alert(1)')).toThrow(/Only http, https and local file/)
+  expect(() => absoluteUrl('about:blank')).toThrow(/Only http, https and local file/)
   expect(() => absoluteUrl('  ')).toThrow(/needs a URL/)
 })

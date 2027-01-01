@@ -11,7 +11,7 @@ import {
   dropSessionCheckpoints,
   expireCheckpoints,
   insertCheckpoint,
-  checkpointsFrom,
+  checkpointsForRollback,
   pruneSessionCheckpoints,
   releaseStaleBlobs,
   retainBlob,
@@ -80,24 +80,6 @@ const locationOf = (file: Pick<CheckpointFile, 'connectionId' | 'path'>): Worksp
   connectionId: file.connectionId,
   path: file.path,
 })
-
-const readIfFile = (path: string, maxBytes?: number): { existed: boolean; content?: Buffer } => {
-  try {
-    const info = statSync(path)
-
-    if (!info.isFile()) {
-      return { existed: false }
-    }
-
-    if (maxBytes !== undefined && info.size > maxBytes) {
-      return { existed: true }
-    }
-
-    return { existed: true, content: readFileSync(path) }
-  } catch {
-    return { existed: false }
-  }
-}
 
 type CapturedFile = {
   existed: boolean
@@ -576,8 +558,8 @@ export const planRollback = async (
 ): Promise<RollbackPlan | null> => {
   const db = chatDatabase()
   const row = db
-    .prepare('select seq, role from messages where id = ? and session_id = ?')
-    .get(messageId, sessionId) as { seq: number; role: string } | undefined
+    .prepare('select seq, role, created_at from messages where id = ? and session_id = ?')
+    .get(messageId, sessionId) as { seq: number; role: string; created_at: string } | undefined
 
   if (!row || row.role !== 'user') {
     return null
@@ -591,7 +573,7 @@ export const planRollback = async (
     messageId,
     seq: row.seq,
     messages: messages.count,
-    ...(await planOf(checkpointsFrom(sessionId, row.seq))),
+    ...(await planOf(checkpointsForRollback(sessionId, row.seq, row.created_at))),
   }
 }
 
@@ -690,4 +672,12 @@ export const sweepSnapshots = () => {
   collectSnapshots()
 }
 
-const readBlob = (hash: string) => readIfFile(blobPath(hash)).content
+const readBlob = (hash: string): Buffer | undefined => {
+  try {
+    const file = blobPath(hash)
+
+    return statSync(file).isFile() ? readFileSync(file) : undefined
+  } catch {
+    return undefined
+  }
+}

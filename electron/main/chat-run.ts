@@ -1,10 +1,12 @@
 import type { Agent, AgentRow } from '../../shared/agents/profile.js'
 import type {
+  ChatAgentRef,
   ChatImage,
   ChatMessage,
+  ChatPart,
   ChatPromptPart,
   ChatSession,
-  ChatSessionState,
+  ChatSubagentSummary,
   ChatUsageRequest,
 } from '../../shared/chat/chat.js'
 import type { PromptInputDigests } from '../../shared/chat/prompt-updates.js'
@@ -14,7 +16,7 @@ import type { ModelProvider } from '../../shared/providers/model-provider-schema
 import type { FixedTokens } from './chat-compaction.js'
 import type { ChatRun } from './chat-runtime.js'
 import type { SubagentHostFactoryInput } from './chat-subagents.js'
-import type { SquadBoardPostInput, SquadBoardPostOutcome } from './squad-board-router.js'
+import type { SharedBoardPostInput, SharedBoardPostOutcome } from './shared-board-router.js'
 import type { SubagentHost, Toolset } from './tools/types.js'
 import type { AgentTool } from '@earendil-works/pi-agent-core'
 import type { Api, AssistantMessage, Context, Message, Model } from '@earendil-works/pi-ai'
@@ -42,23 +44,34 @@ import {
   updateSessionToolNames,
 } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
-import { clampEffortLevel, promptTokensOf, sessionRefsOf } from '../../shared/chat/chat.js'
+import { wireMessageOf } from '../../shared/chat/chat-wire.js'
+import {
+  agentRefsOf,
+  clampEffortLevel,
+  mentionedAgentIdsOf,
+  promptTokensOf,
+  sessionRefsOf,
+} from '../../shared/chat/chat.js'
 import {
   readPromptState,
-  readPromptUpdates,
+  readPromptUpdate,
   savePromptState,
 } from '../../shared/chat/prompt-updates.js'
 import {
-  appendSquadNote,
-  deleteSquadNote,
+  appendSharedNote,
+  createSharedTask,
+  deleteSharedNote,
+  deleteSharedTask,
   dispatchSeqOfThread,
-  listSquadBoard,
-  listSquadNotes,
+  listSharedBoard,
+  listSharedNotes,
+  listSharedTasks,
   normalizeBoardBody,
-  postSquadBoard,
-  readSquadNote,
-  writeSquadNote,
-} from '../../shared/chat/squad-store.js'
+  postSharedBoard,
+  readSharedNote,
+  updateSharedTask,
+  writeSharedNote,
+} from '../../shared/chat/shared-store.js'
 import { clearToolIntents, recordToolIntents } from '../../shared/chat/tool-intents.js'
 import { AppError } from '../../shared/core/app-error.js'
 import { messageOf } from '../../shared/core/guards.js'
@@ -73,12 +86,15 @@ import {
 } from '../../shared/providers/model-runtime.js'
 import { providerFailureText } from '../../shared/providers/provider-failure.js'
 import { settingsKeys } from '../../shared/settings/settings-keys.js'
+import { multiInstanceHandles } from '../../shared/squads/mentions.js'
 import {
   delegateName,
-  squadBoardName,
-  squadNoteName,
+  sharedBoardName,
+  sharedNoteName,
+  sharedTaskName,
   subagentName,
 } from '../../shared/tools/delegate.js'
+import { buildMentionedAgentsContext } from './agent-context.js'
 import { agentFor } from './agents.js'
 import { withBackgroundReminder } from './background/reminder.js'
 import { broadcastToWindows } from './broadcast.js'
@@ -91,15 +107,14 @@ import {
   emitQueue,
   emitRun,
   emitSession,
-  emitSquadBoard,
-  emitSquadNotes,
+  emitSharedBoard,
+  emitSharedNotes,
+  emitSharedTasks,
   emitState,
-  emitSubagents,
   flushRunDeltas,
   isBeingViewed,
-  messageRefOf,
+  listSubagentSummaries,
   refreshSession,
-  stateOf,
 } from './chat-broadcast.js'
 import {
   contextMessages,
@@ -109,7 +124,12 @@ import {
   type CompactionResult,
 } from './chat-compaction.js'
 import { finishTurn, failureOf, forModel } from './chat-finish.js'
-import { firstPromptOf, maybeTitle, scheduleFollowUps, titleRequestOf } from './chat-follow-ups.js'
+import {
+  firstPromptOf,
+  maybeTitle,
+  schedulePostTurnTitle,
+  titleRequestOf,
+} from './chat-follow-ups.js'
 import { createCallGate } from './chat-gate.js'
 import { createToolHost } from './chat-host.js'
 import { instanceId } from './chat-instance.js'
@@ -176,7 +196,13 @@ import { providerFetch, watchProviderAttempts } from './provider-fetch.js'
 import { buildReferencedSessionsContext } from './session-context.js'
 import { currentSettings } from './settings-store.js'
 import { skillsSnapshot, type SkillsSnapshot } from './skills.js'
-import { resolveSquadContext, withSquadTools, type ResolvedSquadContext } from './squad-runtime.js'
+import {
+  appendRosterAgents,
+  resolveSquadContext,
+  withSharedTools,
+  type ResolvedSquadContext,
+  type SquadRosterMember,
+} from './squad-runtime.js'
 import {
   buildPromptUpdate,
   buildSystemPrompt,
@@ -190,21 +216,34 @@ import {
   type PromptSections,
   type PromptSubagentContext,
 } from './system-prompt.js'
+import { askUserName } from './tools/ask-user.js'
 import {
   agentToolSnapshot,
+  createToolsByNames,
   declaredTools,
   isToolReachable,
   resolveTools,
   toolLimits,
+  toolModeOf,
   toolReplayOf,
 } from './tools/index.js'
 import { readSessionName } from './tools/read-session.js'
+import { todoListName } from './tools/todo-list.js'
 import { callersOfTool } from './tools/types.js'
 import { hostEnvironmentOf } from './workspace/environment.js'
 
 /** The turn a continue sends; it asks for the next words without becoming a stored message. */
 const continueInstruction =
   'Continue from exactly where the previous reply stopped. Do not repeat anything already written; begin with the next word or sentence.'
+
+/** Whether a continued reply holds work to resume; one that wrote nothing retries the original request as it stands. */
+const hasReplyProgress = (parts: readonly ChatPart[]) =>
+  parts.some(
+    (part) =>
+      part.type === 'tool' ||
+      part.type === 'output-image' ||
+      ((part.type === 'text' || part.type === 'thinking') && part.text.length > 0),
+  )
 
 /** Below this, a prompt is too short for caching to matter and too noisy to report a miss on. */
 const cacheMissMinPromptTokens = 4096
@@ -235,38 +274,18 @@ const hookCtx = (
   onNotice: (notice: HookNotice) => broadcastToWindows(ipcChannels.hooks.notice, notice),
 })
 
-/** Set by chat-sessions; the queue and how a prompt starts belong to it. */
-let drainQueueAfterRun: ((id: string, outcome: 'done' | 'error' | 'aborted') => void) | undefined
-
-export const setQueueDrain = (
-  drain: (id: string, outcome: 'done' | 'error' | 'aborted') => void,
-) => {
-  drainQueueAfterRun = drain
+/** Set by chat-sessions; queue draining, subagents and shared board routing belong to it. */
+type ChatRunHooks = {
+  onDrainQueue: (id: string, outcome: 'done' | 'error' | 'aborted') => void
+  createSubagentHost: (input: SubagentHostFactoryInput) => SubagentHost
+  postSharedBoard: (input: SharedBoardPostInput) => Promise<SharedBoardPostOutcome>
+  onChildSettled: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void
 }
 
-let subagentHostFactory: ((input: SubagentHostFactoryInput) => SubagentHost) | undefined
+let runHooks: ChatRunHooks | undefined
 
-export const setSubagentHostFactory = (
-  factory: (input: SubagentHostFactoryInput) => SubagentHost,
-) => {
-  subagentHostFactory = factory
-}
-
-let squadBoardPoster: ((input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>) | undefined
-let squadChildSettledHandler:
-  | ((session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void)
-  | undefined
-
-export const setSquadBoardPoster = (
-  poster: (input: SquadBoardPostInput) => Promise<SquadBoardPostOutcome>,
-) => {
-  squadBoardPoster = poster
-}
-
-export const setSquadChildSettledHandler = (
-  handler: (session: ChatSession, outcome: 'done' | 'error' | 'aborted') => void,
-) => {
-  squadChildSettledHandler = handler
+export const configureChatRunHooks = (hooks: ChatRunHooks) => {
+  runHooks = hooks
 }
 
 type RunSettledListener = (outcome: 'done' | 'error' | 'aborted') => void
@@ -368,29 +387,27 @@ const settle = (
     : undefined
 
   if (reply) {
-    emitMessages(session.id, [{ op: 'append', message: messageRefOf(reply) }])
+    emitMessages(session.id, [{ op: 'append', message: wireMessageOf(reply) }])
   } else if (run.replyId) {
     emitMessages(session.id, [{ op: 'remove', id: run.replyId }])
   }
 
   emitState(session)
 
-  if (session.parentSessionId) {
-    emitSubagents(session.parentSessionId)
-  } else {
+  if (!session.parentSessionId) {
     broadcastSessions()
   }
 
-  if (session.parentSessionId && session.squadId && squadChildSettledHandler) {
+  if (session.parentSessionId && runHooks) {
     try {
-      squadChildSettledHandler(session, outcome)
+      runHooks.onChildSettled(session, outcome)
     } catch (error) {
-      logError('chat', 'squad settled handler failed', error)
+      logError('chat', 'child settled handler failed', error)
     }
   }
 
   notifyRunSettled(session.id, outcome)
-  drainQueueAfterRun?.(session.id, outcome)
+  runHooks?.onDrainQueue(session.id, outcome)
 }
 
 /** Resolves when the run is stopped, so a wait that does not watch the signal can still end. */
@@ -433,7 +450,7 @@ const delegationOf = (
     return null
   }
 
-  const inSquad = Boolean(session.squadId)
+  const shared = squadContext.squad !== null
   const roster = delegateReachable
     ? squadContext.roster.map((entry) => ({
         id: entry.agent.id,
@@ -442,12 +459,12 @@ const delegationOf = (
       }))
     : []
 
-  if (!inSquad && !roster.length) {
+  if (!shared && !roster.length) {
     return null
   }
 
   return {
-    inSquad,
+    shared,
     peerCommunication: squadContext.squad?.peerCommunication ?? true,
     squadName: squadContext.squad?.name,
     squadPrompt: squadContext.squad?.prompt,
@@ -458,6 +475,7 @@ const delegationOf = (
 const subagentContextOf = (
   session: ChatSession,
   squadContext: ResolvedSquadContext,
+  shared: boolean,
 ): PromptSubagentContext | null => {
   if (!session.parentSessionId) {
     return null
@@ -470,7 +488,7 @@ const subagentContextOf = (
   return {
     agentName: session.subagentName ?? session.agentId ?? 'Member',
     ...(session.subagentRole ? { role: session.subagentRole } : {}),
-    inSquad: Boolean(session.squadId),
+    shared,
     peerCommunication: squadContext.squad?.peerCommunication ?? true,
     squadName: squadContext.squad?.name,
     squadPrompt: squadContext.squad?.prompt,
@@ -503,9 +521,11 @@ const promptModelOf = (model: Model<Api>, provider: ModelProvider): PromptModel 
 type BuiltPrompt = {
   prompt: string
   update: string | null
+  /** The last message seq the conversation held when the update was rendered. */
+  updateSeq: number | null
 }
 
-type PromptMemo = { inputs: PromptInputDigests; update: string | null }
+type PromptMemo = { inputs: PromptInputDigests; update: string | null; updateSeq: number | null }
 
 const promptMemo = new Map<string, PromptMemo>()
 const promptMemoCap = 64
@@ -517,9 +537,16 @@ const sameInputs = (left: PromptInputDigests, right: PromptInputDigests) =>
   left.skills === right.skills &&
   left.toolGuidelines === right.toolGuidelines &&
   left.deferredTools === right.deferredTools &&
-  left.unavailableTools === right.unavailableTools
+  left.unavailableTools === right.unavailableTools &&
+  left.delegation === right.delegation &&
+  left.subagentContext === right.subagentContext
 
-const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: string | null) => {
+const rememberPrompt = (
+  sessionId: string,
+  inputs: PromptInputDigests,
+  update: string | null,
+  updateSeq: number | null,
+) => {
   if (promptMemo.size >= promptMemoCap) {
     const oldest = promptMemo.keys().next().value
 
@@ -528,7 +555,7 @@ const rememberPrompt = (sessionId: string, inputs: PromptInputDigests, update: s
     }
   }
 
-  promptMemo.set(sessionId, { inputs, update })
+  promptMemo.set(sessionId, { inputs, update, updateSeq })
 }
 
 /** Everything the prompt is composed from, read fresh: a conversation frozen before this ran keeps its own. */
@@ -555,6 +582,8 @@ const composePrompt = async (input: {
     toolGuidelines: input.toolset.guidelines,
     deferredTools: input.toolset.deferred,
     unavailableTools: input.toolset.unavailable,
+    delegation: input.delegation,
+    subagentContext: input.subagentContext,
   }
 
   return {
@@ -580,6 +609,9 @@ const composePrompt = async (input: {
   }
 }
 
+const lastSeqOf = (messages: readonly ChatMessage[]) =>
+  messages.reduce((max, message) => Math.max(max, message.seq), 0)
+
 /**
  * The prompt a conversation keeps: built on its first run and stored with it, then replayed byte for
  * byte. Providers cache a request prefix, so rebuilding per turn — because an instruction file was
@@ -603,15 +635,13 @@ const promptFor = async (
   const frozen = readSessionSystemPrompt(session.id)
   const customPrompt = readCustomPrompt()
 
-  if (session.parentSessionId && frozen !== null) {
-    return { prompt: frozen, update: null }
-  }
-
   if (frozen !== null) {
     // The agent was deleted after this conversation started: a rebuild would silently drop the
     // instructions the chat was started with.
     if (session.agentId && agent === null) {
-      return { prompt: frozen, update: readPromptState(session.id)?.updates ?? null }
+      const state = readPromptState(session.id)
+
+      return { prompt: frozen, update: state?.updates ?? null, updateSeq: state?.updateSeq ?? null }
     }
 
     const state = isPromptCurrent(readSessionPromptStamp(session.id), blocks)
@@ -631,48 +661,61 @@ const promptFor = async (
           toolGuidelines: toolset.guidelines,
           deferredTools: toolset.deferred,
           unavailableTools: toolset.unavailable,
+          delegation,
+          subagentContext,
         }
         const current = promptInputDigests(sections)
         const memo = promptMemo.get(session.id)
 
-        // Same inputs as the last turn of this process: its answer stands, nothing rendered
-        if (memo && sameInputs(memo.inputs, current)) {
-          return { prompt: frozen, update: memo.update }
+        // Same inputs as the last turn of this process and the stored state still agrees: its answer
+        // stands, nothing rendered
+        if (
+          memo &&
+          sameInputs(memo.inputs, current) &&
+          memo.update === state.updates &&
+          memo.updateSeq === state.updateSeq
+        ) {
+          return { prompt: frozen, update: memo.update, updateSeq: memo.updateSeq }
         }
 
         if (sameInputs(state.inputs, current)) {
           // Back at the frozen prompt's inputs: no section differs, so the stored update is dropped
           if (state.updates !== null) {
             try {
-              savePromptState(session.id, state.inputs, null)
+              savePromptState(session.id, state.inputs, null, null)
             } catch (error) {
               logError('chat', 'failed to store the prompt update', error)
             }
           }
 
-          rememberPrompt(session.id, current, null)
+          rememberPrompt(session.id, current, null, null)
 
-          return { prompt: frozen, update: null }
+          return { prompt: frozen, update: null, updateSeq: null }
         }
 
         const update = buildPromptUpdate({ baseline: state.inputs, current, sections })
+        let updateSeq: number | null = null
+
+        if (update !== null) {
+          updateSeq = update === state.updates ? state.updateSeq : lastSeqOf(session.messages)
+        }
 
         if (update !== state.updates) {
           try {
-            savePromptState(session.id, state.inputs, update)
+            savePromptState(session.id, state.inputs, update, updateSeq)
           } catch (error) {
             logError('chat', 'failed to store the prompt update', error)
           }
         }
 
-        rememberPrompt(session.id, current, update)
+        rememberPrompt(session.id, current, update, updateSeq)
 
-        return { prompt: frozen, update }
+        return { prompt: frozen, update, updateSeq }
       } catch (error) {
         // A tree that cannot be checked costs this turn its update, never the request itself
         logError('chat', 'failed to check the prompt inputs', error)
 
-        return { prompt: frozen, update: state.updates }
+        return { prompt: frozen, update: state.updates, updateSeq: state.updateSeq }
       }
     }
   }
@@ -695,12 +738,12 @@ const promptFor = async (
   try {
     // The stale path lands here too: the row is overwritten, so the next turn reads the new text
     updateSessionSystemPrompt(session.id, built.prompt, promptStampOf(blocks))
-    savePromptState(session.id, promptInputDigests(built.sections), null)
+    savePromptState(session.id, promptInputDigests(built.sections), null, null)
   } catch (error) {
     logError('chat', 'failed to store the system prompt', error)
   }
 
-  return { prompt: built.prompt, update: null }
+  return { prompt: built.prompt, update: null, updateSeq: null }
 }
 
 const storeToolNames = (sessionId: string, names: readonly string[]) => {
@@ -808,10 +851,12 @@ const executeRun = async (
   // What this turn is about to change on disk, so `/rewind` can put it back
   const turn = openTurn(id)
   let final: AssistantMessage | undefined
+  /** Whether `final` was already written into `sent` at a round boundary, so finishing must not add it twice. */
+  let finalRecorded = false
+  /** Length of `reply.text()` the transcript already carries, so a failure adds only the unwritten tail. */
+  let recordedText = 0
   // Last request whose provider reported a prompt; an aborted follow-up arrives with zero usage
   let measuredFinal: AssistantMessage | undefined
-  // The endpoint's time for every request, summed over this turn and over an earlier half it continues
-  let responseMs = run.resumeResponseMs ?? 0
   /** Seeded in `beginTurn` with the window's epoch clock; monotonic, since system time can move. */
   const turnStartedAt = run.startedPerf ?? performance.now()
   // Everything the turn took, tools and pauses between requests included
@@ -913,6 +958,25 @@ const executeRun = async (
     }
   }
 
+  /** The words streamed so far as an `aborted` assistant entry: what a crash or failed request left the model able to read back. */
+  const abortedAssistantOf = (text: string, timestamp: number): AssistantMessage => ({
+    role: 'assistant',
+    content: [{ type: 'text', text }],
+    api: provider.protocol as Api,
+    provider: provider.id,
+    model: session.model.modelId,
+    usage: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 0,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: 'aborted',
+    timestamp,
+  })
+
   /**
    * The in-flight answer, written beside the parts snapshot as an `aborted` assistant entry: a crash
    * leaves the next turn its words to read instead of a bubble the model never saw. Replaced by the
@@ -925,23 +989,7 @@ const executeRun = async (
       return
     }
 
-    const partial: AssistantMessage = {
-      role: 'assistant',
-      content: [{ type: 'text', text }],
-      api: provider.protocol as Api,
-      provider: provider.id,
-      model: session.model.modelId,
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: 'aborted',
-      timestamp: streaming.since,
-    }
+    const partial = abortedAssistantOf(text, streaming.since)
 
     try {
       saveReplyTranscript(runId, transcript.partial(sent, { message: partial }))
@@ -1002,7 +1050,10 @@ const executeRun = async (
 
   const notifyPause = () => {
     emitRun(session.id)
-    broadcastSessions()
+
+    if (!session.parentSessionId) {
+      broadcastSessions()
+    }
   }
 
   // Read here rather than with the prompt: these are run guards, not part of what the model sees
@@ -1036,7 +1087,6 @@ const executeRun = async (
     opened = runtime
 
     const isChild = Boolean(session.parentSessionId)
-    const inSquad = Boolean(session.squadId)
     const rootSessionId = session.parentSessionId ?? session.id
 
     // A prompt that already names a task is titled now; a greeting waits for the reply to say what
@@ -1046,18 +1096,78 @@ const executeRun = async (
     }
 
     const squadContext = await resolveSquadContext(roots, session.squadId ?? null)
+    const inSquad = squadContext.squad !== null
     const agent = await agentOf(session, roots, squadContext)
     const profile = agent?.profile ?? null
+    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
+    const existingSubagents: ChatSubagentSummary[] = isChild ? [] : listSubagentSummaries(id)
+    const selfAgentId = agent?.id ?? session.agentId ?? null
+    const squadRoleByAgentId = new Map(
+      squadContext.roster.map((entry) => [entry.agent.id, entry.role]),
+    )
+    const activeRoster: SquadRosterMember[] = [...squadContext.roster]
+    // A child knows its teammates from the root conversation, the same way the board router reads them.
+    const rosterSource = isChild ? readChatSession(rootSessionId) : session
+    const siblingAgents = isChild ? listSubagentSummaries(rootSessionId) : existingSubagents
+
+    appendRosterAgents(activeRoster, {
+      agentIds: [
+        ...mentionedAgentIdsOf(rosterSource?.messages ?? []),
+        ...(promptMessage && !isChild ? agentRefsOf(promptMessage).map((ref) => ref.agentId) : []),
+        ...siblingAgents.flatMap((child) => (child.agentId ? [child.agentId] : [])),
+      ],
+      availableAgents: squadContext.activeAgents,
+      squadRoleByAgentId,
+      selfAgentId,
+    })
+
+    const shared = inSquad || isChild || activeRoster.length > 0
+    // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
+    // keeps the last stored snapshot so a later run can never widen what it allowed.
+    const storedAgentTools = readSessionAgentTools(session.id)
+    const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
+    const agentTools = rawAgentTools
+      ? withSharedTools(rawAgentTools, shared, {
+          squadLeader: inSquad && !isChild,
+          ...(profile ? { delegateExplicitlyOff: profile.tools[delegateName] === 'off' } : {}),
+        })
+      : rawAgentTools
+    const delegatePolicyAllowed =
+      !isChild &&
+      isToolReachable(delegateName, {
+        modes: agentTools?.modes,
+        allow: agentTools?.allow,
+      })
+
+    const runSquadContext: ResolvedSquadContext = { ...squadContext, roster: activeRoster }
+    const subagentType = agent?.id ?? session.agentId ?? session.subagentName ?? 'subagent'
+    const subagentLabel = agent?.name ?? session.subagentName ?? subagentType
     // Once per session per process: what it injects is read back from the transcript, so a per-turn
     // dispatch would only stack the same text again
     const resumed = session.messages.some((message) => message.role === 'assistant')
-    const sessionStart = hasSessionStarted(id)
-      ? emptyOutcome()
-      : await dispatch(
+    let sessionStart = emptyOutcome()
+
+    if (!hasSessionStarted(id)) {
+      if (isChild) {
+        sessionStart = await dispatch(
+          'SubagentStart',
+          {
+            hook_event_name: 'SubagentStart',
+            agent_id: id,
+            agent_type: subagentType,
+            pilot_agent_name: subagentLabel,
+            prompt: promptMessage?.content ?? '',
+          },
+          runHookCtx(controller.signal, roots, cwd),
+        )
+      } else {
+        sessionStart = await dispatch(
           'SessionStart',
           { source: resumed ? 'resume' : 'startup', model: model.id },
           runHookCtx(controller.signal, roots, cwd),
         )
+      }
+    }
 
     markSessionStarted(id)
 
@@ -1108,7 +1218,6 @@ const executeRun = async (
       notify: () => emitState(session),
       notifySession: () => emitSession(session),
       hookCtx: (hookCwd) => hookCtx(id, controller.signal, roots, hookCwd, session.effort),
-      transcript: () => messages,
       addSideUsage,
       callable: () =>
         [...byName.values()]
@@ -1121,102 +1230,119 @@ const executeRun = async (
             callers: callersOfTool(tool),
           })),
       callTool: (input) => nested.call(input),
-      subagents: isChild
-        ? undefined
-        : subagentHostFactory?.({
-            session,
-            providers,
-            models,
-            model,
-            agent,
-            roots,
-            squadContext,
-            signal: controller.signal,
-            attachChildSession: reply.attachChildSession,
-          }),
-      squad: inSquad
-        ? {
-            notes: {
-              list: () => listSquadNotes(rootSessionId),
-              read: (name) => readSquadNote(rootSessionId, name),
-              write: (name, content, expectedUpdatedAt) => {
-                const note = writeSquadNote(rootSessionId, {
-                  name,
-                  content,
-                  authorAgentId: agent?.id ?? null,
-                  authorName:
-                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
-                  expectedUpdatedAt,
-                })
-                emitSquadNotes(rootSessionId)
-                return note
-              },
-              append: (name, content) => {
-                const note = appendSquadNote(rootSessionId, {
-                  name,
-                  content,
-                  authorAgentId: agent?.id ?? null,
-                  authorName:
-                    session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
-                })
-                emitSquadNotes(rootSessionId)
-                return note
-              },
-              delete: (name) => {
-                const deleted = deleteSquadNote(rootSessionId, name)
-                if (deleted) {
-                  emitSquadNotes(rootSessionId)
-                }
-                return deleted
-              },
-            },
-            board: {
-              list: (fromSeq, limit) => listSquadBoard(rootSessionId, fromSeq, limit),
-              post: async (kind, body) => {
-                const authorName =
-                  session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
-                const threadId = isChild ? session.id : null
-                const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
+      subagents:
+        !isChild && delegatePolicyAllowed
+          ? runHooks?.createSubagentHost({
+              session,
+              providers,
+              model,
+              agent,
+              roots,
+              squadContext: runSquadContext,
+              signal: controller.signal,
+              attachChildSession: reply.attachChildSession,
+            })
+          : undefined,
+      shared: {
+        notes: {
+          list: () => listSharedNotes(rootSessionId),
+          read: (name) => readSharedNote(rootSessionId, name),
+          write: (name, content, expectedUpdatedAt) => {
+            const note = writeSharedNote(rootSessionId, {
+              name,
+              content,
+              authorAgentId: agent?.id ?? null,
+              authorName: session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+              expectedUpdatedAt,
+            })
+            emitSharedNotes(rootSessionId)
+            return note
+          },
+          append: (name, content) => {
+            const note = appendSharedNote(rootSessionId, {
+              name,
+              content,
+              authorAgentId: agent?.id ?? null,
+              authorName: session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader'),
+            })
+            emitSharedNotes(rootSessionId)
+            return note
+          },
+          delete: (name) => {
+            const deleted = deleteSharedNote(rootSessionId, name)
+            if (deleted) {
+              emitSharedNotes(rootSessionId)
+            }
+            return deleted
+          },
+        },
+        tasks: {
+          list: () => listSharedTasks(rootSessionId),
+          create: (input) => {
+            const result = createSharedTask(rootSessionId, input)
+            emitSharedTasks(rootSessionId)
+            return result
+          },
+          update: (taskId, patch) => {
+            const result = updateSharedTask(rootSessionId, taskId, patch)
+            emitSharedTasks(rootSessionId)
+            return result
+          },
+          delete: (taskId) => {
+            const deleted = deleteSharedTask(rootSessionId, taskId)
+            if (deleted) {
+              emitSharedTasks(rootSessionId)
+            }
+            return deleted
+          },
+        },
+        board: {
+          list: (fromSeq, limit) => listSharedBoard(rootSessionId, fromSeq, limit),
+          handles: () => multiInstanceHandles(listSubagentSummaries(rootSessionId)),
+          post: async (kind, body) => {
+            const authorName =
+              session.subagentName ?? agent?.name ?? (isChild ? 'Member' : 'Leader')
+            const threadId = isChild ? session.id : null
+            const replyToSeq = threadId ? dispatchSeqOfThread(rootSessionId, threadId) : null
 
-                if (squadBoardPoster) {
-                  return squadBoardPoster({
-                    rootSessionId,
-                    authorSessionId: session.id,
-                    authorAgentId: agent?.id ?? null,
-                    authorName,
-                    kind,
-                    body,
-                    threadId,
-                    replyToSeq,
-                  })
-                }
+            if (runHooks) {
+              return runHooks.postSharedBoard({
+                rootSessionId,
+                authorSessionId: session.id,
+                authorAgentId: agent?.id ?? null,
+                authorName,
+                kind,
+                body,
+                threadId,
+                replyToSeq,
+              })
+            }
 
-                const normalized = normalizeBoardBody(body)
-                const entry = postSquadBoard(rootSessionId, {
-                  authorSessionId: session.id,
-                  authorAgentId: agent?.id ?? null,
-                  authorName,
-                  kind,
-                  body: normalized.body,
-                  threadId,
-                  replyToSeq,
-                })
-                emitSquadBoard(rootSessionId)
+            const normalized = normalizeBoardBody(body)
+            const entry = postSharedBoard(rootSessionId, {
+              authorSessionId: session.id,
+              authorAgentId: agent?.id ?? null,
+              authorName,
+              kind,
+              body: normalized.body,
+              threadId,
+              replyToSeq,
+            })
+            emitSharedBoard(rootSessionId)
 
-                return {
-                  entry,
-                  woken: [],
-                  skippedBudget: [],
-                  failed: [],
-                  ignoredMentions: [],
-                  availableTargets: [],
-                  truncated: normalized.truncated,
-                  peerDisabled: false,
-                }
-              },
-            },
-          }
-        : undefined,
+            return {
+              entry,
+              woken: [],
+              skippedBudget: [],
+              failed: [],
+              ignoredMentions: [],
+              availableTargets: [],
+              truncated: normalized.truncated,
+              peerDisabled: false,
+            }
+          },
+        },
+      },
     })
     // Executable calls, which grows when the model loads a tool mid-turn
     const byName = new Map<string, AgentTool<any>>()
@@ -1225,12 +1351,6 @@ const executeRun = async (
     const declared: AgentTool<any>[] = []
     // The declarations this conversation started with; null until this run decides and stores them
     let toolNames = readSessionToolNames(session.id)
-    // An agent's current narrowing comes from its profile and the global toggles; a deleted agent
-    // keeps the last stored snapshot so a later run can never widen what it allowed.
-    const storedAgentTools = readSessionAgentTools(session.id)
-    const rawAgentTools = profile ? agentToolSnapshot(profile) : storedAgentTools
-    const agentTools =
-      rawAgentTools && inSquad ? withSquadTools(rawAgentTools, true) : rawAgentTools
 
     // Let starting servers appear before this run decides its tool set; a server that finishes later
     // still reaches the next run as an announcement.
@@ -1246,7 +1366,6 @@ const executeRun = async (
       }
     }
 
-    const promptMessage = [...session.messages].reverse().find((message) => message.role === 'user')
     const images = modelReadsImages(provider, model.id)
     const reminders = takeHookReminders(id)
 
@@ -1257,6 +1376,7 @@ const executeRun = async (
     // The date and model live in the frozen system prompt: they are the same for this conversation's
     // whole life, and a message would be cut by compaction.
     const contextText = run.hookContext.join('\n\n')
+    const delegationReady = delegatePolicyAllowed && shared
 
     // The prompt's turn is written before anything is read: whatever this run sends, the row says it
     // sent. A regenerate reuses the row and may run on another model, so it is written again rather
@@ -1275,7 +1395,18 @@ const executeRun = async (
             }),
           })
         : ''
-      const promptContext = [contextText, referencedContext].filter(Boolean).join('\n\n')
+      const mentionedContext = buildMentionedAgentsContext({
+        refs: agentRefsOf(promptMessage),
+        availableAgents: squadContext.activeAgents,
+        existingSubagents,
+        squadRoleByAgentId,
+        delegateAllowed: delegationReady,
+        shared: shared && !inSquad && !isChild,
+        selfAgentId,
+      })
+      const promptContext = [contextText, referencedContext, mentionedContext]
+        .filter(Boolean)
+        .join('\n\n')
 
       try {
         savePromptTranscript(
@@ -1314,18 +1445,18 @@ const executeRun = async (
 
     const excludeTools: string[] = []
 
-    if (!inSquad) {
-      excludeTools.push(squadNoteName, squadBoardName)
+    if (shared) {
+      excludeTools.push(todoListName)
+    } else {
+      excludeTools.push(sharedNoteName, sharedTaskName, sharedBoardName)
     }
 
-    const canDelegate =
-      !isChild &&
-      squadContext.roster.length > 0 &&
-      isToolReachable(delegateName, {
-        frozen: toolNames ?? undefined,
-        modes: agentTools?.modes,
-        allow: agentTools?.allow,
-      })
+    if (isChild) {
+      excludeTools.push(askUserName)
+    }
+
+    const hasDelegationDemand = shared || loadedToolsOf(messages).includes(delegateName)
+    const canDelegate = delegatePolicyAllowed && hasDelegationDemand
 
     if (!canDelegate) {
       excludeTools.push(delegateName, subagentName)
@@ -1409,7 +1540,7 @@ const executeRun = async (
       promptModelOf(model, provider),
       skills,
       delegationOf(session, squadContext, canDelegate),
-      subagentContextOf(session, squadContext),
+      subagentContextOf(session, runSquadContext, shared),
     )
     const prompt = promptContext.prompt
     const promptUpdate = promptContext.update
@@ -1428,11 +1559,15 @@ const executeRun = async (
     // A continue has no prompt row of its own: the turn it sends rides on the reply it continues, so it
     // is recorded there and read back like every other message
     if (run.continuing && !controller.signal.aborted) {
-      record({
-        role: 'user',
-        content: withContext(continueInstruction, contextText),
-        timestamp: Date.now(),
-      })
+      const content = withContext(
+        hasReplyProgress(reply.parts()) ? continueInstruction : '',
+        contextText,
+      )
+
+      if (content) {
+        record({ role: 'user', content, timestamp: Date.now() })
+      }
+
       storeSent()
     }
 
@@ -1586,6 +1721,12 @@ const executeRun = async (
           sessionId: ref.sessionId,
           title: ref.title,
         }))
+        const agentRefParts = (prompt.agentRefs ?? []).map((ref) => ({
+          id: randomUUID(),
+          type: 'agent-ref' as const,
+          agentId: ref.agentId,
+          name: ref.name,
+        }))
         const part: ChatPromptPart = {
           id: prompt.id,
           type: 'prompt',
@@ -1593,7 +1734,50 @@ const executeRun = async (
           ...(prompt.display ? { display: prompt.display } : {}),
           ...(imageParts.length ? { images: imageParts } : {}),
           ...(sessionRefParts.length ? { sessionRefs: sessionRefParts } : {}),
+          ...(agentRefParts.length ? { agentRefs: agentRefParts } : {}),
         }
+        const mentionedRefs: readonly ChatAgentRef[] = prompt.agentRefs ?? []
+
+        appendRosterAgents(activeRoster, {
+          agentIds: mentionedRefs.map((ref) => ref.agentId),
+          availableAgents: squadContext.activeAgents,
+          squadRoleByAgentId,
+          selfAgentId,
+        })
+
+        const policyOptions = { modes: agentTools?.modes, allow: agentTools?.allow }
+        const sharedNow =
+          inSquad || isChild || activeRoster.length > 0 || listSubagentSummaries(id).length > 0
+        const unlockable = [
+          ...(sharedNow && !inSquad && !isChild
+            ? [sharedNoteName, sharedTaskName, sharedBoardName].filter((name) => !byName.has(name))
+            : []),
+          ...[delegateName, subagentName].filter(
+            (name) =>
+              !byName.has(name) &&
+              delegatePolicyAllowed &&
+              toolModeOf(name, policyOptions) !== 'off',
+          ),
+        ]
+
+        if (unlockable.length) {
+          const added = createToolsByNames(host, unlockable)
+
+          for (const tool of added) {
+            byName.set(tool.name, tool)
+          }
+
+          const declarations = added.map((tool) => toToolDeclaration(tool))
+
+          record({ role: 'system', content: '', toolsAdded: declarations, timestamp: Date.now() })
+          const folded = withNewPart(reply.parts(), (partId) => ({
+            id: partId,
+            type: 'tools',
+            declarations,
+          }))
+          reply.setParts(folded.parts)
+        }
+
         const refs = prompt.sessionRefs ?? []
         const referencedContext = refs.length
           ? buildReferencedSessionsContext({
@@ -1606,6 +1790,18 @@ const executeRun = async (
               }),
             })
           : ''
+        const mentionedContext = buildMentionedAgentsContext({
+          refs: mentionedRefs,
+          availableAgents: squadContext.activeAgents,
+          existingSubagents: listSubagentSummaries(id),
+          squadRoleByAgentId,
+          delegateAllowed:
+            delegatePolicyAllowed &&
+            (canDelegate || mentionedRefs.length > 0 || activeRoster.length > 0),
+          shared: sharedNow && !inSquad && !isChild,
+          selfAgentId,
+        })
+        const steerContext = [referencedContext, mentionedContext].filter(Boolean).join('\n\n')
         const message: ChatMessage = {
           id: prompt.id,
           role: 'user',
@@ -1613,11 +1809,11 @@ const executeRun = async (
           content: prompt.text,
           ...(prompt.display ? { display: prompt.display } : {}),
           createdAt: new Date().toISOString(),
-          parts: [...imageParts, ...sessionRefParts],
+          parts: [...imageParts, ...sessionRefParts, ...agentRefParts],
         }
         const entry = promptMessageOf(message, {
           images,
-          ...(referencedContext ? { context: referencedContext } : {}),
+          ...(steerContext ? { context: steerContext } : {}),
         })
 
         // The part reaches the renderer before the queue item leaves, so the pending bubble turns into
@@ -1762,11 +1958,6 @@ const executeRun = async (
       if (current.usage.imageOutput !== undefined) {
         totals.imageOutput = (totals.imageOutput ?? 0) + current.usage.imageOutput
       }
-      // Counted here, not where the reply ends: a failed request that still wrote output keeps its
-      // time, while a zero-output failure does not dilute the turn's fallback rate.
-      if (current.usage.output > 0) {
-        responseMs += Math.round(performance.now() - requestedAt)
-      }
 
       // The turn is over as far as the model is concerned unless it asked for tools
       if (current.stopReason !== 'toolUse' || !calls.length || controller.signal.aborted) {
@@ -1783,6 +1974,7 @@ const executeRun = async (
 
           if ((await room.compactNow()).status === 'compacted') {
             overflowRetried = true
+            recordedText = reply.text().length
             dropPendingOutputImages()
             continue
           }
@@ -1797,6 +1989,8 @@ const executeRun = async (
 
           if (steers.length > 0) {
             record(forModel(current))
+            recordedText = reply.text().length
+            finalRecorded = false
             final = undefined
             absorbSteers(steers)
             continue
@@ -1804,14 +1998,31 @@ const executeRun = async (
         }
 
         if (!controller.signal.aborted && stopBlocks < 3) {
-          const stop = await dispatch(
-            'Stop',
-            {
-              stop_hook_active: stopBlocks > 0,
-              last_assistant_message: reply.text().slice(roundStartAt),
-            },
-            runHookCtx(controller.signal, roots, host.cwd),
-          )
+          let stop
+
+          if (isChild) {
+            stop = await dispatch(
+              'SubagentStop',
+              {
+                hook_event_name: 'SubagentStop',
+                agent_id: id,
+                agent_type: subagentType,
+                pilot_agent_name: subagentLabel,
+                stop_hook_active: stopBlocks > 0,
+                last_assistant_message: reply.text().slice(roundStartAt),
+              },
+              runHookCtx(controller.signal, roots, host.cwd),
+            )
+          } else {
+            stop = await dispatch(
+              'Stop',
+              {
+                stop_hook_active: stopBlocks > 0,
+                last_assistant_message: reply.text().slice(roundStartAt),
+              },
+              runHookCtx(controller.signal, roots, host.cwd),
+            )
+          }
           const feedback = [stop.blockReason, ...stop.additionalContext]
             .filter(Boolean)
             .join('\n\n')
@@ -1819,6 +2030,7 @@ const executeRun = async (
           if (feedback && !stop.stop) {
             stopBlocks += 1
             record(forModel(current))
+            recordedText = reply.text().length
             record({
               role: 'user',
               content: [
@@ -1836,12 +2048,15 @@ const executeRun = async (
 
         await appendOutputImages()
         final = current
+        finalRecorded = false
         break
       }
 
       await appendOutputImages()
       final = current
       record(forModel(current))
+      recordedText = reply.text().length
+      finalRecorded = true
 
       // A batch goes in whole or not at all: half a batch is not a valid transcript
       if (!(await runBudget.admitCalls(calls.length))) {
@@ -1870,6 +2085,7 @@ const executeRun = async (
 
         if (steers.length > 0) {
           final = undefined
+          finalRecorded = false
           absorbSteers(steers)
           continue
         }
@@ -1877,6 +2093,7 @@ const executeRun = async (
         if (roundOutcome.terminate) {
           terminatedByTool = true
           final = undefined
+          finalRecorded = false
           break
         }
       }
@@ -1909,6 +2126,14 @@ const executeRun = async (
   run.durationMs = durationMs
   emitRun(session.id)
 
+  // The stream can end before its final message carries the words written since the previous round:
+  // keep that tail in the transcript so a continue reads the half-written answer instead of an empty one.
+  const trailingText = reply.text().slice(recordedText)
+
+  if (trailingText && (finalRecorded || !final?.content.length)) {
+    sent.push({ message: abortedAssistantOf(trailingText, Date.now()) })
+  }
+
   const finished = await finishTurn({
     session,
     runId,
@@ -1916,13 +2141,13 @@ const executeRun = async (
     signal: controller.signal,
     providerId: provider.id,
     final,
+    finalRecorded,
     reply,
     closed,
     sent,
     earlierTranscript,
     turn,
     durationMs,
-    responseMs,
     ttftMs,
     measuredFinal,
     totals,
@@ -1937,13 +2162,9 @@ const executeRun = async (
     settle,
   })
 
-  // Chips are proposed after the reply is on screen, outside its transcript and tool budget
   if (!session.parentSessionId) {
-    scheduleFollowUps({
+    schedulePostTurnTitle({
       session,
-      runId,
-      run,
-      reply,
       providers,
       provider,
       runtime: opened,
@@ -1964,9 +2185,9 @@ export const beginTurn = (
   run: ChatRun,
   providers: ModelProvider[],
   provider: ModelProvider,
-  /** `append` for a new prompt; `reset` when a cut left rows the renderer still holds. */
-  transcript: 'append' | 'reset' = 'reset',
-): ChatSessionState => {
+  /** `append` for a new prompt; `reopen` hides a trailing reply row; `reset` replaces the transcript. */
+  transcript: 'append' | 'reopen' | 'reset' = 'reset',
+): void => {
   const replyId = replyMessageIdOf(runId)
 
   if (replyId) {
@@ -1976,23 +2197,28 @@ export const beginTurn = (
   const runtime = runtimeOf(session.id)
 
   runtime.error = undefined
-  // The user moved on; a proposal for the previous reply is no longer wanted
-  runtime.suggestion?.abort()
   run.startedAt = Date.now()
   run.startedPerf = performance.now()
 
   if (transcript === 'reset') {
     emitMessagesReset(session)
+  } else if (transcript === 'reopen') {
+    if (replyId) {
+      emitMessages(session.id, [{ op: 'remove', id: replyId }])
+    }
   } else {
     const prompt = session.messages.at(-1)
 
     if (prompt?.role === 'user') {
-      emitMessages(session.id, [{ op: 'append', message: messageRefOf(prompt) }])
+      emitMessages(session.id, [{ op: 'append', message: wireMessageOf(prompt) }])
     }
   }
 
   emitState(session)
-  broadcastSessions()
+
+  if (!session.parentSessionId) {
+    broadcastSessions()
+  }
 
   void executeRun(session, runId, run, providers, provider).catch((error) => {
     logError('chat', 'the run crashed outside its own guard', error)
@@ -2014,8 +2240,6 @@ export const beginTurn = (
 
     settle(readChatSession(session.id) ?? session, run, 'error', message)
   })
-
-  return stateOf(session)
 }
 
 /** Manual compaction: the automatic path, on a conversation the user asked to shrink. */
@@ -2078,7 +2302,7 @@ export const compactChatSession = async (
         const pruneBefore = readSessionPruneBefore(session.id)
         // The same bytes the run sends, boundary included: the estimate has to describe them
         const replay = contextMessages(session, provider, Number.POSITIVE_INFINITY, pruneBefore)
-        const updates = readPromptUpdates(session.id)
+        const updates = readPromptUpdate(session.id)
 
         return {
           session,
@@ -2092,7 +2316,7 @@ export const compactChatSession = async (
           signal: controller.signal,
           pruneBefore,
           estimateBefore: estimateContextTokensFromAnchor(
-            updates ? [...replay, promptUpdateMessage(updates)] : replay,
+            updates ? [...replay, promptUpdateMessage(updates.text)] : replay,
             fixed,
           ),
           automatic: false,

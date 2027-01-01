@@ -46,8 +46,9 @@ const merge = computed<Extension>(() =>
 }
 
 .file-diff .cm-deletedChunk {
-  padding: 0 12px 0 9px;
-  border-left: 3px solid var(--color-red-900);
+  padding-block: 0;
+  padding-inline: 9px 12px;
+  border-inline-start: 3px solid var(--color-red-900);
   background-color: color-mix(in lab, var(--color-red-900) 20%, transparent) !important;
 }
 

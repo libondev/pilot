@@ -6,7 +6,18 @@ import type { ModelProviderProtocol, ModelRole } from './model-provider-schema.j
 import { chatThinkingLevels } from '../chat/chat.js'
 import { isRecord } from '../core/guards.js'
 import { hostnameOf } from './model-provider-schema.js'
-import { presetCatalogProviders } from './preset-catalog.js'
+
+/** The catalog provider a preset's limits and price lookup prefers. */
+const presetCatalogProviders: Readonly<Record<string, string>> = {
+  anthropic: 'anthropic',
+  deepseek: 'deepseek',
+  google: 'google',
+  mimo: 'xiaomi-token-plan-cn',
+  openai: 'openai',
+  opencode: 'opencode',
+  'opencode-go': 'opencode-go',
+  openrouter: 'openrouter',
+}
 
 export type ModelModalities = {
   readonly input: readonly string[]
@@ -43,7 +54,7 @@ export type ModelCatalogLookupRequest = {
 
 type CompactCost = readonly [number, number, number, number]
 /** `[name, context, output, cost, inputModRef, outputModRef, thinkingMask, type]`, trailing nulls trimmed. */
-export type CompactModelTuple = readonly [
+type CompactModelTuple = readonly [
   (string | null)?,
   (number | null)?,
   (number | null)?,

@@ -18,20 +18,17 @@ import { isLocalConnectionId, localConnectionId } from '../../shared/workspace/c
 import { builtinSkillsDir } from './builtin-assets.js'
 import { pickSkillFolders } from './dialogs.js'
 import { enabledPathSources } from './path-sources.js'
-import { invalidatePromptInputs, onPromptInputsInvalidated } from './prompt-invalidation.js'
 import { skillMessageOf } from './skill-file.js'
 import { installRemoteSkills, remoteSkillCatalog } from './skill-remote.js'
 import { globalSkillsDir } from './skill-roots.js'
 import { isSkillFolder, resolvedSkillsAsync, skillTrashTarget } from './skill-sources.js'
 import { sourceChain, workspaceSources } from './source-chain.js'
 import {
-  dirnameLocationPath,
+  invalidatePromptInputs,
   isMissingFsError,
   joinLocationPath,
   locationOfPathInContainers,
-  normalizeConnectionPath,
   normalizeLocationPath,
-  probeGateSignature,
   readLocationText,
 } from './workspace/locations.js'
 import { workspaceBackend } from './workspace/registry.js'
@@ -70,13 +67,9 @@ const readonlySkill = (path: string) => {
 
 const skillDescriptionLimit = 160
 
-const escapeXml = (value: string) =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;')
+import { escapeXmlAttr } from '../../shared/core/xml.js'
+
+const escapeXml = (value: string) => escapeXmlAttr(value, { apostrophe: true })
 
 // The body is what the read tool loads; a long description costs more than the body would
 const skillSummary = (description: string) => {
@@ -108,12 +101,12 @@ export type SkillsSnapshot = { text: string; version: string }
 
 const digestOf = (value: string) => createHash('sha256').update(value).digest('hex').slice(0, 16)
 
+// A chosen set is the user's pick for an isolated agent: it overrides `disable-model-invocation`.
 const skillListOf = (rows: readonly ResolvedSkill[], chosen: ReadonlySet<string> | null) =>
   rows.filter(
     (skill) =>
       skill.shadowedBy === undefined &&
-      !skill.disableModelInvocation &&
-      (!chosen || chosen.has(skill.name)),
+      (chosen ? chosen.has(skill.name) : !skill.disableModelInvocation),
   )
 
 const skillVersionOf = (list: readonly { name: string; description: string; path: string }[]) =>
@@ -121,88 +114,11 @@ const skillVersionOf = (list: readonly { name: string; description: string; path
     JSON.stringify(list.map((skill) => [skill.name, skillSummary(skill.description), skill.path])),
   )
 
-/** Source directories plus every skill file and the folders between it and its source. */
-const skillGatePathsOf = (
-  sources: readonly SkillSource[],
-  rows: readonly ResolvedSkill[],
-): Map<ConnectionId, Set<string>> => {
-  const byConnection = new Map<ConnectionId, Set<string>>()
-  const add = (connectionId: ConnectionId, path: string) => {
-    let paths = byConnection.get(connectionId)
-
-    if (!paths) {
-      paths = new Set()
-      byConnection.set(connectionId, paths)
-    }
-
-    paths.add(path)
-  }
-
-  for (const source of sources) {
-    const connectionId = source.connectionId ?? localConnectionId
-    add(connectionId, normalizeConnectionPath(connectionId, source.path))
-  }
-
-  for (const row of rows) {
-    const connectionId = row.connectionId ?? localConnectionId
-    add(connectionId, row.path)
-
-    let current = row.folder
-
-    for (;;) {
-      add(connectionId, current)
-
-      if (current === row.root) {
-        break
-      }
-
-      const parent = dirnameLocationPath(connectionId, current)
-
-      if (parent === current) {
-        break
-      }
-
-      current = parent
-    }
-  }
-
-  return byConnection
-}
-
-type SkillsCacheEntry = {
-  gate: string
-  rows: ResolvedSkill[]
-  snapshot: SkillsSnapshot
-}
-
-const skillsCache = new Map<string, SkillsCacheEntry>()
-const listedSkillsCache = new Map<
-  string,
-  { gate: string; gatePaths: Map<ConnectionId, Set<string>>; rows: ResolvedSkill[] }
->()
-const skillsCacheCap = 32
-
-onPromptInputsInvalidated(() => {
-  skillsCache.clear()
-  listedSkillsCache.clear()
-})
-
-const skillsCacheKeyOf = (sources: readonly SkillSource[], chosen: ReadonlySet<string> | null) =>
-  JSON.stringify([
-    sources.map((source) => [
-      source.connectionId ?? '',
-      source.path,
-      source.workspace?.id ?? '',
-      source.added === true,
-    ]),
-    chosen ? [...chosen].sort() : null,
-  ])
-
 /**
- * The skills block and a version of the list it renders. Cached by the gate of every source directory
- * and skill file: an unchanged turn pays one probe and reads no skill file. Scoped on purpose: that
- * workspace's own `.agents/skills` plus the ones every workspace reads, never another workspace's.
- * Manual-only skills stay out: `/name` calls one directly, without the model choosing it.
+ * The skills block and a version of the list it renders. Scoped on purpose: that workspace's own
+ * `.agents/skills` plus the ones every workspace reads, never another workspace's. Manual-only
+ * skills stay out of the inherited catalog: `/name` calls one directly, and an isolated agent that
+ * names it gets it.
  */
 export const skillsSnapshot = async (
   roots: readonly NamedRoot[],
@@ -215,34 +131,13 @@ export const skillsSnapshot = async (
     })),
   )
   const chosen = agent?.profile.skillScope === 'isolated' ? new Set(agent.profile.skillNames) : null
-  const key = skillsCacheKeyOf(sources, chosen)
-  const cached = skillsCache.get(key)
-
-  if (
-    cached &&
-    (await probeGateSignature(skillGatePathsOf(sources, cached.rows))) === cached.gate
-  ) {
-    return cached.snapshot
-  }
-
   const rows = await resolvedSkillsAsync([sources])
   const list = skillListOf(rows, chosen)
-  const snapshot: SkillsSnapshot = {
+
+  return {
     text: list.length ? skillsPrompt(list) : '',
     version: skillVersionOf(list),
   }
-
-  if (skillsCache.size >= skillsCacheCap) {
-    skillsCache.clear()
-  }
-
-  skillsCache.set(key, {
-    gate: await probeGateSignature(skillGatePathsOf(sources, rows)),
-    rows,
-    snapshot,
-  })
-
-  return snapshot
 }
 
 // Each workspace resolves its own chain: its folders, then the ones every workspace reads. A name in
@@ -257,36 +152,8 @@ const listedSkills = async (workspaces: readonly SettingsWorkspace[]) => {
         ),
       )
     : [skillSources([])]
-  const key = JSON.stringify(
-    contexts.map((sources) =>
-      sources.map((source) => [
-        source.connectionId ?? '',
-        source.path,
-        source.workspace?.id ?? '',
-        source.added === true,
-      ]),
-    ),
-  )
-  const cached = listedSkillsCache.get(key)
 
-  if (cached && (await probeGateSignature(cached.gatePaths)) === cached.gate) {
-    return cached.rows
-  }
-
-  const rows = await resolvedSkillsAsync(contexts)
-  const gatePaths = skillGatePathsOf(contexts.flat(), rows)
-
-  if (listedSkillsCache.size >= skillsCacheCap) {
-    listedSkillsCache.clear()
-  }
-
-  listedSkillsCache.set(key, {
-    gate: await probeGateSignature(gatePaths),
-    gatePaths,
-    rows,
-  })
-
-  return rows
+  return resolvedSkillsAsync(contexts)
 }
 
 /**

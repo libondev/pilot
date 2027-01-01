@@ -1,4 +1,4 @@
-import { readonly, shallowRef } from 'vue'
+import { shallowReadonly, shallowRef } from 'vue'
 
 /** A list produced per scope, where a read for a scope already left may land after its replacement. */
 export const createScopedList = <T, K = readonly string[]>(
@@ -23,5 +23,5 @@ export const createScopedList = <T, K = readonly string[]>(
     }
   }
 
-  return { rows: readonly(rows), read }
+  return { rows: shallowReadonly(rows), read }
 }

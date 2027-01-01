@@ -1,25 +1,26 @@
-<script lang="ts">
-import { fade } from 'comark/effects'
-
-// fade() only holds AST-keyed WeakMaps; per-document animation state lives in MarkdownDocument.
-const streamEffects = [fade({ animation: 'fade', duration: 150 })]
-</script>
-
 <script setup lang="ts">
 import type { ComarkParseFn, MarkdownDocument as MarkdownAst } from 'comark'
-import { MarkdownDocument } from '@comark/vue'
 import { useIntersectionObserver } from 'pxd/composables/use-intersection-observer'
 import { computed, onUnmounted, shallowRef, watch } from 'vue'
 import { useThrottleMarkdownRender } from '../../composables/use-throttle-markdown-render.js'
-import { whenIdle } from '../../composables/when-idle.js'
 import { provideMarkdownStreaming } from '../../contexts/markdown.js'
 import { markdownComponents } from './markdown/index.js'
+import { MarkdownTree } from './markdown/MarkdownTree.js'
 import { isNearViewport, PARSE_MARGIN_PX } from './markdown/near-viewport.js'
 import {
+  clearStreamedMarkdown,
   createStreamingMarkdownParser,
   getCachedMarkdown,
   parseStaticMarkdown,
+  promoteStreamedMarkdown,
+  setStreamedMarkdown,
 } from './markdown/parser.js'
+import {
+  sameFrozenTexts,
+  splitStreamingMarkdown,
+  trailingBlockKind,
+  type FrozenBlockTrail,
+} from './markdown/split-blocks.js'
 
 const props = defineProps<{
   value: string
@@ -35,19 +36,30 @@ const shown = useThrottleMarkdownRender(
   () => props.streaming === true,
 )
 
-const everStreamed = shallowRef(props.streaming === true)
+type FrozenChunk = {
+  ast: MarkdownAst
+  ends?: FrozenBlockTrail
+}
+
+const toFrozenChunks = (docs: readonly MarkdownAst[]): FrozenChunk[] =>
+  docs.flatMap((ast) => (ast.nodes.length ? [{ ast, ends: trailingBlockKind(ast) }] : []))
+
 const initialStreaming = props.streaming === true
 const initialText = shown.value.trim()
 const initialTree = initialStreaming ? null : (getCachedMarkdown(initialText) ?? null)
 const tree = shallowRef<MarkdownAst | null>(initialTree)
+const frozenChunks = shallowRef<FrozenChunk[]>([])
 
-const fallbackRef = shallowRef<HTMLElement>()
+const rootRef = shallowRef<HTMLElement>()
 const observeTarget = shallowRef<HTMLElement>()
 let streamingParser: ComarkParseFn | undefined
 let renderedText = initialTree ? initialText : undefined
 let renderedStreaming: boolean | undefined = initialTree ? false : undefined
 let requestSeq = 0
 let deferredPending: { text: string; seq: number } | undefined
+const streamedSlotToken = Symbol('chat-markdown-stream')
+let frozenTexts: string[] = []
+let frozenCache: MarkdownAst[] = []
 
 const flushDeferred = () => {
   observeTarget.value = undefined
@@ -60,6 +72,9 @@ const flushDeferred = () => {
 
   void parseStaticMarkdown(pending.text).then((result) => {
     if (pending.seq === requestSeq) {
+      frozenTexts = []
+      frozenCache = []
+      frozenChunks.value = []
       tree.value = result
     }
   })
@@ -75,7 +90,7 @@ useIntersectionObserver(
   { rootMargin: `${PARSE_MARGIN_PX}px` },
 )
 
-const armFallback = (el: HTMLElement) => {
+const armDeferred = (el: HTMLElement) => {
   if (!deferredPending) {
     return
   }
@@ -98,14 +113,8 @@ const scheduleDeferred = (trimmed: string, seq: number) => {
     return
   }
 
-  whenIdle(() => {
-    if (deferredPending?.seq === seq) {
-      flushDeferred()
-    }
-  })
-
-  if (fallbackRef.value) {
-    armFallback(fallbackRef.value)
+  if (rootRef.value) {
+    armDeferred(rootRef.value)
   }
 }
 
@@ -120,16 +129,19 @@ const render = (raw: string, streaming: boolean) => {
   deferredPending = undefined
 
   if (streaming) {
-    everStreamed.value = true
     streamingParser ??= createStreamingMarkdownParser()
   } else {
     streamingParser = undefined
+    clearStreamedMarkdown(streamedSlotToken)
     const cached = getCachedMarkdown(trimmed)
 
     if (cached) {
       requestSeq += 1
       renderedText = trimmed
       renderedStreaming = false
+      frozenTexts = []
+      frozenCache = []
+      frozenChunks.value = []
       tree.value = cached
       return
     }
@@ -144,16 +156,58 @@ const render = (raw: string, streaming: boolean) => {
     return
   }
 
-  void streamingParser!(trimmed, { streaming: true }).then((result) => {
-    if (seq === requestSeq) {
-      tree.value = result
+  const { frozen, tail } = splitStreamingMarkdown(trimmed)
+
+  if (!frozen.length) {
+    if (frozenChunks.value.length) {
+      frozenTexts = []
+      frozenCache = []
+      frozenChunks.value = []
     }
+
+    void streamingParser!(tail, { streaming: true }).then((result) => {
+      if (seq === requestSeq) {
+        setStreamedMarkdown(streamedSlotToken, trimmed, result)
+        tree.value = result
+      }
+    })
+    return
+  }
+
+  if (sameFrozenTexts(frozen, frozenTexts) && frozenCache.length === frozen.length) {
+    void streamingParser!(tail, { streaming: true }).then((nextTail) => {
+      if (seq === requestSeq) {
+        setStreamedMarkdown(streamedSlotToken, trimmed, nextTail, frozenCache)
+        tree.value = nextTail
+      }
+    })
+    return
+  }
+
+  const prefixTasks = frozen.map((chunk, index) => {
+    if (index < frozenTexts.length && frozenTexts[index] === chunk && frozenCache[index]) {
+      return Promise.resolve(frozenCache[index]!)
+    }
+
+    return parseStaticMarkdown(chunk)
   })
+
+  void Promise.all([Promise.all(prefixTasks), streamingParser!(tail, { streaming: true })]).then(
+    ([nextFrozen, nextTail]) => {
+      if (seq === requestSeq) {
+        frozenTexts = frozen
+        frozenCache = nextFrozen
+        frozenChunks.value = toFrozenChunks(nextFrozen)
+        setStreamedMarkdown(streamedSlotToken, trimmed, nextTail, nextFrozen)
+        tree.value = nextTail
+      }
+    },
+  )
 }
 
-watch(fallbackRef, (el) => {
+watch(rootRef, (el) => {
   if (el) {
-    armFallback(el)
+    armDeferred(el)
   }
 })
 
@@ -166,53 +220,46 @@ watch(
 )
 
 onUnmounted(() => {
+  if (props.streaming) {
+    promoteStreamedMarkdown(streamedSlotToken, renderedText)
+  } else {
+    clearStreamedMarkdown(streamedSlotToken)
+  }
+
   deferredPending = undefined
   requestSeq += 1
   streamingParser = undefined
+  frozenTexts = []
+  frozenCache = []
 })
 </script>
 
 <template>
-  <Suspense v-if="tree">
-    <MarkdownDocument
-      class="chat-markdown"
-      :class="{ 'chat-markdown--compact': compact, 'comark-stream': streaming }"
-      :data-chat-find-body="searchable ? '' : undefined"
-      :value="tree"
-      :streaming="streaming"
-      :effects="everStreamed ? streamEffects : undefined"
-      :components="markdownComponents"
-    />
-
-    <template #fallback>
-      <span
-        class="chat-markdown whitespace-pre-wrap"
-        :class="{ 'chat-markdown--compact': compact }"
-        :data-chat-find-body="searchable ? '' : undefined"
-      >
-        {{ shown }}
-      </span>
-    </template>
-  </Suspense>
-
-  <span
-    v-else
-    ref="fallbackRef"
-    class="chat-markdown whitespace-pre-wrap"
+  <div
+    ref="rootRef"
+    class="chat-markdown"
     :class="{ 'chat-markdown--compact': compact }"
     :data-chat-find-body="searchable ? '' : undefined"
-    >{{ shown }}</span
   >
+    <template v-if="frozenChunks.length">
+      <MarkdownTree
+        v-for="(chunk, index) in frozenChunks"
+        :key="index"
+        :data-ends="chunk.ends"
+        :value="chunk.ast"
+        :components="markdownComponents"
+      />
+    </template>
+
+    <MarkdownTree v-if="tree" :value="tree" :components="markdownComponents" />
+
+    <span v-else-if="!frozenChunks.length" class="whitespace-pre-wrap">{{ shown }}</span>
+  </div>
 </template>
 
 <style lang="postcss">
-.pxd-reasoning--content.chat-markdown {
-  color: var(--color-gray-900);
-}
-
 .chat-markdown.chat-markdown--compact {
-  --typeset-size: 0.875rem;
-  --typeset-leading: 1.6;
+  --typeset-leading: 1.5;
   --typeset-flow: 1em;
 }
 
@@ -220,20 +267,13 @@ onUnmounted(() => {
   --typeset-font-body: var(--font-sans);
   --typeset-font-heading: var(--font-sans);
   --typeset-font-mono: var(--font-mono);
-  --typeset-size: 0.9375rem;
   --typeset-leading: 1.75;
   --typeset-flow: 1.25em;
 
   font-family: var(--typeset-font-body);
-  font-size: calc(var(--typeset-size) * 1.125);
   line-height: var(--typeset-leading);
-  color: var(--color-foreground, currentColor);
   overflow-wrap: break-word;
   margin-trim: block-start;
-
-  @media (min-width: 48rem), print {
-    font-size: var(--typeset-size);
-  }
 }
 
 .chat-markdown p {
@@ -319,6 +359,10 @@ onUnmounted(() => {
   margin-block-start: 1em;
 }
 
+.chat-markdown > [data-ends='heading'] + .comark-content > :first-child {
+  margin-block-start: 1em;
+}
+
 .chat-markdown ul,
 .chat-markdown ol,
 .chat-markdown details,
@@ -335,6 +379,10 @@ onUnmounted(() => {
 .chat-markdown table {
   margin-block-start: var(--typeset-flow);
   margin-block-end: 0;
+}
+
+.chat-markdown > [data-ends='hr'] + .comark-content > :is(h1, h2, h3, h4):first-child {
+  margin-block-start: var(--typeset-flow);
 }
 
 .chat-markdown h1 code,
@@ -359,15 +407,6 @@ onUnmounted(() => {
   outline: 2px solid var(--color-ring, currentColor);
   outline-offset: 2px;
   border-radius: 0.125em;
-}
-
-.chat-markdown h1 a,
-.chat-markdown h2 a,
-.chat-markdown h3 a,
-.chat-markdown h4 a,
-.chat-markdown h5 a,
-.chat-markdown h6 a {
-  font-weight: inherit;
 }
 
 .chat-markdown strong,

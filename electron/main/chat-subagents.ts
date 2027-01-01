@@ -1,32 +1,39 @@
 import type { Agent } from '../../shared/agents/profile.js'
-import type { ChatEffortLevel, ChatSession, ChatSubagentSummary } from '../../shared/chat/chat.js'
+import type {
+  ChatEffortLevel,
+  ChatSession,
+  ChatSubagentSummary,
+  SharedBoardOutcome,
+} from '../../shared/chat/chat.js'
 import type { NamedRoot } from '../../shared/chat/workspace-labels.js'
 import type { ModelProvider } from '../../shared/providers/model-provider-schema.js'
 import type { AgentToolSnapshot } from '../../shared/tools/tool-catalog.js'
 import type { ChatQueueActions } from './chat-queue-actions.js'
 import type { ResolvedSquadContext } from './squad-runtime.js'
 import type { SubagentHost, SubagentReadResult, SubagentSpawnResult } from './tools/types.js'
-import type { Api, Model, Models } from '@earendil-works/pi-ai'
+import type { Api, Model } from '@earendil-works/pi-ai'
 import { randomUUID } from 'node:crypto'
 import { startSession } from '../../shared/chat/chat-store.js'
 import { titleFromPrompt } from '../../shared/chat/chat-title.js'
 import { clampEffortLevel } from '../../shared/chat/chat.js'
-import { dispatchSeqOfThread, postSquadBoard } from '../../shared/chat/squad-store.js'
+import { dispatchSeqOfThread, postSharedBoard } from '../../shared/chat/shared-store.js'
 import { messageOf } from '../../shared/core/guards.js'
+import { escapeXmlAttr } from '../../shared/core/xml.js'
 import { findProviderModel } from '../../shared/providers/model-runtime.js'
 import { delegateName, subagentName } from '../../shared/tools/delegate.js'
-import { emitSquadBoard, emitSubagents, listSubagentSummaries } from './chat-broadcast.js'
+import { emitSharedBoard, listSubagentSummaries } from './chat-broadcast.js'
 import { instanceId } from './chat-instance.js'
 import { beginTurn, onRunSettled } from './chat-run.js'
 import { abortRun, isBusy } from './chat-runtime.js'
 import { logWarn } from './log.js'
-import { buildSquadBrief, withSquadTools } from './squad-runtime.js'
+import { pauseKindOf } from './pause-registry.js'
+import { buildSharedBrief, withSharedTools } from './squad-runtime.js'
+import { askUserName } from './tools/ask-user.js'
 import { agentToolSnapshot } from './tools/index.js'
 
 export type SubagentHostFactoryInput = {
   session: ChatSession
   providers: readonly ModelProvider[]
-  models: Models
   model: Model<Api>
   agent: Agent | null
   roots: readonly NamedRoot[]
@@ -35,13 +42,54 @@ export type SubagentHostFactoryInput = {
   attachChildSession?: (callId: string, childSessionId: string) => void
 }
 
+const defaultMaxConcurrentSubagents = 8
+
 type SubagentManagerDeps = {
   queueActions: ChatQueueActions
   readSession: (id: string) => ChatSession | undefined
   load: (id: string) => ChatSession
+  notifyParent?: (parentId: string, prompt: string, display: string) => Promise<void>
+  maxConcurrentSubagents?: number
 }
 
 const defaultWaitTimeoutMs = 300_000
+const waitTickMs = 1_000
+
+const escapeClosingResultTag = (value: string): string =>
+  value.replace(
+    /<\/(subagent-results|subagent-result|system-reminder)(\b[^>]*)>/gi,
+    '&lt;/$1$2&gt;',
+  )
+
+const buildBackgroundReportPrompt = (
+  results: readonly SubagentSpawnResult[],
+  remainingRunning = 0,
+) => {
+  const names = [...new Set(results.map((item) => item.agentName))]
+  const display = `[${names.join(', ')}] Background ${results.length === 1 ? 'task' : 'tasks'} finished`
+  const blocks = results.map((item) => {
+    const name = escapeXmlAttr(item.agentName, { collapseNewlines: true })
+    const id = escapeXmlAttr(item.id, { collapseNewlines: true })
+    const status = escapeXmlAttr(item.status, { collapseNewlines: true })
+    const body = escapeClosingResultTag(item.text.trim())
+
+    return `  <subagent-result id="${id}" agent="${name}" status="${status}">\n${body}\n  </subagent-result>`
+  })
+  const reminder =
+    remainingRunning > 0
+      ? `Background subagent task(s) finished (${remainingRunning} other background ${remainingRunning === 1 ? 'task is' : 'tasks are'} still running — you will be notified when they finish). React to any failures or findings now, or let the remaining work continue.`
+      : 'Background subagent task(s) finished. Synthesize the results or take the next step for the user.'
+  const prompt = [
+    '<subagent-results>',
+    ...blocks,
+    '</subagent-results>',
+    '<system-reminder>',
+    reminder,
+    '</system-reminder>',
+  ].join('\n')
+
+  return { prompt, display }
+}
 
 const extractResult = (
   child: ChatSession,
@@ -92,17 +140,152 @@ const extractResult = (
   }
 }
 
-const buildChildToolSnapshot = (agent: Agent, inSquad: boolean): AgentToolSnapshot => {
-  const snapshot = withSquadTools(agentToolSnapshot(agent.profile), inSquad)
+const boardOutcomeOf = (status: SubagentSpawnResult['status']): SharedBoardOutcome => {
+  if (status === 'error') {
+    return 'error'
+  }
 
-  // One level of delegation in phase 1 prevents recursive spawn loops.
+  if (status === 'aborted') {
+    return 'aborted'
+  }
+
+  return 'completed'
+}
+
+const buildChildToolSnapshot = (agent: Agent): AgentToolSnapshot => {
+  const snapshot = withSharedTools(agentToolSnapshot(agent.profile), true)
+
+  // One level of delegation prevents recursive spawn loops; child runs cannot prompt the user directly.
   snapshot.modes[delegateName] = 'off'
   snapshot.modes[subagentName] = 'off'
+  snapshot.modes[askUserName] = 'off'
 
   return snapshot
 }
 
 export const createSubagentManager = (deps: SubagentManagerDeps) => {
+  const pendingBgByParent = new Map<string, Set<string>>()
+  const settledBgByParent = new Map<string, Map<string, SubagentSpawnResult>>()
+  const parentWatchers = new Map<string, () => void>()
+  const flushingParents = new Set<string>()
+
+  const dropParentWatcher = (parentId: string) => {
+    const stop = parentWatchers.get(parentId)
+
+    if (stop) {
+      stop()
+      parentWatchers.delete(parentId)
+    }
+  }
+
+  const clearPending = (parentId: string) => {
+    pendingBgByParent.delete(parentId)
+    settledBgByParent.delete(parentId)
+    dropParentWatcher(parentId)
+  }
+
+  const maybeFlushBackgroundReports = (parentId: string) => {
+    if (!deps.notifyParent || flushingParents.has(parentId) || isBusy(parentId)) {
+      return
+    }
+
+    const pending = pendingBgByParent.get(parentId)
+    const settled = settledBgByParent.get(parentId)
+
+    if (!settled?.size) {
+      if (!pending?.size) {
+        dropParentWatcher(parentId)
+      }
+
+      return
+    }
+
+    const results = [...settled.values()]
+    const remainingRunning = pending ? [...pending].filter((childId) => isBusy(childId)).length : 0
+
+    settledBgByParent.delete(parentId)
+
+    if (!pending?.size) {
+      dropParentWatcher(parentId)
+    }
+
+    const { prompt, display } = buildBackgroundReportPrompt(results, remainingRunning)
+
+    flushingParents.add(parentId)
+    void deps
+      .notifyParent(parentId, prompt, display)
+      .catch((error) => {
+        logWarn('shared', 'failed to notify parent of background subagent completion', {
+          parentId,
+          error: messageOf(error),
+        })
+      })
+      .finally(() => {
+        flushingParents.delete(parentId)
+        maybeFlushBackgroundReports(parentId)
+      })
+  }
+
+  const ensureParentWatcher = (parentId: string) => {
+    if (!deps.notifyParent || parentWatchers.has(parentId)) {
+      return
+    }
+
+    const stop = onRunSettled(parentId, (outcome) => {
+      if (outcome === 'aborted') {
+        clearPending(parentId)
+        return
+      }
+
+      maybeFlushBackgroundReports(parentId)
+    })
+
+    parentWatchers.set(parentId, stop)
+  }
+
+  const trackBackground = (parentId: string, childId: string) => {
+    if (!deps.notifyParent) {
+      return
+    }
+
+    let set = pendingBgByParent.get(parentId)
+
+    if (!set) {
+      set = new Set()
+      pendingBgByParent.set(parentId, set)
+    }
+
+    set.add(childId)
+    settledBgByParent.get(parentId)?.delete(childId)
+    ensureParentWatcher(parentId)
+  }
+
+  const untrackBackground = (parentId: string, childId: string) => {
+    const pending = pendingBgByParent.get(parentId)
+
+    if (pending) {
+      pending.delete(childId)
+
+      if (!pending.size) {
+        pendingBgByParent.delete(parentId)
+      }
+    }
+
+    const settled = settledBgByParent.get(parentId)
+
+    if (settled) {
+      settled.delete(childId)
+
+      if (!settled.size) {
+        settledBgByParent.delete(parentId)
+      }
+    }
+
+    if (!pendingBgByParent.get(parentId)?.size && !settledBgByParent.get(parentId)?.size) {
+      dropParentWatcher(parentId)
+    }
+  }
+
   const assertChildOf = (parentSessionId: string, childId: string): ChatSession => {
     const child = deps.readSession(childId)
 
@@ -121,10 +304,13 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     const child = assertChildOf(parentSessionId, childId)
 
     if (!isBusy(childId)) {
+      untrackBackground(parentSessionId, childId)
+
       return extractResult(child, 'done')
     }
 
     const timeoutMs = options.timeoutMs ?? defaultWaitTimeoutMs
+    let remainingMs = timeoutMs
 
     const outcome = await new Promise<'done' | 'error' | 'aborted' | 'timeout'>((resolve) => {
       let settled = false
@@ -134,7 +320,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         }
 
         settled = true
-        clearTimeout(timer)
+        clearInterval(timer)
         options.signal?.removeEventListener('abort', onAbort)
         stopListening()
         resolve(value)
@@ -148,7 +334,18 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
         finish('aborted')
       }
-      const timer = setTimeout(() => finish('timeout'), timeoutMs)
+      // Pause the execution deadline while the child waits on user approval or a limit prompt.
+      const timer = setInterval(() => {
+        if (pauseKindOf(childId)) {
+          return
+        }
+
+        remainingMs -= waitTickMs
+
+        if (remainingMs <= 0) {
+          finish('timeout')
+        }
+      }, waitTickMs)
       timer.unref()
 
       if (options.signal?.aborted) {
@@ -159,6 +356,8 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     })
 
     if (outcome === 'timeout') {
+      trackBackground(parentSessionId, childId)
+
       return {
         id: childId,
         agentId: child.agentId ?? '',
@@ -170,12 +369,14 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
       }
     }
 
+    untrackBackground(parentSessionId, childId)
+
     return extractResult(assertChildOf(parentSessionId, childId), outcome)
   }
 
   const forParent = (input: SubagentHostFactoryInput): SubagentHost => {
     const parent = input.session
-    const inSquad = Boolean(parent.squadId)
+    const parentInSquad = Boolean(parent.squadId)
 
     return {
       spawn: async ({
@@ -199,7 +400,18 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
           throw new Error(`Agent "${agentId}" is not in the current delegation roster. ${hint}`)
         }
 
-        const targetModelRef = member.agent.model
+        const maxConcurrent = deps.maxConcurrentSubagents ?? defaultMaxConcurrentSubagents
+        const runningCount = listSubagentSummaries(parent.id).filter(
+          (entry) => entry.running,
+        ).length
+
+        if (runningCount >= maxConcurrent) {
+          throw new Error(
+            `Cannot spawn another subagent: ${runningCount} subagent(s) are already running (limit: ${maxConcurrent}). Wait for an active subagent to finish or stop one before delegating again.`,
+          )
+        }
+
+        const targetModelRef = member.model !== undefined ? member.model : member.agent.model
         let found = targetModelRef ? findProviderModel([...input.providers], targetModelRef) : null
 
         if (!found || found.provider.disabled === true) {
@@ -214,21 +426,25 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         }
 
         const levels = found.model.thinkingLevels ?? []
+        const targetEffort = member.effort !== undefined ? member.effort : member.agent.effort
         let effort: ChatEffortLevel
 
-        if (member.agent.effort !== null) {
+        if (targetEffort !== null) {
           effort = levels.length
-            ? clampEffortLevel(member.agent.effort, levels)
-            : member.agent.effort === 'default'
+            ? clampEffortLevel(targetEffort, levels)
+            : targetEffort === 'default'
               ? 'default'
               : 'off'
         } else {
           effort = levels.length ? 'default' : 'off'
         }
 
-        const agentTools = buildChildToolSnapshot(member.agent, inSquad)
+        const memberInSquad =
+          parentInSquad &&
+          (input.squadContext.squad?.members.some((entry) => entry.agentId === agentId) ?? false)
+        const agentTools = buildChildToolSnapshot(member.agent)
         const resolvedTitle = title?.trim() || `[${member.agent.name}] ${titleFromPrompt(prompt)}`
-        const brief = inSquad ? buildSquadBrief(parent.id) : ''
+        const brief = buildSharedBrief(parent.id, listSubagentSummaries(parent.id))
         const childPrompt = brief ? `${brief}\n\n${prompt}` : prompt
         const childId = randomUUID()
         const runId = randomUUID()
@@ -239,7 +455,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             id: childId,
             containerId: parent.containerId,
             agentId: member.agent.id,
-            squadId: parent.squadId ?? null,
+            squadId: memberInSquad ? (parent.squadId ?? null) : null,
             parentSessionId: parent.id,
             parentToolCallId,
             subagentName: member.agent.name,
@@ -258,11 +474,11 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             input.attachChildSession?.(parentToolCallId, childId)
           }
 
-          if (inSquad && !skipDispatchBoard) {
+          if (!skipDispatchBoard) {
             const leaderName = input.agent?.name ?? 'Leader'
 
             try {
-              postSquadBoard(parent.id, {
+              postSharedBoard(parent.id, {
                 authorSessionId: parent.id,
                 authorAgentId: input.agent?.id ?? null,
                 authorName: leaderName,
@@ -271,9 +487,9 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
                 threadId: childId,
                 targetAgentId: member.agent.id,
               })
-              emitSquadBoard(parent.id)
+              emitSharedBoard(parent.id)
             } catch (error) {
-              logWarn('squad', 'failed to post dispatch entry to squad board', {
+              logWarn('shared', 'failed to post dispatch entry to shared board', {
                 rootSessionId: parent.id,
                 childId,
                 error: messageOf(error),
@@ -281,11 +497,12 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
             }
           }
 
-          emitSubagents(parent.id)
           beginTurn(deps.load(childId), runId, run, [...input.providers], found.provider, 'reset')
         })
 
         if (background === true) {
+          trackBackground(parent.id, childId)
+
           return {
             id: childId,
             agentId: member.agent.id,
@@ -303,10 +520,75 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         })
       },
 
+      resume: async ({ subagentId, agentId, prompt, background, parentToolCallId, signal }) => {
+        const child = assertChildOf(parent.id, subagentId)
+
+        if (agentId && child.agentId !== agentId) {
+          throw new Error(
+            `Subagent "${child.id}" belongs to "${child.agentId ?? 'unknown'}", not "${agentId}". Omit "subagent_id" to start a new "${agentId}" session.`,
+          )
+        }
+
+        // Refusing a busy child prevents waitForChild from resolving on the in-flight turn before a queued prompt drains.
+        if (isBusy(child.id)) {
+          throw new Error(
+            `Subagent "${child.id}" is currently running. Use \`subagent\` ("steer", "follow_up", or "wait") to guide or wait on it, or omit "subagent_id" to start a parallel instance.`,
+          )
+        }
+
+        const maxConcurrent = deps.maxConcurrentSubagents ?? defaultMaxConcurrentSubagents
+        const runningCount = listSubagentSummaries(parent.id).filter(
+          (entry) => entry.running,
+        ).length
+
+        if (runningCount >= maxConcurrent) {
+          throw new Error(
+            `Cannot continue subagent: ${runningCount} subagent(s) are already running (limit: ${maxConcurrent}). Wait for an active subagent to finish or stop one before delegating again.`,
+          )
+        }
+
+        untrackBackground(parent.id, child.id)
+
+        // Use send() so a concurrent race hits claimRun's busy error instead of silently queueing,
+        // and omit <shared-brief> / duplicate dispatch entries to keep prefix caching and timeline spans intact.
+        await deps.queueActions.send(child.id, prompt, [], undefined)
+
+        if (parentToolCallId) {
+          input.attachChildSession?.(parentToolCallId, child.id)
+        }
+
+        if (background === true) {
+          trackBackground(parent.id, child.id)
+
+          const resolvedAgentId = child.agentId ?? agentId ?? ''
+          const agentName = child.subagentName ?? (resolvedAgentId || 'Member')
+
+          return {
+            id: child.id,
+            agentId: resolvedAgentId,
+            agentName,
+            status: 'running',
+            text: `Continued background task for ${agentName} (${resolvedAgentId || child.id}).\nSubagent ID: ${child.id}\nUse the \`subagent\` tool with actions "read", "wait", "steer", "follow_up", or "stop" to monitor or guide it.`,
+            steps: 0,
+            files: [],
+          }
+        }
+
+        return waitForChild(parent.id, child.id, {
+          signal: signal ?? input.signal,
+          abortChildOnSignal: true,
+        })
+      },
+
       list: (): readonly ChatSubagentSummary[] => listSubagentSummaries(parent.id),
 
       read: (childId: string, fromSeq = 1): SubagentReadResult => {
         const child = assertChildOf(parent.id, childId)
+
+        if (!isBusy(childId)) {
+          untrackBackground(parent.id, childId)
+        }
+
         const summary = listSubagentSummaries(parent.id).find((entry) => entry.id === childId)
         let status: SubagentReadResult['status'] = 'idle'
 
@@ -341,22 +623,26 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
 
       steer: async (childId, prompt) => {
         assertChildOf(parent.id, childId)
+        trackBackground(parent.id, childId)
 
         return deps.queueActions.steer(childId, prompt, [], undefined)
       },
 
       followUp: async (childId, prompt) => {
         assertChildOf(parent.id, childId)
+        trackBackground(parent.id, childId)
 
         try {
           await deps.queueActions.enqueue(childId, prompt, [], undefined)
         } catch (error) {
+          untrackBackground(parent.id, childId)
           throw new Error(messageOf(error))
         }
       },
 
       stop: (childId) => {
         assertChildOf(parent.id, childId)
+        untrackBackground(parent.id, childId)
 
         return abortRun(childId, 'now')
       },
@@ -366,7 +652,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
   const recordSettled = (child: ChatSession, outcome: 'done' | 'error' | 'aborted') => {
     const parentId = child.parentSessionId
 
-    if (!parentId || !child.squadId || !deps.readSession(parentId)) {
+    if (!parentId || !deps.readSession(parentId)) {
       return
     }
 
@@ -382,7 +668,7 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
     try {
       const replyToSeq = dispatchSeqOfThread(parentId, child.id)
 
-      postSquadBoard(parentId, {
+      postSharedBoard(parentId, {
         authorSessionId: child.id,
         authorAgentId: child.agentId ?? null,
         authorName: child.subagentName ?? child.agentId ?? 'Member',
@@ -390,20 +676,56 @@ export const createSubagentManager = (deps: SubagentManagerDeps) => {
         body: result.text.trim(),
         threadId: child.id,
         ...(replyToSeq === null ? {} : { replyToSeq }),
+        files: result.files,
+        outcome: boardOutcomeOf(result.status),
       })
-      emitSquadBoard(parentId)
+      emitSharedBoard(parentId)
     } catch (error) {
-      logWarn('squad', 'failed to post settled member result to squad board', {
+      logWarn('shared', 'failed to post settled child result to shared board', {
         rootSessionId: parentId,
         childId: child.id,
         error: messageOf(error),
       })
     }
+
+    const pending = pendingBgByParent.get(parentId)
+
+    if (pending?.has(child.id)) {
+      pending.delete(child.id)
+
+      if (!pending.size) {
+        pendingBgByParent.delete(parentId)
+      }
+
+      if (outcome !== 'aborted') {
+        let settled = settledBgByParent.get(parentId)
+
+        if (!settled) {
+          settled = new Map()
+          settledBgByParent.set(parentId, settled)
+        }
+
+        settled.set(child.id, result)
+      }
+
+      ensureParentWatcher(parentId)
+      maybeFlushBackgroundReports(parentId)
+    }
   }
 
   return {
     forParent,
-    list: (parentSessionId: string) => listSubagentSummaries(parentSessionId),
     recordSettled,
+    trackChild: (parentId: string, childId: string) => {
+      if (deps.readSession(parentId)) {
+        trackBackground(parentId, childId)
+      }
+    },
+    untrackChild: (parentId: string, childId: string) => untrackBackground(parentId, childId),
+    isTracked: (parentId: string, childId: string) =>
+      Boolean(pendingBgByParent.get(parentId)?.has(childId)),
+    markReportedByBoard: (parentId: string, childId: string) =>
+      untrackBackground(parentId, childId),
+    clearPending,
   }
 }

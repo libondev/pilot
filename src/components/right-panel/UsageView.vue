@@ -181,7 +181,7 @@ const trendSeries = computed(() => [
 ])
 
 const trendChart = computed(() => {
-  const points = dailySeries(visible.value, bounds.value)
+  const points = dailySeries(activity.value, bounds.value)
 
   return [
     points.map((point) => dayTimestamp(point.date)),
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
     <PScrollArea
       v-else-if="data"
       class="flex-1 min-h-0"
-      content-class="px-6 pbs-4 pbe-12"
+      content-class="px-10 pbs-4 pbe-12"
       fader-direction="vertical"
     >
       <div class="@container mx-auto w-full max-w-5xl space-y-6">
@@ -426,7 +426,7 @@ onBeforeUnmount(() => {
             </h2>
 
             <ol
-              class="flex flex-col gap-1 @3xl:grid @3xl:grid-cols-2 @3xl:items-start @3xl:gap-x-6"
+              class="flex flex-col gap-1 @3xl:grid @3xl:grid-cols-2 @3xl:items-start @3xl:gap-x-8"
             >
               <li
                 v-for="(entry, index) in leaderboard"
@@ -434,13 +434,13 @@ onBeforeUnmount(() => {
                 class="min-w-0 text-xs"
               >
                 <div
-                  class="-mx-2 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 hover:bg-background-hover"
+                  class="relative -mx-2 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 hover:bg-background-hover"
                   @click="openSession(entry.session.id, entry.session.title)"
                 >
                   <button
                     v-if="entry.subagents.length"
                     type="button"
-                    class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-foreground-secondary outline-none self-focus-ring"
+                    class="absolute end-full me-1 flex size-4 cursor-pointer items-center justify-center rounded-sm text-foreground-secondary outline-none self-focus-ring"
                     :aria-expanded="expanded.has(entry.session.id)"
                     :aria-label="
                       t('rightPanel.usage.subagentsOf', {
@@ -455,15 +455,14 @@ onBeforeUnmount(() => {
                     @click.stop="toggleExpanded(entry.session.id)"
                   >
                     <ITablerChevronRight
-                      class="size-3 transition-transform"
+                      class="size-3 transition-transform motion-reduced:transition-none"
                       :class="{ 'rotate-90': expanded.has(entry.session.id) }"
                     />
                   </button>
-                  <span v-else class="size-4 shrink-0" aria-hidden="true" />
 
                   <button
                     type="button"
-                    class="min-w-0 flex-1 flex flex-col text-left outline-none self-focus-ring cursor-pointer"
+                    class="min-w-0 flex-1 flex flex-col text-start outline-none self-focus-ring cursor-pointer"
                     :title="entry.session.title"
                     @click.stop="openSession(entry.session.id, entry.session.title)"
                   >
@@ -499,17 +498,17 @@ onBeforeUnmount(() => {
 
                 <ul
                   v-if="entry.subagents.length && expanded.has(entry.session.id)"
-                  class="ms-2 flex flex-col gap-0.5 border-s ps-2"
+                  class="ms-2 -me-2 flex flex-col gap-0.5 border-s ps-2"
                 >
                   <li v-for="child in entry.subagents" :key="child.session.id" class="min-w-0">
                     <button
                       type="button"
-                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-left outline-none self-focus-ring hover:bg-background-hover"
+                      class="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-0.5 text-start outline-none self-focus-ring hover:bg-background-hover"
                       :title="child.session.title"
                       @click="openSession(child.session.id, child.session.title)"
                     >
                       <span
-                        class="min-w-0 flex-1 truncate text-foreground-secondary"
+                        class="min-w-0 flex-1 truncate"
                         :style="{ paddingInlineStart: `${(child.depth - 1) * 10}px` }"
                       >
                         {{ child.session.title || t('chat.untitled') }}
